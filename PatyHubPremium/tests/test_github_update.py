@@ -1,5 +1,7 @@
 """Offline checks for the updater; real GitHub and native Windows are not exercised."""
 import base64
+import errno
+import os
 import hashlib
 import io
 import stat
@@ -13,8 +15,8 @@ from unittest.mock import patch
 import threading
 
 from patyhub.github_update import (GitHubUpdater, GitHubClient, UpdateError, REQUIRED,
-                                  checked_path, parse_manifest, read_version, busy_engine, unpack_verified)
-from patyhub.github_apply import backup_db, restore_db
+                                  checked_path, parse_manifest, read_version, busy_engine, unpack_verified, atomic_json, retry_io)
+from patyhub.github_apply import backup_db, restore_db, status as worker_status, retry_io as worker_retry_io
 import sqlite3
 
 
@@ -185,6 +187,111 @@ class TestArchive(unittest.TestCase):
             self.extract(z,expected)
         with patch("patyhub.github_update.MAX_ARCHIVE",3),self.assertRaises(UpdateError):
             self.extract(z,expected)
+
+
+def sharing_error(code=32):
+    exc=PermissionError(errno.EACCES,"Private Windows profile path must never be exposed")
+    exc.winerror=code
+    return exc
+
+
+class TestWindowsSharing(unittest.TestCase):
+    def test_atomic_status_retries_replace_and_cleans_temp(self):
+        with TemporaryDirectory() as folder:
+            dest=Path(folder)/"status.json"
+            replace=os.replace
+            calls=[]
+            def flaky(*args):
+                calls.append(args)
+                if len(calls)<=2:raise sharing_error()
+                return replace(*args)
+            with patch("patyhub.github_update.os.replace",side_effect=flaky),patch("patyhub.github_update.time.sleep"):
+                atomic_json(dest,{"phase":"download","progress":10})
+            self.assertEqual(len(calls),3)
+            self.assertEqual(json.loads(dest.read_text())["progress"],10)
+            self.assertEqual(list(Path(folder).iterdir()),[dest])
+
+    def test_persistent_sharing_bounded_and_preserves_existing_status(self):
+        with TemporaryDirectory() as folder:
+            dest=Path(folder)/"status.json";dest.write_text("old")
+            with patch("patyhub.github_update.os.replace",side_effect=sharing_error()) as replace,patch("patyhub.github_update.time.sleep"):
+                with self.assertRaises(PermissionError):atomic_json(dest,{"progress":10})
+            self.assertEqual(replace.call_count,6)
+            self.assertEqual(dest.read_text(),"old")
+            self.assertEqual(list(Path(folder).iterdir()),[dest])
+
+    def test_non_transient_disk_full_is_not_retried(self):
+        with patch("patyhub.github_update.time.sleep") as sleep:
+            calls=[]
+            def fail():
+                calls.append(True);raise OSError(errno.ENOSPC,"disk full")
+            with self.assertRaises(OSError):retry_io(fail)
+            self.assertEqual(len(calls),1)
+            sleep.assert_not_called()
+
+    def test_worker_status_same_retry_not_critical(self):
+        with TemporaryDirectory() as folder:
+            root=Path(folder)
+            replace=os.replace;calls=[]
+            def flaky(*args):
+                calls.append(args)
+                if len(calls)<=2:raise sharing_error(33)
+                return replace(*args)
+            with patch("patyhub.github_apply.os.replace",side_effect=flaky),patch("patyhub.github_apply.time.sleep"):
+                self.assertTrue(worker_status(root,"success","ok","2.3.0","a"*40,100))
+            self.assertEqual(len(calls),3)
+            dest=root/"github-update-status.json"
+            with patch("patyhub.github_apply.os.replace",side_effect=sharing_error(5)) as replace_mock,patch("patyhub.github_apply.time.sleep"):
+                self.assertFalse(worker_status(root,"success","ok","2.3.0","a"*40,100))
+            self.assertEqual(replace_mock.call_count,6)
+            self.assertEqual(list(root.iterdir()),[dest])
+
+    def test_transient_directory_move_recovered(self):
+        calls=[]
+        def move():
+            calls.append(True)
+            if len(calls)<=2:raise sharing_error()
+            return "moved"
+        with patch("patyhub.github_apply.time.sleep"):
+            self.assertEqual(worker_retry_io(move),"moved")
+        self.assertEqual(len(calls),3)
+
+    def test_progress_observer_failure_does_not_reject_verified_package(self):
+        source={"app.py":b"good","web/app.js":b"js"}
+        expected={p:hashlib.sha256(b).hexdigest() for p,b in source.items()}
+        with TemporaryDirectory() as folder:
+            stage=Path(folder)
+            unpack_verified(make_zip(source),expected,"a"*40,stage,lambda n: (_ for _ in ()).throw(sharing_error()))
+            self.assertEqual({p:(stage/p).read_bytes() for p in source},source)
+
+    def test_stage_error_reports_relative_path_and_winerror_not_zip_or_secret(self):
+        with TemporaryDirectory() as folder:
+            stage=Path(folder)
+            with patch("patyhub.github_update.atomic_bytes",side_effect=sharing_error()):
+                with self.assertRaises(UpdateError) as raised:
+                    unpack_verified(make_zip({"app.py":b"good"}),{"app.py":hashlib.sha256(b"good").hexdigest()},"a"*40,stage)
+            msg=str(raised.exception)
+            self.assertIn("app.py",msg)
+            self.assertIn("WinError 32",msg)
+            self.assertNotIn("Private Windows",msg)
+            self.assertNotIn("ZIP",msg)
+
+    def test_bad_zip_is_distinguished(self):
+        with TemporaryDirectory() as folder:
+            with self.assertRaisesRegex(UpdateError,"ZIP"):
+                unpack_verified(b"invalid zip",{},"a"*40,Path(folder))
+
+    def test_in_memory_snapshot_without_status_file(self):
+        with TemporaryDirectory() as folder:
+            directory=Path(folder);root=directory/"app";root.mkdir()
+            (root/"app.py").write_text('VERSION="2.2.0"\n')
+            engine=SimpleNamespace(store=SimpleNamespace(directory=directory),lock=threading.RLock(),active={},action_busy=set(),closing=False)
+            up=GitHubUpdater(engine,root,client_class=FakeClient)
+            with patch("patyhub.github_update.atomic_json",side_effect=sharing_error()):
+                up._set("download","verificando",progress=56)
+                self.assertEqual(up.state()["status"]["progress"],56)
+                up._set("failed","teste",progress=0)
+                self.assertEqual(up.state()["status"]["phase"],"failed")
 
 class TestBackup(unittest.TestCase):
     def test_sqlite_backup_restore(self):

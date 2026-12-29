@@ -10,12 +10,14 @@ from __future__ import annotations
 from .sandbox_runtime.browser_stream import private
 
 import os
+import base64
 import pathlib
 import re
 import subprocess
 import threading
 import time
 import urllib.parse
+import unicodedata
 from typing import Any
 
 from .actions import _origin, _validate_dns, ActionError
@@ -185,7 +187,17 @@ class OperatorSession:
         self._gate()
         if not self._entered or self.mode!="browser" or self.scope["origins"]!=["https://www.google.com"] or not self.scope["allow_search"]:
             raise OperatorError("Pesquisa visível exige autorização do navegador público.")
-        return self._backend.search_public_google(term,check,event)
+        try:return self._backend.search_public_google(term,check,event)
+        except OperatorError:raise
+        except Exception:raise OperatorError("O Google não pôde apresentar os resultados.") from None
+
+    def search_public_bing(self,term,check,event):
+        self._gate()
+        if not self._entered or self.mode!="browser" or self.scope["origins"]!=["https://www.bing.com"] or not self.scope["allow_search"]:
+            raise OperatorError("Pesquisa alternativa exige origem pública autorizada.")
+        try:return self._backend.search_public_bing(term,check,event)
+        except OperatorError:raise
+        except Exception:raise OperatorError("O Bing não pôde apresentar resultados.") from None
 
     def search_public_olx(self,max_price,check,event):
         self._gate()
@@ -196,7 +208,7 @@ class OperatorSession:
         except Exception:raise OperatorError("A página pública da OLX não pôde ser lida.") from None
     def observed_site_links(self,site,check):
         self._gate()
-        if not self._entered or self.mode!="browser" or self.scope["origins"]!=["https://www.google.com"] or not self.scope["allow_search"]:
+        if not self._entered or self.mode!="browser" or self.scope["origins"] not in (["https://www.google.com"],["https://www.bing.com"]) or not self.scope["allow_search"]:
             raise OperatorError("A leitura de resultados exige pesquisa pública autorizada.")
         try:return self._backend.observed_site_links(site,check)
         except OperatorError:raise
@@ -460,14 +472,66 @@ class _Browser:
         event("Enviando a pesquisa pública e verificando os resultados.")
         step(lambda:self._navigate(url))
         check()
-        final=urllib.parse.urlsplit(self.page.url)
-        if final.scheme!="https" or final.netloc!="www.google.com" or final.path!="/search" or urllib.parse.parse_qs(final.query).get("q")!=[term]:
-            raise OperatorError("A página de resultados não foi confirmada.")
-        if self.page.locator('iframe[src*="recaptcha"],form[action*="/sorry/"]').count():
-            raise OperatorError("O Google exige verificação manual. Não contornei a verificação.")
-        if not self.page.locator("#search,#rso,#main").first.is_visible():
-            raise OperatorError("O Google não mostrou uma área de resultados reconhecida.")
+        self._verify_search_results("Google",term,event)
         return url
+
+    @staticmethod
+    def _query_key(value):
+        if not isinstance(value,str):return ""
+        value=unicodedata.normalize("NFKD",value.casefold())
+        return " ".join("".join(c for c in value if not unicodedata.combining(c)).split())
+    def _verify_search_results(self,engine,term,event):
+        host="www.google.com" if engine=="Google" else "www.bing.com"
+        final=urllib.parse.urlsplit(self.page.url)
+        # Do not put search parameters, token-like path values or raw redirects into logs.
+        path=final.path.rstrip("/") or "/"
+        sanitized=path if path in ("/","/search","/sorry","/sorry/index","/challenge","/captcha") else "[outra rota]"
+        observed=final.hostname if final.hostname==host else "[origem inesperada]"
+        event(f"{engine}: destino observado {observed}{sanitized}.")
+        if path.startswith(("/sorry","/challenge","/captcha")) or self.page.locator('iframe[src*="recaptcha"],form[action*="/sorry/"],#captcha,#b_captcha').count():
+            raise OperatorError(f"{engine} exige verificação manual. Não contornei a verificação.")
+        if final.scheme!="https" or final.hostname!=host or final.port not in (None,443) or path!="/search":
+            raise OperatorError(f"{engine}: a navegação não chegou à área pública de pesquisa esperada.")
+        self._allowed(self.page.url)
+        expected=self._query_key(term)
+        queries=urllib.parse.parse_qs(final.query).get("q",[])
+        if queries and (len(queries)!=1 or self._query_key(queries[0])!=expected):
+            raise OperatorError(f"{engine}: a página alterou a consulta; resultados não confirmados.")
+        if not queries:
+            # Some search pages keep the query in a visible input rather than the URL.
+            fields=self.page.locator('textarea[name="q"],input[name="q"]')
+            visible_match=False
+            for i in range(min(fields.count(),10)):
+                field=fields.nth(i)
+                if field.is_visible() and self._query_key(field.input_value(timeout=4000))==expected:
+                    visible_match=True;break
+            if not visible_match:
+                raise OperatorError(f"{engine}: não foi possível confirmar a consulta observada.")
+        selector="#search,#rso,#main" if engine=="Google" else "#b_results"
+        if not self.page.locator(selector).first.is_visible():
+            raise OperatorError(f"{engine} não mostrou uma área de resultados reconhecida.")
+        headings=self.page.locator("#search a h3,#rso a h3" if engine=="Google" else "#b_results li.b_algo h2 a")
+        visible_result=any(headings.nth(i).is_visible() is True for i in range(min(headings.count(),30)))
+        if not visible_result:
+            no_results=self.page.locator("#topstuff,#search" if engine=="Google" else "#b_results")
+            raw=no_results.first.inner_text(timeout=4000) if no_results.count() else ""
+            if not isinstance(raw,str) or not re.search(r"(?i)nenhum resultado|nenhum documento|não encontrou|did not match|no results|couldn.t find",raw[:1800]):
+                raise OperatorError(f"{engine}: nenhuma evidência visível de resultados ou de busca sem resultados.")
+        event(f"{engine}: consulta e área de resultados confirmadas.")
+
+    def search_public_bing(self,term,check,event):
+        # Alternate public search has a fixed independent endpoint. Never reuse a
+        # challenge URL, cookie or any third-party redirection.
+        from .sandbox_runtime.browser_stream import gate as privacy_gate
+        term=_typed(term,240)
+        check();self.session._gate()
+        url="https://www.bing.com/search?"+urllib.parse.urlencode({"q":term})
+        privacy_gate.run(self.session.cancel,self.page.bring_to_front)
+        event("Consultando o mesmo pedido em uma alternativa pública: Bing.")
+        check()
+        # The initial page is already this fixed search URL; do not repeat it.
+        self._verify_search_results("Bing",term,event)
+        check();return url
 
     @staticmethod
     def _public_result_url(href,host):
@@ -476,6 +540,15 @@ class _Browser:
         except ValueError:return None
         if parsed.hostname=="www.google.com" and parsed.path=="/url":
             href=urllib.parse.parse_qs(parsed.query).get("q",urllib.parse.parse_qs(parsed.query).get("url",[""]))[0]
+        elif parsed.hostname=="www.bing.com" and parsed.path=="/ck/a":
+            # Some rendered Bing results contain the public destination encoded
+            # in the visible href. Decode locally; never fetch the redirect.
+            encoded=urllib.parse.parse_qs(parsed.query).get("u",[""])[0]
+            if not encoded.startswith("a1") or len(encoded)>1800:return None
+            try:
+                payload=encoded[2:]
+                href=base64.urlsafe_b64decode(payload+"="*(-len(payload)%4)).decode("utf-8")
+            except (ValueError,UnicodeError):return None
         try:
             href=_url(href)
             parsed=urllib.parse.urlsplit(href)
@@ -487,9 +560,10 @@ class _Browser:
 
     def observed_site_links(self,site,check):
         check();self.session._gate()
-        if self.origin!="https://www.google.com" or urllib.parse.urlsplit(self.page.url).path!="/search":
-            raise OperatorError("Resultados públicos do Google não confirmados.")
-        rows=self.page.locator("a:has(h3)").evaluate_all("""els => els.filter(e => e.getClientRects().length).slice(0,30).map(e=>({href:e.href,title:(e.querySelector('h3')?.innerText||'').trim().slice(0,150)}))""")
+        if self.origin not in ("https://www.google.com","https://www.bing.com") or urllib.parse.urlsplit(self.page.url).path.rstrip("/")!="/search":
+            raise OperatorError("Resultados públicos da pesquisa não confirmados.")
+        selector="a:has(h3)" if self.origin=="https://www.google.com" else "li.b_algo h2 a"
+        rows=self.page.locator(selector).evaluate_all("""els => els.filter(e => e.getClientRects().length).slice(0,30).map(e=>({href:e.href,title:(e.querySelector('h3')?.innerText||e.innerText||'').trim().slice(0,150)}))""")
         output=[];seen=set()
         for row in rows or []:
             if not isinstance(row,dict):continue

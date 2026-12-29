@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import ast
 import base64
+import errno
 import hashlib
 import io
 import stat
@@ -137,27 +138,82 @@ def _unique_pairs(items):
     return result
 
 
-def atomic_json(path, obj):
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + "." + secrets.token_hex(8) + ".tmp")
-    with tmp.open("x", encoding="utf-8") as f:
-        json.dump(obj, f, ensure_ascii=False, separators=(",", ":"))
-        f.flush()
-        os.fsync(f.fileno())
+def transient_io(exc):
+    """Windows sharing/lock errors and a bounded retry for access-denied only."""
+    win = getattr(exc, "winerror", None)
+    return win in {5, 32, 33} or (win is None and exc.errno in {errno.EACCES, errno.EPERM, errno.EBUSY})
+
+
+def retry_io(action, attempts=6):
+    for attempt in range(attempts):
+        try:
+            return action()
+        except OSError as exc:
+            if attempt + 1 == attempts or not transient_io(exc):
+                raise
+            time.sleep(min(0.08 * (2 ** attempt), 0.8))
+
+
+def io_diagnostic(exc):
+    win = getattr(exc, "winerror", None)
+    if isinstance(win, int):
+        return "WinError " + str(win)
+    code = getattr(exc, "errno", None)
+    return "erro de sistema " + str(code) if isinstance(code, int) else "erro de acesso"
+
+
+def remove_temp(path):
     try:
-        os.chmod(tmp, 0o600)
+        retry_io(lambda: path.unlink(missing_ok=True), attempts=3)
     except OSError:
         pass
-    os.replace(tmp, path)
+
+
+def write_exclusive(path, data):
+    # A retryable open cannot have written bytes. Never repeat stream.write()
+    # in place after a partial write: retry whole private temp with fresh name.
+    stream = path.open("xb")
+    try:
+        with stream:
+            if stream.write(data) != len(data):
+                raise OSError(errno.EIO,"short write")
+            stream.flush()
+            os.fsync(stream.fileno())
+    except OSError:
+        remove_temp(path)
+        raise
+
+
+def atomic_bytes(path, data, *, expected_new=False):
+    path = Path(path)
+    retry_io(lambda: path.parent.mkdir(parents=True, exist_ok=True))
+    if expected_new and path.exists():
+        raise FileExistsError(errno.EEXIST, "exclusive destination already exists")
+    def create_temp():
+        tmp = path.with_name(".paty-" + secrets.token_hex(8) + ".tmp")
+        write_exclusive(tmp, data)
+        return tmp
+    tmp = retry_io(create_temp)
+    try:
+        try:
+            os.chmod(tmp, 0o600)
+        except OSError:
+            pass
+        retry_io(lambda: os.replace(tmp, path))
+    finally:
+        remove_temp(tmp)
+
+
+def atomic_json(path, obj):
+    atomic_bytes(path, json.dumps(obj, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
 
 
 def read_json(path, default=None):
     try:
         path = Path(path)
-        if path.stat().st_size > 65536:
+        if retry_io(lambda: path.stat()).st_size > 65536:
             return default
-        return json.loads(path.read_text(encoding="utf-8"))
+        return json.loads(retry_io(lambda: path.read_text(encoding="utf-8"), attempts=3))
     except (ValueError, OSError):
         return default
 
@@ -318,14 +374,22 @@ def unpack_verified(data, files, commit, stage, progress=lambda n: None):
                 if len(blob) != member.file_size or hashlib.sha256(blob).hexdigest() != digest:
                     raise UpdateError("O hash de um arquivo publicado não confere.")
                 target = stage.joinpath(*checked_path(rel).parts)
-                target.parent.mkdir(parents=True, exist_ok=True)
-                with target.open("xb") as stream:
-                    stream.write(blob)
-                progress(count)
-    except (zipfile.BadZipFile, zipfile.LargeZipFile, RuntimeError, OSError, ValueError, NotImplementedError) as exc:
+                try:
+                    atomic_bytes(target, blob, expected_new=True)
+                except OSError as exc:
+                    # Relative path from the already validated manifest only.
+                    raise UpdateError("Falha ao preparar arquivo da atualização: " + rel +
+                                      " (" + io_diagnostic(exc) + "). A instalação anterior permanece intacta.") from None
+                try:
+                    progress(count)
+                except Exception:
+                    # Reporting is observational and cannot invalidate an
+                    # otherwise verified file/archive.
+                    pass
+    except (zipfile.BadZipFile, zipfile.LargeZipFile, RuntimeError, OSError, ValueError, EOFError, NotImplementedError) as exc:
         if isinstance(exc, UpdateError):
             raise
-        raise UpdateError("Não foi possível validar o pacote publicado.") from None
+        raise UpdateError("O arquivo ZIP publicado está ilegível ou inválido.") from None
 
 
 def busy_engine(engine, *, include_closing=True):
@@ -365,19 +429,36 @@ class GitHubUpdater:
         self.lock = threading.RLock()
         self.pending = None
         self.active = False
+        self._status_memory = None
+        self._detached = False
 
     def state(self):
         with self.lock:
-            saved = read_json(self.directory / STATE_FILE, {})
-            if not isinstance(saved, dict):
-                saved = {}
+            # While this process prepares the release, do not open the status
+            # file on each UI poll; that prevents a sharing race with its writer.
+            if self._status_memory and not self._detached:
+                saved = self._status_memory
+            else:
+                saved = read_json(self.directory / STATE_FILE, {})
+                if not isinstance(saved, dict):
+                    saved = {}
+                if self._status_memory and not saved:
+                    saved = self._status_memory
             return {"version": read_version(self.root), "repository": REPOSITORY, "branch": BRANCH,
                     "configured": True, "public_channel": True,
                     "available_on_windows": installed_root_ok(self.root, self.directory), "active": self.active,
                     "status": {k: saved[k] for k in ("phase", "message", "version", "commit", "progress") if k in saved}}
 
     def _set(self, phase, message, **kw):
-        atomic_json(self.directory / STATE_FILE, {"phase": phase, "message": message, **kw})
+        snapshot={"phase": phase, "message": message, **kw}
+        self._status_memory=snapshot
+        try:
+            atomic_json(self.directory / STATE_FILE, snapshot)
+        except OSError:
+            # The status is noncritical. Local UI can still read the current
+            # in-memory snapshot and the package is neither rejected nor swapped
+            # back merely because a progress-file reader held a Windows handle.
+            pass
 
     def configure(self, data):
         # Backward-compatible endpoint; no token or credentials are needed or
@@ -435,10 +516,16 @@ class GitHubUpdater:
                     raise UpdateError("Há atividades em andamento. Aguarde a conclusão para atualizar.")
             client = self.client_class(None)
             self.active = True
+            self._detached = False
             self.pending = None
             self._set("download", "Preparando atualização...", version=pending["release"]["version"],
                       commit=pending["commit"], progress=0)
-            threading.Thread(target=self._prepare, args=(client, pending), daemon=True).start()
+            try:
+                threading.Thread(target=self._prepare, args=(client, pending), daemon=True).start()
+            except (OSError, RuntimeError):
+                self.active=False
+                self._set("failed", "Não foi possível iniciar a preparação da versão.", progress=0)
+                raise UpdateError("Não foi possível iniciar a preparação da versão.") from None
             return {"started": True}
 
     def _prepare(self, client, pending):
@@ -447,26 +534,36 @@ class GitHubUpdater:
         stage = self.root.parent / ("PatyHub-update-stage-" + secrets.token_hex(16))
         worker = self.root.parent / ("PatyHub-update-worker-" + secrets.token_hex(16) + ".py")
         handed_off = False
+        operation = "criação da pasta temporária"
         try:
-            stage.mkdir(mode=0o700)
+            retry_io(lambda: stage.mkdir(mode=0o700))
             # Exactly one ZIP request regardless of the number of source files:
             # anonymous API limits would prevent per-file fetching on large releases.
+            operation = "download do pacote"
             data = client.archive(commit)
+            operation = "preparação dos arquivos"
+            last_progress = [0.0]
             def progress(count):
+                now=time.monotonic()
+                if count != len(files) and count != 1 and now-last_progress[0] < 0.5:
+                    return
                 self._set("download", "Conferindo arquivos da versão...", version=version, commit=commit,
                           progress=int(count/len(files)*80))
+                last_progress[0]=time.monotonic()
             unpack_verified(data, files, commit, stage, progress)
             if read_version(stage) != version:
                 raise UpdateError("A versão no código não confere com o manifesto.")
             # Keep the installed runtime and the generated launch/test shortcuts.
             # This updater only handles source releases compatible with the installed runtime.
+            operation = "preservação dos atalhos de execução"
             for name in ("Abrir_PatyHub.cmd", "Iniciar.cmd", "Diagnostico.cmd", "Testar.cmd"):
                 old = self.root / name
                 if old.is_file() and not old.is_symlink():
-                    shutil.copyfile(old, stage / name)
+                    atomic_bytes(stage / name, retry_io(old.read_bytes))
             # The worker runs a trusted copy of the currently installed code, outside
             # the directory being replaced. It does preflight and rollback itself.
-            shutil.copyfile(Path(__file__).with_name("github_apply.py"), worker)
+            operation = "preparação do atualizador"
+            atomic_bytes(worker, retry_io(Path(__file__).with_name("github_apply.py").read_bytes), expected_new=True)
             with self.engine.lock:
                 if busy_engine(self.engine) or self.busy_extra():
                     raise UpdateError("Uma atividade começou durante o download. Termine-a e tente novamente.")
@@ -485,6 +582,7 @@ class GitHubUpdater:
                     self.engine.closing = False
                     raise UpdateError("Não foi possível iniciar o atualizador do Windows.") from None
                 handed_off = True
+                self._detached = True
             # The old Central must release the closing gate if the detached
             # worker fails preflight or cannot stop it. On success this daemon
             # naturally exits with the old Central.
@@ -494,14 +592,22 @@ class GitHubUpdater:
                     self.engine.closing = False
                 with self.lock:
                     self.active = False
+                    self._detached = False
                 result = read_json(self.directory / STATE_FILE, {})
                 if not isinstance(result, dict) or result.get("phase") != "failed":
                     self._set("failed", "O atualizador não conseguiu concluir. Confira a instalação anterior.", version=version, commit=commit, progress=0)
+                else:
+                    self._status_memory = result
         except Exception as exc:
             with self.engine.lock:
                 if not handed_off:
                     self.engine.closing = False
-            message = str(exc) if isinstance(exc, UpdateError) else "Não foi possível preparar a atualização. A instalação anterior foi preservada."
+            if isinstance(exc, UpdateError):
+                message=str(exc)
+            elif isinstance(exc,OSError):
+                message="Falha local na " + operation + " (" + io_diagnostic(exc) + "). A instalação anterior foi preservada."
+            else:
+                message="Não foi possível preparar a atualização. A instalação anterior foi preservada."
             self._set("failed", message, version=version, commit=commit, progress=0)
         finally:
             if not handed_off:

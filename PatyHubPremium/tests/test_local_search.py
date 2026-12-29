@@ -100,3 +100,69 @@ class LocalSearchTests(unittest.TestCase):
         self.assertIn("Não consegui confirmar anúncios individuais",result)
         google.__enter__.return_value.search_public_google.assert_called_once()
         self.assertEqual(google.__enter__.return_value.search_public_google.call_args.args[0],"site:olx.com.br algum veiculo ate 30 mil")
+
+    def test_normalized_google_query_and_sanitized_diagnostic(self):
+        import threading
+        from types import SimpleNamespace
+        from unittest.mock import MagicMock
+        from patyhub.operator_tools import _Browser,OperatorError
+        b=_Browser(SimpleNamespace(scope={"origins":["https://www.google.com"],"allow_search":True},cancel=threading.Event(),_gate=lambda:None))
+        b._allowed=lambda u:u
+        b.page=MagicMock()
+        def loc(selector):
+            item=MagicMock()
+            item.count.return_value=0 if "recaptcha" in selector else 1
+            item.first.is_visible.return_value=True
+            item.nth.return_value.is_visible.return_value=True
+            return item
+        b.page.locator.side_effect=loc
+        b.page.url="https://www.google.com/search/?q=site%3Aolx.com.br+carro+ate+30+mil&token=secret"
+        events=[]
+        b._verify_search_results("Google","SITE:olx.com.br  carro até 30 mil",events.append)
+        self.assertTrue(any("www.google.com/search" in e for e in events))
+        self.assertNotIn("secret","".join(events))
+        self.assertNotIn("30 mil","".join(events))
+        b.page.url="https://www.google.com/search?q=other"
+        with self.assertRaises(OperatorError):b._verify_search_results("Google","site:olx.com.br carro",events.append)
+
+    def test_exact_google_result_failure_recovers_bing_partial(self):
+        import threading
+        from unittest.mock import MagicMock
+        from patyhub.local_search import run_search_task
+        from patyhub.operator_tools import OperatorError
+        olx,google,bing=MagicMock(),MagicMock(),MagicMock()
+        olx.__enter__.side_effect=OperatorError("OLX não respondeu")
+        google.__enter__.return_value.search_public_google.side_effect=OperatorError("A página de resultados não foi confirmada.")
+        session=bing.__enter__.return_value
+        session.search_public_bing.return_value="https://www.bing.com/search?q=site%3Aolx.com.br"
+        session.observed_site_links.return_value=[{"title":"Carro visível","url":"https://pa.olx.com.br/autos/carro-123456"}]
+        factory=MagicMock(side_effect=[olx,google,bing])
+        events=[]
+        result=run_search_task(parse_search_task("encontre na olx algum veiculo ate 30 mil"),threading.Event(),events.append,lambda:None,factory,0)
+        self.assertTrue(result.startswith("Pesquisa parcial:"))
+        self.assertIn("Carro visível",result)
+        self.assertIn("não verifiquei os preços",result)
+        self.assertEqual(factory.call_count,3)
+        self.assertTrue(any("A página de resultados não foi confirmada" in e for e in events))
+        self.assertTrue(any("Bing: consulta confirmada" in e for e in events))
+        session.search_public_bing.assert_called_once_with("site:olx.com.br algum veiculo ate 30 mil",unittest.mock.ANY,unittest.mock.ANY)
+
+    def test_all_fail_honest_manual_link_and_cancel_stops_fallback(self):
+        import threading
+        from unittest.mock import MagicMock
+        from patyhub.local_search import run_search_task
+        from patyhub.operator_tools import OperatorError
+        factory=MagicMock(side_effect=OperatorError("sem resposta"))
+        result=run_search_task(parse_search_task("encontre na olx algum veiculo ate 30 mil"),threading.Event(),lambda e:None,lambda:None,factory,0)
+        self.assertTrue(result.startswith("Pesquisa parcial:"))
+        self.assertIn("Nenhum anúncio ou preço foi verificado",result)
+        self.assertIn("https://www.google.com/search",result)
+        self.assertEqual(factory.call_count,3)
+        cancelled=threading.Event()
+        def stop(*args,**kwargs):
+            cancelled.set()
+            raise OperatorError("cancelado")
+        factory=MagicMock(side_effect=stop)
+        with self.assertRaisesRegex(OperatorError,"Pesquisa cancelada"):
+            run_search_task(parse_search_task("encontre na olx algum veiculo ate 30 mil"),cancelled,lambda e:None,lambda:None,factory,0)
+        self.assertEqual(factory.call_count,1)

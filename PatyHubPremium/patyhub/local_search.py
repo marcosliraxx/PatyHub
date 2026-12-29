@@ -92,20 +92,56 @@ def run_search_task(parsed,cancel,event,gate,session_factory=OperatorSession,dis
             checked()
             event("Não pude confirmar anúncios na OLX. Vou consultar apenas resultados públicos indexados; nenhuma verificação será contornada.")
     query=_typed(_site_query(term,site) if site else term,240)
-    checked()
-    with session_factory({"mode":"browser","start_url":_PUBLIC_GOOGLE,"allow_search":True},cancel=cancel) as session:
-        url=session.search_public_google(query,checked,event)
-        links=session.observed_site_links(site,checked) if site else []
+    google_url=_PUBLIC_GOOGLE+"search?"+urllib.parse.urlencode({"q":query})
+    bing_url="https://www.bing.com/search?"+urllib.parse.urlencode({"q":query})
+    # Independent, finite routes, both carrying only the original public query.
+    # Scope is rechecked before every attempt, and CAPTCHA is never solved.
+    confirmed=[];links=[];failures=[]
+    for name,start_url,method,manual_url in (
+        ("Google",_PUBLIC_GOOGLE,"search_public_google",google_url),
+        ("Bing",bing_url,"search_public_bing",bing_url),
+    ):
         checked()
-        event("Página de resultados confirmada. A janela ficará visível por alguns segundos.")
-        _display(cancel,checked,display_seconds)
+        event(f"Tentando pesquisa pública: {name}.")
+        try:
+            with session_factory({"mode":"browser","start_url":start_url,"allow_search":True},cancel=cancel) as session:
+                url=getattr(session,method)(query,checked,event)
+                checked()
+                found=session.observed_site_links(site,checked) if site else []
+                checked()
+                confirmed.append((name,url))
+                for row in found:
+                    if not any(x["url"]==row["url"] for x in links):links.append(row)
+                event(f"{name}: consulta confirmada"+(f"; {len(found)} link(s) do domínio solicitado exibidos." if site else "."))
+                _display(cancel,checked,display_seconds)
+            # For general searches one confirmed page is enough. For site search,
+            # also try the alternate engine when no verified target link was seen.
+            if not site or links:break
+        except OperatorError as exc:
+            checked()
+            failures.append(name)
+            # Only application-produced sanitized failures are retained.
+            event(f"{name}: {str(exc)[:250]} Continuando pelas alternativas públicas autorizadas.")
+        except Exception:
+            checked()
+            failures.append(name)
+            event(f"{name}: não foi possível concluir a leitura da página. Tentando alternativa pública.")
+    checked()
+    if not confirmed:
+        return "Pesquisa parcial: não consegui confirmar nenhuma página de resultados automaticamente. Nenhum anúncio ou preço foi verificado. Links de pesquisa preparados para continuar manualmente: "+google_url+" ou "+bing_url
+    first_name,first_url=confirmed[0]
     if site:
-        result=f"Pesquisei no navegador visível por “{term}”, restringindo os resultados ao site {site}. Resultados: {url}"
+        result=f"Pesquisa parcial: consultei {', '.join(n for n,_ in confirmed)} no navegador visível por “{term}”, restringindo ao site {site}. Resultados: {first_url}"
         if links:
-            result+="\nLinks públicos exibidos na pesquisa (não verifiquei os preços ou disponibilidade diretamente em cada anúncio):"
-            result+="".join(f"\n• {r['title']} — {r['url']}" for r in links)
-        else:result+="\nNão consegui confirmar anúncios individuais ou preços; o link acima abre a pesquisa realizada."
+            result+="\nLinks públicos realmente exibidos na pesquisa (não verifiquei os preços ou disponibilidade de cada anúncio):"
+            result+="".join(f"\n• {r['title']} — {r['url']}" for r in links[:5])
+        else:
+            result+="\nNão consegui confirmar anúncios individuais ou preços; o link acima abre a pesquisa realizada."
+        if failures:result+="\nAlgumas tentativas não puderam ser confirmadas: "+", ".join(failures)+"."
     else:
-        result="Pesquisa realizada no navegador visível por “"+term+"”. Resultados: "+url
-    if parsed["enter"]:result+=" Ainda NÃO entrei no site: escolha um resultado na página."
+        result=f"Pesquisa realizada no navegador visível ({first_name}) por “{term}”. Resultados: {first_url}"
+        if failures:result+="\nA primeira opção não respondeu corretamente; usei uma alternativa pública."
+    if parsed["enter"]:
+        if not result.startswith("Pesquisa parcial:"):result="Pesquisa parcial: "+result
+        result+=" Ainda NÃO entrei no site: escolha um resultado na página."
     return result

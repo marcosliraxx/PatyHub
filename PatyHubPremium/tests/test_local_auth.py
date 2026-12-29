@@ -192,5 +192,36 @@ class LocalLoginTests(unittest.TestCase):
         self.assertIn("paty-login-page",self.req("/")[1])
         self.assertEqual(self.login()[0],200)
 
+    def test_password_has_no_artificial_character_limit_or_composition_rule(self):
+        empty={"action":"setup","username":USER,"new_password":"","confirm_password":""}
+        self.assertEqual(self.req("/api/security/configure",empty,token=True)[0],400)
+        malformed={**empty,"new_password":"\ud800","confirm_password":"\ud800"}
+        self.assertEqual(self.req("/api/security/configure",malformed,token=True)[0],400)
+        # A one-character Unicode password is accepted unchanged, then a
+        # very long password beyond both old char and 8 KiB HTTP limits.
+        cookie=self.setup_login(password="ç")
+        self.assertEqual(self.login(password="ç")[0],200)
+        long_password="  "+("Aa!\"&🙂é?#"*800)+"  "
+        self.assertGreater(len(long_password.encode("utf-8")),8192)
+        change={"action":"change","username":USER,"current_password":"ç",
+                "new_password":long_password,"confirm_password":long_password}
+        status,res,set_cookie=self.req("/api/security/configure",change,token=True,cookie=cookie)
+        self.assertEqual(status,200,res)
+        cookie=set_cookie.split(";",1)[0]
+        self.assertEqual(self.login(password=long_password.strip())[0],401)
+        self.assertEqual(self.login(password=long_password)[0],200)
+        # The current-password field supports long values too; spaces alone
+        # are deliberately valid and are not normalized or stripped.
+        change={**change,"current_password":long_password,"new_password":" ","confirm_password":" "}
+        status,res,set_cookie=self.req("/api/security/configure",change,token=True,cookie=cookie)
+        self.assertEqual(status,200,res)
+        self.assertEqual(self.login(password=" ")[0],200)
+        cookie=set_cookie.split(";",1)[0]
+        self.assertEqual(self.req("/api/security/configure",{"action":"disable","current_password":" "},token=True,cookie=cookie)[0],200)
+        for template in ("auth-login.html","auth-security.html"):
+            inputs=re.findall(r'<input type="password"[^>]*>',(WEB/template).read_text(encoding="utf-8"))
+            self.assertTrue(inputs)
+            self.assertTrue(all("maxlength" not in field and "minlength" not in field for field in inputs))
+
 if __name__=="__main__":
     unittest.main()

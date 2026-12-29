@@ -448,9 +448,9 @@ class AutonomyService:
                 self._change(j["id"],fallback,"Execução anterior sem confirmação final; confira os efeitos antes de repetir.",error="Nenhuma repetição automática foi iniciada.")
             return
         counts=evidence.get("counts",{})
-        if state in {"aguardando_acoes"} or any(counts.get(x,0) for x in ("pendente","bloqueada","incerta")):
+        if state in {"aguardando_acoes","partial"} or any(counts.get(x,0) for x in ("pendente","bloqueada","incerta")):
             status="review"
-            error="Existem ações não executadas ou de resultado incerto. Revise a missão; nenhuma aprovação foi presumida."
+            error=("A pesquisa trouxe resultados parciais; confira os links e as limitações." if state=="partial" else "Existem ações não executadas ou de resultado incerto. Revise a missão; nenhuma aprovação foi presumida.")
         elif state in {"concluida","success"}:
             status,error="success",""
         elif state in {"cancelada","cancelled"}:

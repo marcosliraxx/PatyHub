@@ -216,7 +216,7 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError()
             length=int(self.headers["Content-Length"])
             path=urlsplit(self.path).path
-            limit=8192 if path.startswith("/api/security/") else 16_000_000 if path=="/api/chat/profile" else MAX_BODY
+            limit=16_000_000 if path=="/api/chat/profile" else MAX_BODY
             if not 0<length<=limit:
                 raise ValueError()
         except (KeyError,ValueError,TypeError):

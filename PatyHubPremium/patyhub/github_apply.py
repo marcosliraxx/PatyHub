@@ -2,6 +2,7 @@
 This file is deliberately independent from the package being replaced."""
 from __future__ import annotations
 import argparse
+import errno
 import json
 import os
 from pathlib import Path
@@ -15,11 +16,56 @@ import time
 import urllib.request
 
 
+# Duplicated deliberately: this detached worker is copied out of the
+# installation and must not import the package that it is swapping.
+def retry_io(action, attempts=6):
+    for attempt in range(attempts):
+        try:
+            return action()
+        except OSError as exc:
+            win=getattr(exc,"winerror",None)
+            transient=win in {5,32,33} or (win is None and exc.errno in {errno.EACCES,errno.EPERM,errno.EBUSY})
+            if not transient or attempt+1==attempts:
+                raise
+            time.sleep(min(.08*(2**attempt),.8))
+
+
+def diagnostic(exc):
+    win=getattr(exc,"winerror",None)
+    if isinstance(win,int):
+        return " (WinError "+str(win)+")"
+    code=getattr(exc,"errno",None)
+    return " (erro de sistema "+str(code)+")" if isinstance(code,int) else ""
+
+
+def atomic_text(path, text):
+    def create_temp():
+        tmp=path.with_name(".paty-"+secrets.token_hex(8)+".tmp")
+        stream=tmp.open("x",encoding="utf-8")
+        try:
+            with stream:
+                stream.write(text)
+                stream.flush()
+                os.fsync(stream.fileno())
+        except OSError:
+            try:tmp.unlink(missing_ok=True)
+            except OSError:pass
+            raise
+        return tmp
+    tmp=retry_io(create_temp)
+    try:
+        retry_io(lambda:os.replace(tmp,path))
+    finally:
+        try:retry_io(lambda:tmp.unlink(missing_ok=True),attempts=3)
+        except OSError:pass
+
+
 def read_json(path):
     try:
-        if Path(path).stat().st_size > 65536:
+        path=Path(path)
+        if retry_io(path.stat,attempts=3).st_size > 65536:
             return {}
-        obj = json.loads(Path(path).read_text(encoding="utf-8"))
+        obj = json.loads(retry_io(lambda:path.read_text(encoding="utf-8"),attempts=3))
         return obj if isinstance(obj, dict) else {}
     except (OSError, ValueError):
         return {}
@@ -27,17 +73,21 @@ def read_json(path):
 
 def status(directory, phase, message, version, commit, progress):
     path = directory / "github-update-status.json"
-    tmp = path.with_name(path.name + "." + secrets.token_hex(8) + ".tmp")
-    tmp.write_text(json.dumps({"phase": phase, "message": message,
+    try:
+        atomic_text(path,json.dumps({"phase": phase, "message": message,
                     "version": version, "commit": commit, "progress": progress},
-                    ensure_ascii=False), encoding="utf-8")
-    os.replace(tmp,path)
+                    ensure_ascii=False))
+        return True
+    except OSError:
+        # Cosmetic status cannot cause a failed install or rollback, especially
+        # when an old/new browser tab or scanner holds the current status file.
+        return False
 
 
 def lock_profile(directory, timeout=30):
     """Hold the same instance byte lock the local app uses during replacement."""
     import msvcrt
-    f = (directory / "instance.lock").open("a+b")
+    f = retry_io(lambda:(directory / "instance.lock").open("a+b"))
     try:
         if f.seek(0, 2) == 0:
             f.write(b"1"); f.flush()
@@ -136,6 +186,7 @@ def run(args):
     lock = None
     stopped = moved = replaced = False
     process = None
+    operation = "verificação da versão"
     def set_status(phase, message, progress):
         status(data, phase, message, args.version, args.commit, progress)
     try:
@@ -151,20 +202,23 @@ def run(args):
         if record.get("nonce") != args.nonce:
             raise RuntimeError("session changed")
         set_status("restarting","Nova versão verificada. Encerrando a Central...",90)
+        operation = "encerramento da Central"
         request = data / "stop.request"
-        tmp = request.with_name(request.name + "." + secrets.token_hex(8) + ".tmp")
-        tmp.write_text(args.nonce,encoding="utf-8");os.replace(tmp,request)
+        atomic_text(request,args.nonce)
         lock = lock_profile(data)
         stopped = True
         if read_json(data / "running.json").get("nonce") == args.nonce:
             raise RuntimeError("old session still active")
+        operation = "backup da base local"
         backup_db(data, db_backup)
         # Preserve existing program directory intact for rollback. Both
         # directories are siblings on the same Windows volume.
-        os.replace(app,backup); moved = True
-        os.replace(stage,app); replaced = True
+        operation = "substituição dos arquivos instalados"
+        retry_io(lambda:os.replace(app,backup)); moved = True
+        retry_io(lambda:os.replace(stage,app)); replaced = True
         unlock(lock);lock = None
         set_status("restarting","Instalação concluída. Verificando a abertura...",96)
+        operation = "abertura da nova Central"
         process = launch(app,data)
         if not ready(process,data,args.nonce):
             raise RuntimeError("startup")
@@ -174,7 +228,7 @@ def run(args):
         try: db_backup.unlink()
         except OSError: pass
         return 0
-    except Exception:
+    except Exception as failure:
         if process is not None and process.poll() is None:
             try:
                 # Only this actual process, not a PID from user-controlled input.
@@ -189,15 +243,16 @@ def run(args):
                 lock=lock_profile(data)
             if replaced:
                 # Move new app aside (do not erase unexpected files) before restoring.
-                os.replace(app,stage)
+                retry_io(lambda:os.replace(app,stage))
             if moved:
-                os.replace(backup,app)
+                retry_io(lambda:os.replace(backup,app))
                 restore_db(data,db_backup)
             if lock:
                 unlock(lock); lock=None
             if stopped:
                 launch(app,data)
-            set_status("failed","A nova versão não iniciou. A versão anterior foi preservada.",0)
+            set_status("failed","A atualização não concluiu na etapa de "+operation+diagnostic(failure)+
+                       ". A versão anterior foi preservada.",0)
         except Exception:
             set_status("failed","Falha na atualização e restauração. A versão anterior e a cópia dos dados foram preservadas para reparo.",0)
             # Keep the backup and stage available for user recovery.

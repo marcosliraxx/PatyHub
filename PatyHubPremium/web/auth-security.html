@@ -21,14 +21,14 @@
       <form id="securityForm" hidden>
         <div id="currentWrap" hidden>
           <label for="current">Senha atual</label>
-          <input type="password" id="current" autocomplete="current-password" maxlength="128">
+          <input type="password" id="current" autocomplete="current-password">
         </div>
         <label for="username">Nome de usuário</label>
         <input id="username" autocomplete="username" autocapitalize="none" spellcheck="false" required maxlength="80" minlength="2">
         <label for="newPassword">Nova senha</label>
-        <input type="password" id="newPassword" autocomplete="new-password" required minlength="10" maxlength="128">
+        <input type="password" id="newPassword" autocomplete="new-password" required>
         <label for="repeatPassword">Repita a nova senha</label>
-        <input type="password" id="repeatPassword" autocomplete="new-password" required minlength="10" maxlength="128">
+        <input type="password" id="repeatPassword" autocomplete="new-password" required>
         <button class="primary" type="submit" id="save">Ativar login</button>
       </form>
       <div class="controls" id="enabledControls" hidden>
@@ -38,7 +38,7 @@
       <div id="disablePanel" class="warning" hidden>
         <p>Ao desativar, este computador voltará a confiar no acesso local sem senha. Todas as sessões anteriores serão invalidadas. Informe a senha atual para confirmar.</p>
         <label for="disablePassword">Senha atual</label>
-        <input type="password" id="disablePassword" autocomplete="current-password" maxlength="128">
+        <input type="password" id="disablePassword" autocomplete="current-password">
         <div class="controls"><button type="button" id="confirmDisable" class="danger">Confirmar desativação</button><button id="cancelDisable" type="button">Voltar</button></div>
       </div>
     </section>
@@ -46,6 +46,7 @@
       <h2>Sobre esta proteção</h2>
       <ul>
         <li>Não há senha padrão. Escolha e guarde a sua; a senha não é recuperável pela Central.</li>
+        <li>Você pode usar qualquer senha não vazia, sem regras de composição ou comprimento mínimo adicional. Senhas curtas são mais fáceis de adivinhar.</li>
         <li>A senha é guardada como verificador criptográfico com sal aleatório, não em texto legível.</li>
         <li>Após reiniciar o PatyHub ou expirar a sessão, entre novamente.</li>
         <li>A Central é exclusiva do endereço HTTP local em loopback. Não a publique na Internet. Quem administra o mesmo perfil do sistema operacional pode modificar dados locais; a senha não substitui a proteção do Windows.</li>

@@ -140,6 +140,30 @@ class ComputerModeTest(unittest.TestCase):
   self.assertIn("Fixture carro",d["result"])
   self.assertIn("R$ 25.000",d["result"])
   self.assertIn("pe=30000",factory.call_args.args[0]["start_url"])
+ def test_olx_google_failure_reports_partial_evidence_not_success(self):
+  from unittest.mock import patch,MagicMock
+  from patyhub.local_search import run_search_task
+  from patyhub.operator_tools import OperatorError
+  self.enable()
+  objective="encontre na olx algum veiculo ate 30 mil"
+  p=self.req("/api/operator/prepare",{"chat_id":self.cid,"objective":objective,"scope":{"kind":"computer"}})
+  olx,google,bing=MagicMock(),MagicMock(),MagicMock()
+  olx.__enter__.side_effect=OperatorError("OLX indisponível")
+  google.__enter__.return_value.search_public_google.side_effect=OperatorError("A página de resultados não foi confirmada.")
+  bing.__enter__.return_value.search_public_bing.return_value="https://www.bing.com/search?q=site%3Aolx.com.br"
+  bing.__enter__.return_value.observed_site_links.return_value=[{"title":"Anúncio não verificado","url":"https://pa.olx.com.br/autos/carro-123456"}]
+  factory=MagicMock(side_effect=[olx,google,bing])
+  with patch("patyhub.local_search.run_search_task",side_effect=lambda *args:run_search_task(*args,session_factory=factory,display_seconds=0)):
+   self.req("/api/operator/start",self.start_data(p))
+   for _ in range(100):
+    d=self.req("/api/operator/"+p["id"])
+    if d["status"]!="running":break
+    time.sleep(.02)
+  self.assertEqual(d["status"],"partial",d)
+  self.assertTrue(d["result"].startswith("Pesquisa parcial:"))
+  self.assertIn("https://pa.olx.com.br/autos/carro-123456",d["result"])
+  self.assertIn("não verifiquei os preços",d["result"])
+  self.assertFalse(self.calls or self.sessions)
  def test_key_change_requires_renewal(self):
   self.enable();p=self.prep();self.store.set_secret(self.pid,"changed")
   self.req("/api/operator/start",self.start_data(p),400)

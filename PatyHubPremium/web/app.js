@@ -28,7 +28,7 @@ const icons={
   sparkle:'<path d="m12 2 2.7 7.3L22 12l-7.3 2.7L12 22l-2.7-7.3L2 12l7.3-2.7L12 2Z"/>'
 };
 function ico(name){return '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">'+(icons[name]||icons.info)+'</svg>'}
-const VERSION = document.querySelector("meta[name=paty-version]")?.content||"3.1.5";
+const VERSION = document.querySelector("meta[name=paty-version]")?.content||"3.1.6";
 const TOKEN = $('meta[name="paty-token"]').content;
 let data={providers:[],catalogue:[],agents:[],missions:[],settings:{},platform:{},chats:[],assistant_profile:{}}, mission=null, page=window.PatyHubWorkspace.initial||"chat", missionId=null, missionTab="runs";
 const chatFollow=new Set(),deletedChats=new Set();
@@ -546,7 +546,7 @@ function chatMessage(m){
   const isUser=m.role==="user",role=isUser?"user":m.role==="assistant"?"assistant":"system";
   return '<article data-entry="message-'+esc(m.id)+'" class="chat-message '+role+'"><div class="chat-avatar">'+(isUser?'<span>EU</span>':ico(role==="assistant"?"sparkle":"info"))+'</div><div class="chat-message-main"><div class="chat-message-meta"><strong>'+esc(isUser?"Você":role==="assistant"?assistantName():"Sistema")+'</strong><time>'+esc(fmt(m.time))+'</time></div><div class="chat-bubble">'+ (role==="assistant"?chatTextMarkup(m.text):esc(m.text??""))+(role==="assistant"?missionCard(m):"")+'</div>'+(role==="assistant"&&(m.provider||m.model||m.text)?'<div class="chat-message-tools">'+(m.text&&("speechSynthesis" in window)?ib("Ouvir resposta","speaker","chat-speak",idAttr(m.id)):"")+(m.provider||m.model?'<span class="small muted">'+esc([m.provider,m.model].filter(Boolean).join(" · "))+'</span>':"")+'</div>':"")+'</div></article>';
 }
-const operatorStatuses={prepared:"Preparado",running:"Em execução",success:"Concluído",failed:"Falhou",cancelled:"Cancelado",interrompida:"Interrompido",timeout:"Tempo encerrado"};
+const operatorStatuses={prepared:"Preparado",running:"Em execução",success:"Concluído",partial:"Parcial",failed:"Falhou",cancelled:"Cancelado",interrompida:"Interrompido",timeout:"Tempo encerrado"};
 async function copyOperatorDiagnostic(id){
  const o=safeData(chat?.operators).find(x=>String(x.id)===String(id));if(!o)throw Error("Operação não encontrada.");
  const lines=["PatyHub Premium "+VERSION,"Status: "+String(o.status||""),"Modo: "+String(o.scope?.mode||""),"Erro: "+String(o.error||"Sem erro registrado"),"Eventos:"];
@@ -556,7 +556,7 @@ async function copyOperatorDiagnostic(id){
  catch(err){modalOpen("Diagnóstico da operação",note("Copie o texto abaixo. O objetivo e o resultado não são incluídos.")+area("Diagnóstico","diagnostic",diagnostic,"rows=12 readonly"),null,"","DIAGNÓSTICO");}
 }
 function searchResultLink(o){
- if(o.result_source!=="local_search"||o.status!=="success")return "";
+ if(o.result_source!=="local_search"||!["success","partial"].includes(o.status))return "";
  const found=String(o.result||"").match(/https:\/\/[^\s<>"']+/g)||[];
  const seen=new Set(),links=[];
  for(const raw of found){
@@ -564,7 +564,7 @@ function searchResultLink(o){
    const url=new URL(raw),host=url.hostname.toLowerCase();
    if(url.protocol!=="https:"||url.username||url.password||url.port||!/[a-z]\.[a-z]{2,}$/i.test(host)||/\.(?:local|localhost|internal|test|invalid)$/i.test(host)||seen.has(url.href))continue;
    seen.add(url.href);
-   const label=host==="www.google.com"&&url.pathname==="/search"?"Abrir a pesquisa no Google":host.endsWith("olx.com.br")&&url.pathname.startsWith("/autos-e-pecas")&&!/-[0-9]{6,}$/.test(url.pathname)?"Abrir pesquisa na OLX":"Abrir resultado "+(links.length+1)+" · "+host;
+   const label=host==="www.google.com"&&url.pathname==="/search"?"Abrir a pesquisa no Google":(host==="olx.com.br"||host.endsWith(".olx.com.br"))&&url.pathname.startsWith("/autos-e-pecas")&&!/-[0-9]{6,}$/.test(url.pathname)?"Abrir pesquisa na OLX":"Abrir resultado "+(links.length+1)+" · "+host;
    links.push('<a class="secondary compact" href="'+esc(url.href)+'" target="_blank" rel="noopener noreferrer">'+esc(label)+'</a>');
    if(links.length>=8)break;
   }catch(_){}
@@ -574,7 +574,7 @@ function searchResultLink(o){
 function operatorCard(o){
  const scope=o.scope||{},status=String(o.status||"prepared"),active=["prepared","running"].includes(status),ev=safeData(o.events),providerFailure=fallbackFailure(o),localResult=o.result_source==="local_calculator";
  const target=scope.mode==="computer"?"Computador · aplicativos, navegador e pastas autorizadas":scope.mode==="window"?"Janela autorizada: "+(scope.app||"Windows"):scope.mode==="notepad"||scope.kind==="desktop"?"Bloco de Notas":scope.start_url||scope.url||"Navegador dedicado";
- return '<section class="operator-card" data-entry="operator-'+esc(o.id)+'"><div class="plan-heading">'+ico("activity")+'<div><small>OPERADOR · AÇÃO REAL</small><strong>'+esc(o.objective||"Operação")+'</strong></div><span class="badge '+(status==="success"?"good":status==="running"?"active":status==="failed"||status==="timeout"?"bad":"pending")+'">'+esc(operatorStatuses[status]||status)+'</span></div><p class="operator-target">'+esc(target)+'</p>'+(o.error?'<div class="chat-error" role="alert">'+esc(str(o.error))+(providerFailure?'<p class="small">O provedor não conseguiu responder. Isso não confirma falha na automação da janela. Confira os eventos antes de tentar novamente.</p>':'')+'</div>':"")+(status==="running"?'<div class="operator-running"><span class="spinner"></span> Executando a tarefa autorizada. Acompanhe o progresso abaixo.</div>':"")+(ev.length?'<div class="operator-events" role="log" aria-label="Eventos do operador">'+ev.slice(-12).map(e=>'<div class="operator-event"><time>'+esc(fmt(e.time))+'</time><span>'+esc(e.text||"")+'</span></div>').join("")+'</div>':"")+(o.result?'<div class="operator-result"><small class="muted">'+(localResult?'Resultado confirmado pela interface':(/^local_/.test(o.result_source)?'Ação local, sem IA':'Relato da IA sobre a execução'))+'</small><div>'+chatTextMarkup(str(o.result))+'</div>'+searchResultLink(o)+'</div>':"")+(active?'<div class="buttonset">'+button("Parar operador","stop","operator-stop","dangerbutton compact",idAttr(o.id))+'</div>':scope.mode==="computer"&&["failed","timeout","interrompida","cancelled"].includes(status)?'<div class="buttonset">'+button("Revisar e tentar novamente","refresh","operator-retry","secondary compact",idAttr(o.id))+button("Copiar diagnóstico","info","operator-diagnostic","secondary compact",idAttr(o.id))+(providerFailure?button("Ativar alternativas gratuitas","network","model-fallback-open","primary compact")+button("Testar Calculadora local","activity","operator-local-test","secondary compact"):"")+'</div>':"")+'</section>';
+ return '<section class="operator-card" data-entry="operator-'+esc(o.id)+'"><div class="plan-heading">'+ico("activity")+'<div><small>OPERADOR · AÇÃO REAL</small><strong>'+esc(o.objective||"Operação")+'</strong></div><span class="badge '+(status==="success"?"good":status==="running"?"active":status==="failed"||status==="timeout"?"bad":"pending")+'">'+esc(operatorStatuses[status]||status)+'</span></div><p class="operator-target">'+esc(target)+'</p>'+(o.error?'<div class="chat-error" role="alert">'+esc(str(o.error))+(providerFailure?'<p class="small">O provedor não conseguiu responder. Isso não confirma falha na automação da janela. Confira os eventos antes de tentar novamente.</p>':'')+'</div>':"")+(status==="running"?'<div class="operator-running"><span class="spinner"></span> Executando a tarefa autorizada. Acompanhe o progresso abaixo.</div>':"")+(ev.length?'<div class="operator-events" role="log" aria-label="Eventos do operador">'+ev.slice(-12).map(e=>'<div class="operator-event"><time>'+esc(fmt(e.time))+'</time><span>'+esc(e.text||"")+'</span></div>').join("")+'</div>':"")+(o.result?'<div class="operator-result"><small class="muted">'+(localResult?'Resultado confirmado pela interface':(/^local_/.test(o.result_source)?'Ação local, sem IA':'Relato da IA sobre a execução'))+'</small><div>'+chatTextMarkup(str(o.result))+'</div>'+searchResultLink(o)+'</div>':"")+(active?'<div class="buttonset">'+button("Parar operador","stop","operator-stop","dangerbutton compact",idAttr(o.id))+'</div>':scope.mode==="computer"&&["partial","failed","timeout","interrompida","cancelled"].includes(status)?'<div class="buttonset">'+button("Revisar e tentar novamente","refresh","operator-retry","secondary compact",idAttr(o.id))+button("Copiar diagnóstico","info","operator-diagnostic","secondary compact",idAttr(o.id))+(providerFailure?button("Ativar alternativas gratuitas","network","model-fallback-open","primary compact")+button("Testar Calculadora local","activity","operator-local-test","secondary compact"):"")+'</div>':"")+'</section>';
 }
 function computerScopeChips(scope){
  const chips=[];
@@ -1032,7 +1032,7 @@ async function handle(btn){
    case "consent-revoke":providerGrantModal(id,false);break;
    case "operator-stop":await stopOperator(id);break;
    case "operator-diagnostic":await copyOperatorDiagnostic(id);break;
-   case "operator-retry":{const o=safeData(chat?.operators).find(x=>String(x.id)===String(id));if(o?.scope?.mode==="computer"&&["failed","timeout","interrompida","cancelled"].includes(o.status))retryOperator(o.objective);break;}
+   case "operator-retry":{const o=safeData(chat?.operators).find(x=>String(x.id)===String(id));if(o?.scope?.mode==="computer"&&["partial","failed","timeout","interrompida","cancelled"].includes(o.status))retryOperator(o.objective);break;}
    case "chat-speak":speakChat(id);break;
    case "chat-proposal":btn.disabled=true;try{await prepareChatMission(id)}finally{btn.disabled=false};break;
    case "chat-proposal-folder":await prepareChatMission(id,true);break;

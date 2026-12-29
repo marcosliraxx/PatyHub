@@ -1,3 +1,10 @@
+PATYHUB PREMIUM 3.1.6 — Recuperação inteligente de pesquisa
+- Pesquisa pública: OLX, Google e Bing, com alternativas limitadas, validação mais tolerante a mudanças legítimas de URL e evidências de resultados reais.
+- Quando a consulta não confirma anúncios, o cartão marca Parcial e preserva os links, distinguindo pesquisa feita de resultado não verificado; a fila autônoma registra revisão, não sucesso falso.
+- Senhas locais: qualquer texto não vazio é aceito, sem restrições artificiais de tamanho ou composição; preserva texto exato e proteção criptográfica. Não existe senha padrão pública.
+- Atualização: tentativas controladas diante de bloqueios temporários de arquivo do Windows e progresso não crítico; erros de ZIP e de gravação são relatados separadamente, hashes e rollback preservados.
+- A validação real do navegador e do Windows continua necessária.
+
 PATYHUB PREMIUM 3.1.5 — Central mais prática e protegida
 - Tela alinhada à altura disponível, rolagem interna e grupos de menus recolhíveis.
 - Excluir conversa individual com confirmação; operações ativas são protegidas e missões/arquivos independentes preservados.

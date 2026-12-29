@@ -42,11 +42,16 @@ def _encode(value):
 
 
 def _valid_password(value):
-    return isinstance(value,str) and 10 <= len(value) <= 128 and len(value.encode("utf-8")) <= 512 and "\x00" not in value
-
-
-def _candidate_password(value):
-    return isinstance(value,str) and 0 < len(value) <= 128 and len(value.encode("utf-8")) <= 512 and "\x00" not in value
+    # Accept exactly what the owner entered, without trimming, composition
+    # requirements or an artificial character limit. The HTTP JSON body is
+    # bounded by the server's general request limit; malformed UTF-8 fails.
+    if not isinstance(value,str) or not value:
+        return False
+    try:
+        value.encode("utf-8")
+    except UnicodeError:
+        return False
+    return True
 
 
 def _valid_username(value):
@@ -93,7 +98,7 @@ class LocalAuth:
             row=self._record()
             return {"enabled":row.get("enabled") is not False,
                     "username":row.get("username","") if row.get("enabled") is not False else "",
-                    "min_password_length":10}
+                    "min_password_length":1}
 
     def _save(self,values):
         try:
@@ -116,7 +121,7 @@ class LocalAuth:
             if len(salt)!=16 or len(expected)!=32 or row.get("iterations")!=ITERATIONS or row.get("algorithm")!="pbkdf2-sha256":
                 raise ValueError()
             user_match=_valid_username(username) and isinstance(row.get("username"),str) and hmac.compare_digest(username.casefold().encode("utf-8"),row["username"].casefold().encode("utf-8"))
-            candidate=_candidate_password(password)
+            candidate=_valid_password(password)
             digest=_derive(password if candidate else "invalid candidate",salt)
             password_match=hmac.compare_digest(digest,expected)
             ok=bool(user_match and candidate and password_match)
@@ -200,7 +205,7 @@ class LocalAuth:
             except UnicodeError:
                 valid=False
             if not valid:
-                raise LocalAuthError("Use de 10 a 128 caracteres na senha e repita-a corretamente.")
+                raise LocalAuthError("Informe uma senha não vazia e repita-a exatamente.")
             salt=secrets.token_bytes(16)
             digest=_derive(password,salt)
             self._save({"enabled":True,"username":username,"algorithm":"pbkdf2-sha256","salt":_encode(salt),

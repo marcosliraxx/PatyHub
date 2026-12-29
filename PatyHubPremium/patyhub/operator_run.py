@@ -13,7 +13,7 @@ from .storage.audit_trail import log
 
 MAX_STEPS=12
 MAX_SECONDS=180
-TERMINAL={"success","failed","cancelled","timeout","interrompida"}
+TERMINAL={"success","partial","failed","cancelled","timeout","interrompida"}
 
 class OperatorService:
     def __init__(self,engine,session_factory=None):
@@ -142,7 +142,9 @@ class OperatorService:
                         if not r["scope"].get("allow_browser"):
                             raise OperatorError("O navegador público não está autorizado.")
                         result=run_search_task(search_task,cancel,lambda text:self._event(id,text),computer_gate)
-                        if not cancel.is_set():self._finish(id,"success",result=result,result_source="local_search")
+                        if not cancel.is_set():
+                            status="partial" if result.startswith("Pesquisa parcial:") else "success"
+                            self._finish(id,status,result=result,result_source="local_search")
                         return
                 self._event(id,"Abrindo área isolada autorizada.")
                 if computer:
