@@ -1,10 +1,12 @@
-"""Private, explicitly approved GitHub releases; no shell, redirects or ZIP extraction."""
+"""Public GitHub release channel: pinned source, bounded ZIP, verified staged installation."""
 from __future__ import annotations
 
 import ast
 import base64
-from concurrent.futures import ThreadPoolExecutor
 import hashlib
+import io
+import stat
+import zipfile
 import json
 import os
 from pathlib import Path, PurePosixPath
@@ -19,7 +21,6 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from .store import protect, unprotect, StoreError
 
 REPOSITORY = "marcosliraxx/PatyHub"
 BRANCH = "homologacao-3"
@@ -29,10 +30,11 @@ APP_DIR = "PatyHubPremium"
 MAX_FILE = 3_000_000
 MAX_TOTAL = 40_000_000
 MAX_FILES = 1000
+MAX_ARCHIVE = 45_000_000
+MAX_ARCHIVE_ENTRIES = 5000
 HEX40 = re.compile(r"[0-9a-f]{40}\Z")
 HEX64 = re.compile(r"[0-9a-f]{64}\Z")
 VERSION_RE = re.compile(r"(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\Z")
-TOKEN_RE = re.compile(r"github_pat_[A-Za-z0-9_]{20,240}\Z")
 REQUIRED = {"app.py", "patyhub/__init__.py", "patyhub/store.py", "patyhub/engine.py",
             "patyhub/server.py", "patyhub/github_update.py", "patyhub/github_apply.py",
             "web/index.html", "web/app.js", "web/update.js", "web/style.css", "web/favicon.svg"}
@@ -166,18 +168,16 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 class GitHubClient:
-    def __init__(self, token):
-        if not isinstance(token, str) or not TOKEN_RE.fullmatch(token):
-            raise UpdateError("Use um token GitHub fine-grained válido, com leitura de Contents neste repositório.")
-        self._token = token
+    def __init__(self, token=None):
+        # Public channel: never send local GitHub credentials. The optional
+        # positional argument keeps the client constructor compatible with old tests.
         self._opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
 
     def _get(self, endpoint, *, allow_missing=False, max_bytes=5_000_000):
         # Endpoint comes exclusively from fixed literals or validated paths.
         # Never forward the Authorization header to a redirect or other host.
         url = API + endpoint
-        request = urllib.request.Request(url, headers={"Authorization": "Bearer " + self._token,
-                  "Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28",
+        request = urllib.request.Request(url, headers={"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28",
                   "User-Agent": "PatyHubPremium-Updater"})
         try:
             with self._opener.open(request, timeout=20) as response:
@@ -190,10 +190,10 @@ class GitHubClient:
         except urllib.error.HTTPError as e:
             if allow_missing and e.code == 404:
                 return None
-            if e.code in {401, 403, 404}:
-                raise UpdateError("O GitHub não autorizou o acesso. Confira o token e o repositório privado.") from None
-            if e.code == 429:
+            if e.code == 429 or (e.code == 403 and e.headers.get("X-RateLimit-Remaining") == "0"):
                 raise UpdateError("O limite temporário do GitHub foi atingido. Tente mais tarde.") from None
+            if e.code in {401, 403, 404}:
+                raise UpdateError("O canal público do PatyHub não está acessível no GitHub. Tente de novo mais tarde.") from None
             raise UpdateError("O GitHub não retornou a versão solicitada.") from None
         except (OSError, ValueError, UnicodeError) as e:
             if isinstance(e, UpdateError):
@@ -230,6 +230,102 @@ class GitHubClient:
         if len(b) != obj["size"]:
             raise UpdateError("Tamanho publicado não confere.")
         return b
+
+    def archive(self, commit):
+        if not isinstance(commit, str) or not HEX40.fullmatch(commit):
+            raise UpdateError("Commit inválido.")
+        url = "https://codeload.github.com/" + REPOSITORY + "/zip/" + commit
+        request = urllib.request.Request(url, headers={"Accept":"application/zip",
+                                                     "User-Agent":"PatyHubPremium-Updater"})
+        try:
+            with self._opener.open(request, timeout=45) as response:
+                if response.status != 200 or response.geturl() != url:
+                    raise UpdateError("O GitHub não retornou o pacote do commit solicitado.")
+                data = response.read(MAX_ARCHIVE + 1)
+                if len(data) > MAX_ARCHIVE:
+                    raise UpdateError("O pacote publicado excede o limite de tamanho.")
+                return data
+        except (OSError, ValueError) as exc:
+            if isinstance(exc, UpdateError):
+                raise
+            raise UpdateError("Não foi possível baixar o pacote publicado do GitHub.") from None
+
+
+def unpack_verified(data, files, commit, stage, progress=lambda n: None):
+    """Validate the entire archive directory and hash only manifest-selected files.
+    Never call ZipFile.extract/extractall; extra repository files are not installed."""
+    if not isinstance(data, bytes) or len(data) > MAX_ARCHIVE or not HEX40.fullmatch(commit):
+        raise UpdateError("Pacote de atualização inválido.")
+    prefix = REPOSITORY.rsplit("/", 1)[1] + "-" + commit
+    expected = {prefix + "/" + APP_DIR + "/" + rel: (rel, h) for rel, h in files.items()}
+    known, members, spellings, descendants = set(), {}, {}, set()
+    file_names = set()
+    total = 0
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            infos = archive.infolist()
+            if len(infos) > MAX_ARCHIVE_ENTRIES:
+                raise UpdateError("O pacote contém arquivos em excesso.")
+            for item in infos:
+                raw = item.filename
+                if raw != item.orig_filename or len(raw) > 450 or "\\" in raw or ":" in raw:
+                    raise UpdateError("O pacote contém um caminho inseguro.")
+                name = raw[:-1] if item.is_dir() else raw
+                parts = name.split("/")
+                if parts[0] != prefix or any(not p or p in {".",".."} or
+                    p.endswith((".", " ")) or any(ord(c)<32 or ord(c)==127 for c in p)
+                    for p in parts):
+                    raise UpdateError("O pacote contém um caminho inesperado.")
+                mode = (item.external_attr >> 16) & 0xFFFF
+                file_type = stat.S_IFMT(mode)
+                # Git archive emits normal regular files/directories; no links,
+                # devices, FIFOs, or encrypted entries anywhere in the archive.
+                if file_type not in {0, stat.S_IFREG, stat.S_IFDIR} or (
+                   file_type==stat.S_IFDIR and not item.is_dir()) or (
+                   file_type==stat.S_IFREG and item.is_dir()) or item.flag_bits & 1:
+                    raise UpdateError("O pacote contém um tipo de arquivo inseguro.")
+                key = name.casefold()
+                if key in known:
+                    raise UpdateError("O pacote contém nomes duplicados.")
+                known.add(key)
+                for i in range(1, len(parts)+1):
+                    spelling = "/".join(parts[:i])
+                    folded = spelling.casefold()
+                    if folded in spellings and spellings[folded] != spelling:
+                        raise UpdateError("O pacote contém nomes conflitantes.")
+                    spellings[folded] = spelling
+                    if i<len(parts):
+                        descendants.add(folded)
+                if not item.is_dir():
+                    file_names.add(key)
+                    if item.file_size < 0 or item.file_size > MAX_TOTAL:
+                        raise UpdateError("Arquivo publicado excede o limite de tamanho.")
+                    total += item.file_size
+                    if total > MAX_TOTAL:
+                        raise UpdateError("O pacote descompactado excede o limite de tamanho.")
+                    if name in expected:
+                        if item.file_size > MAX_FILE:
+                            raise UpdateError("Arquivo da versão excede o limite de tamanho.")
+                        members[name] = item
+            if file_names & descendants:
+                raise UpdateError("O pacote contém conflito de arquivo e diretório.")
+            if set(members) != set(expected):
+                raise UpdateError("O pacote publicado está incompleto.")
+            for count, (name, (rel, digest)) in enumerate(expected.items(), 1):
+                member = members[name]
+                with archive.open(member) as stream:
+                    blob = stream.read(MAX_FILE + 1)
+                if len(blob) != member.file_size or hashlib.sha256(blob).hexdigest() != digest:
+                    raise UpdateError("O hash de um arquivo publicado não confere.")
+                target = stage.joinpath(*checked_path(rel).parts)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                with target.open("xb") as stream:
+                    stream.write(blob)
+                progress(count)
+    except (zipfile.BadZipFile, zipfile.LargeZipFile, RuntimeError, OSError, ValueError, NotImplementedError) as exc:
+        if isinstance(exc, UpdateError):
+            raise
+        raise UpdateError("Não foi possível validar o pacote publicado.") from None
 
 
 def busy_engine(engine):
@@ -268,24 +364,13 @@ class GitHubUpdater:
         self.pending = None
         self.active = False
 
-    def _token(self):
-        record = read_json(self.secret_path, {})
-        encrypted = record.get("token_enc") if isinstance(record, dict) else None
-        if not encrypted:
-            raise UpdateError("Conecte o GitHub uma vez para consultar o repositório privado.")
-        try:
-            return unprotect(encrypted)
-        except (StoreError, OSError, ValueError, TypeError):
-            raise UpdateError("Não foi possível ler a credencial protegida deste usuário. Reconecte o GitHub.") from None
-
     def state(self):
         with self.lock:
-            profile = read_json(self.secret_path, {})
             saved = read_json(self.directory / STATE_FILE, {})
             if not isinstance(saved, dict):
                 saved = {}
             return {"version": read_version(self.root), "repository": REPOSITORY, "branch": BRANCH,
-                    "configured": bool(isinstance(profile, dict) and profile.get("token_enc")),
+                    "configured": True, "public_channel": True,
                     "available_on_windows": installed_root_ok(self.root, self.directory), "active": self.active,
                     "status": {k: saved[k] for k in ("phase", "message", "version", "commit", "progress") if k in saved}}
 
@@ -293,27 +378,20 @@ class GitHubUpdater:
         atomic_json(self.directory / STATE_FILE, {"phase": phase, "message": message, **kw})
 
     def configure(self, data):
+        # Backward-compatible endpoint; no token or credentials are needed or
+        # stored by this public release channel. Old credentials can be removed.
         if not isinstance(data, dict):
             raise UpdateError("Configuração inválida.")
-        token = data.get("token")
         with self.lock:
             if self.active:
                 raise UpdateError("Há uma atualização em andamento.")
-            self.pending = None
             if data.get("remove") is True:
                 try:
                     self.secret_path.unlink()
                 except FileNotFoundError:
                     pass
-                return self.state()
-            if os.name != "nt":
-                raise UpdateError("A credencial persistente requer o DPAPI do Windows.")
-            client = self.client_class(token)
-            client.commit()  # Read access proven before storing.
-            try:
-                atomic_json(self.secret_path, {"token_enc": protect(token)})
-            except (StoreError, OSError):
-                raise UpdateError("Não foi possível salvar o token com proteção do Windows.") from None
+            elif data.get("token"):
+                raise UpdateError("Não é preciso informar um token; o canal de atualização é público.")
             return self.state()
 
     def check(self):
@@ -322,7 +400,7 @@ class GitHubUpdater:
             if self.active:
                 raise UpdateError("Já existe uma atualização em andamento.")
             self.pending = None
-            client = self.client_class(self._token())
+            client = self.client_class(None)
             commit = client.commit()
             raw = client.content(MANIFEST, commit, missing=True)
             if raw is None:
@@ -353,7 +431,7 @@ class GitHubUpdater:
             with self.engine.lock:
                 if busy_engine(self.engine) or self.busy_extra():
                     raise UpdateError("Há atividades em andamento. Aguarde a conclusão para atualizar.")
-            client = self.client_class(self._token())
+            client = self.client_class(None)
             self.active = True
             self.pending = None
             self._set("download", "Preparando atualização...", version=pending["release"]["version"],
@@ -369,33 +447,13 @@ class GitHubUpdater:
         handed_off = False
         try:
             stage.mkdir(mode=0o700)
-            total_lock = threading.Lock()
-            total = 0
-            def fetch(item):
-                nonlocal total
-                rel,digest = item
-                blob = client.content(APP_DIR + "/" + rel, commit)
-                if len(blob) > MAX_FILE or hashlib.sha256(blob).hexdigest() != digest:
-                    raise UpdateError("O hash de um arquivo publicado não confere.")
-                with total_lock:
-                    total += len(blob)
-                    if total > MAX_TOTAL:
-                        raise UpdateError("A atualização excede o limite de tamanho permitido.")
-                target = stage.joinpath(*checked_path(rel).parts)
-                target.parent.mkdir(parents=True, exist_ok=True)
-                with target.open("xb") as stream:
-                    stream.write(blob)
-                return len(blob)
-            count = 0
-            work = list(files.items())
-            with ThreadPoolExecutor(max_workers=4) as pool:
-                # At most four outstanding requests. A failed hash or size
-                # bound does not queue the rest of an invalid release.
-                for offset in range(0, len(work), 4):
-                    for size in pool.map(fetch, work[offset:offset+4]):
-                        count += 1
-                        self._set("download", "Baixando e conferindo arquivos...", version=version, commit=commit,
-                                  progress=int(count/len(files)*80))
+            # Exactly one ZIP request regardless of the number of source files:
+            # anonymous API limits would prevent per-file fetching on large releases.
+            data = client.archive(commit)
+            def progress(count):
+                self._set("download", "Conferindo arquivos da versão...", version=version, commit=commit,
+                          progress=int(count/len(files)*80))
+            unpack_verified(data, files, commit, stage, progress)
             if read_version(stage) != version:
                 raise UpdateError("A versão no código não confere com o manifesto.")
             # Keep the installed runtime and the generated launch/test shortcuts.

@@ -11,6 +11,10 @@ _REQUEST = re.compile(
     r"(?is)\A\s*(?:crie|cria|faça|faca|escreva|gere|monte)\s+(?:um|uma)\s+"
     r"(trabalho(?:\s+de\s+tcc)?|tcc|documento|relatório|relatorio|artigo|redação|redacao)\s+"
     r"(?:sobre|com o tema)\s+(.{3,150}?)\s+(?:em|no)\s+(?:um\s+)?(?:word|docx)\b.{0,200}\Z")
+_WORD_FIRST = re.compile(
+    r"(?is)\A\s*(?:paty[,!:]?\s+)?(?:crie|cria|criar|faça|faca|escreva|gere|monte)\s+(?:(?:um|uma)\s+)?"
+    r"(documento|relatório|relatorio|artigo|trabalho|lista)\s+(?:em\s+|no\s+)?(?:word|docx)\b"
+    r"(?:\s+(?:sobre|com(?:\s+o\s+tema)?|de))?\s+(.{3,1250})\Z")
 _LONG = ["Resumo", "1 Introdução", "2 Fundamentação teórica", "3 Metodologia",
          "4 Desenvolvimento e discussão", "5 Considerações finais"]
 _SHORT = ["1 Introdução", "2 Desenvolvimento", "3 Conclusão"]
@@ -19,13 +23,21 @@ _SYSTEM = ("Você é redator acadêmico. Escreva em português do Brasil, em tex
 
 
 def parse_document(objective):
-    m = _REQUEST.match(objective) if isinstance(objective, str) else None
+    m = (_REQUEST.match(objective) or _WORD_FIRST.match(objective)) if isinstance(objective, str) else None
     if not m:
         return None
     return {"kind": m.group(1).lower(), "topic": m.group(2).strip(" \"'")}
 
 
-def _write_section(pairs, prompt, cancel, gate, event):
+def _write_section(pairs, prompt, cancel, gate, event, call_text=None):
+    if call_text is not None:
+        gate()
+        try:
+            answer=call_text(_SYSTEM,prompt)
+            if answer and answer.strip():return answer.strip()
+            raise OperatorError("Nenhuma IA autorizada respondeu ao documento.")
+        except OperatorError:raise
+        except Exception as exc:raise OperatorError(str(exc)) from None
     # Serviços remotos primeiro; o modelo local pequeno fica como último recurso.
     ordered = sorted(pairs, key=lambda x: "localhost" in x[0].get("url", "") or "127.0.0.1" in x[0].get("url", ""))
     error = "nenhuma IA disponível"
@@ -87,25 +99,25 @@ def save_docx(path, title, sections):
             out.writestr(name, data)
 
 
-def run_document(task, scope, pairs, cancel, gate, event):
+def run_document(task, scope, pairs, cancel, gate, event, call_text=None):
     from .local_commands import _root
     desk = _root(scope, "Desktop")
     topic = task["topic"]
-    names = _LONG if ("tcc" in task["kind"] or "trabalho" in task["kind"]) else _SHORT
+    names = _LONG if ("tcc" in task["kind"] or "trabalho" in task["kind"]) else (["Ideias e próximos passos"] if re.search(r"(?i)lista|ideias",topic) else _SHORT)
     base = re.sub(r"[^\w -]", "", topic)[:60].strip() or "Trabalho"
     sections, failure = [], None
     for number, name in enumerate(names, 1):
         event(f"Escrevendo {number}/{len(names)}: {name}")
-        size = "150 a 250" if name == "Resumo" else "500 a 800"
+        size = "150 a 250" if name == "Resumo" or len(names)==1 else "500 a 800"
         prompt = f"Tema: {topic}\nSeções do trabalho: {', '.join(names)}\nEscreva somente a seção “{name}”, com {size} palavras."
         try:
-            sections.append((name, _write_section(pairs, prompt, cancel, gate, event)))
+            sections.append((name, _write_section(pairs, prompt, cancel, gate, event,call_text)))
         except OperatorError as exc:
             if cancel.is_set() or not sections:
                 raise
             failure = str(exc)
             break
-    sections.append(("Referências", "Pendente: inclua somente fontes que você consultou e conferiu."))
+    if len(names)>1:sections.append(("Referências", "Pendente: inclua somente fontes que você consultou e conferiu."))
     suffix = " INCOMPLETO" if failure else ""
     path, n = desk / f"{base}{suffix}.docx", 1
     while path.exists():

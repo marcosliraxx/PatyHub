@@ -172,3 +172,10 @@ dialog:has(.quick-mission),dialog:has(.mission-confirm){width:min(550px,calc(100
 .workbench-shortcut .avatar .icon{width:16px;height:16px}
 @media(max-width:1200px){.workbench-layout{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:650px){.workbench-metrics{grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}.workbench-metric{padding:8px;gap:5px;align-items:flex-start;flex-direction:column}.workbench-metric .avatar{width:26px;height:26px}.workbench-metric .icon{width:14px;height:14px}.workbench-metric strong{font-size:18px}.workbench-metric small{font-size:10px}.workbench-shortcut-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.workbench-page .section-heading .buttonset{gap:6px}.sidebar .brand{margin-bottom:12px}.side-note{display:none}}
+
+/* Conversation polling changes individual timeline entries, not the viewport. */
+.chat-log{overflow-anchor:none;overscroll-behavior:contain;scroll-behavior:auto}
+.chat-board{min-height:0;height:calc(100dvh - 145px)}
+.chat-history{min-height:0}
+.chat-compose-shell{flex-shrink:0}
+@media(max-width:850px){.chat-board{height:calc(100dvh - 230px);min-height:320px}}

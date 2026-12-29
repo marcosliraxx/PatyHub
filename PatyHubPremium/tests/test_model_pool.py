@@ -87,6 +87,63 @@ class PoolTest(unittest.TestCase):
   self.engine.caller=caller
   with self.assertRaises(ProviderError):self.call(self.pool.snapshot([self.engine._provider_snapshot(self.id)]))
   self.assertEqual(seen,["a"])
+ @patch("patyhub.model_pool.list_models",return_value=ROWS)
+ def test_rotation_quota_to_ollama_with_account_cooldown(self,models):
+  self.grant()
+  local=self.store.create("provider",{"name":"Ollama","url":"http://127.0.0.1:11434/v1","adapter":"openai","model":"llama3.2:1b","model_cost":"free","timeout":60,"max_tokens":200})
+  pairs=[self.engine._provider_snapshot(pid) for pid in (self.id,local["id"])]
+  seen=[]
+  def caller(p,key,system,prompt,cancel):
+   seen.append(p["id"])
+   if p["id"]==self.id:raise ProviderError("HTTP 429",retryable=True,kind="rate_limit",status=429)
+   return "local response"
+  self.engine.caller=caller
+  snap=self.pool.snapshot(pairs)
+  self.assertEqual(self.call(snap,pairs)[1]["id"],local["id"])
+  self.assertEqual(self.call(snap,pairs)[1]["id"],local["id"])
+  self.assertEqual(seen,[self.id,local["id"],local["id"]])
+  self.assertTrue(any("temporariamente indisponível" in event for event in self.events))
+  self.assertTrue(any("Resposta recebida de Ollama" in event for event in self.events))
+  # A fresh operation also respects the same account's temporary limit.
+  self.assertEqual(self.call(self.pool.snapshot(pairs),pairs)[1]["id"],local["id"])
+  self.assertEqual(seen,[self.id,local["id"],local["id"],local["id"]])
+ @patch("patyhub.model_pool.list_models",return_value=ROWS)
+ def test_primary_accounts_before_same_account_alternatives(self,models):
+  self.grant()
+  local=self.store.create("provider",{"name":"Ollama","url":"http://127.0.0.1:11434/v1","adapter":"openai","model":"llama3.2:1b","model_cost":"free","timeout":60,"max_tokens":200})
+  pairs=[self.engine._provider_snapshot(pid) for pid in (self.id,local["id"])]
+  seen=[]
+  def caller(p,*args):
+   seen.append(p["model"])
+   if p["model"]=="a":raise ProviderError("timeout",retryable=True,kind="timeout")
+   return "local response"
+  self.engine.caller=caller
+  self.assertEqual(self.call(self.pool.snapshot(pairs),pairs)[1]["id"],local["id"])
+  self.assertEqual(seen,["a","llama3.2:1b"])
+ @patch("patyhub.model_pool.list_models",return_value=ROWS)
+ def test_local_account_not_in_payload_cannot_be_added_implicitly(self,models):
+  local=self.store.create("provider",{"name":"Ollama","url":"http://127.0.0.1:11434/v1","adapter":"openai","model":"llama3.2:1b","model_cost":"free","timeout":60,"max_tokens":200})
+  pair=self.engine._provider_snapshot(self.id)
+  seen=[]
+  def caller(p,*args):
+   seen.append(p["id"]);raise ProviderError("HTTP 429",retryable=True,kind="rate_limit",status=429)
+  self.engine.caller=caller
+  with self.assertRaises(ProviderError):self.call(self.pool.snapshot([pair]),[pair])
+  self.assertEqual(seen,[self.id])
+ def test_budget_reaches_fourth_authorized_account(self):
+  pairs=[self.engine._provider_snapshot(self.id)]
+  for n in range(3):
+   p=self.store.create("provider",{"name":f"Test {n}","url":f"http://127.0.0.1:{1235+n}/v1","adapter":"openai","model":f"m{n}","model_cost":"free","timeout":60,"max_tokens":200})
+   self.store.set_secret(p["id"],"fixture")
+   pairs.append(self.engine._provider_snapshot(p["id"]))
+  seen=[]
+  def caller(p,*args):
+   seen.append(p["id"])
+   if len(seen)<4:raise ProviderError("timeout",retryable=True,kind="timeout")
+   return "fourth"
+  self.engine.caller=caller
+  self.assertEqual(self.call(self.pool.snapshot(pairs),pairs)[0],"fourth")
+  self.assertEqual(seen,[pair[0]["id"] for pair in pairs])
 if __name__=="__main__":unittest.main()
 
 class RealHTTPPoolTest(unittest.TestCase):

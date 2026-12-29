@@ -1,4 +1,4 @@
-"""Explicit runtime same-account fallback grants; only verified zero-cost models."""
+"""Fair routing across approved accounts, plus explicit verified zero-cost model alternatives."""
 from __future__ import annotations
 import copy
 import hmac
@@ -9,6 +9,8 @@ from .providers import ProviderError,list_models,model_cost,recommend_model
 
 MAX_FALLBACK=2
 MAX_ATTEMPTS=3
+RATE_COOLDOWN=60
+QUOTA_COOLDOWN=300
 RECEIPT_SECONDS=600
 VERIFY_SECONDS=60
 
@@ -18,7 +20,7 @@ def _specific_free(row):
 class ModelPool:
     ID="runtime-model-fallback"
     def __init__(self,engine):
-        self.engine=engine;self.store=engine.store;self.receipts={}
+        self.engine=engine;self.store=engine.store;self.receipts={};self.cooldowns={}
     def _record(self):
         try:return self.store.get("consent",self.ID)
         except StoreError:return self.store.create("consent",{"id":self.ID,"salt":secrets.token_hex(32),"grants":{}})
@@ -112,52 +114,95 @@ class ModelPool:
         snapshot["verified"][pid]=ids
         snapshot["verified_at"][pid]=time.monotonic()
         return ids
+    def _cooldown_key(self,pair):
+        return self._fingerprint(pair,self._record())
     def call(self,pairs,snapshot,system,prompt,cancel,deadline,event,gate):
-        last=None;attempts=0
-        for p,key in pairs:
-            pair=(p,key);pid=p["id"];grant=snapshot["approved"].get(pid)
-            valid=bool(grant and self._valid(pair,grant))
-            primary=p["model"];preferred=snapshot["preferred"].get(pid)
-            models=[preferred,primary] if valid and preferred and preferred in snapshot["verified"].get(pid,[]) else [primary]
-            tried=set()
-            if valid and (pid,primary) in snapshot["failed"]:
-                models.extend(x for x in self._verified(pair,grant,snapshot,cancel,deadline,event,gate) if x not in models)
-            while models and attempts<MAX_ATTEMPTS:
-                model=models.pop(0)
-                if model in tried or (pid,model) in snapshot["failed"]:continue
-                tried.add(model)
+        # Every explicitly authorized account gets its primary/known-good attempt
+        # before any one account spends the remaining retry budget.
+        last=None;attempts=0;alternates=[]
+        pairs=list(pairs)
+        budget=max(MAX_ATTEMPTS,len(pairs)+MAX_FALLBACK)
+        def cooldown(pair,seconds=None):
+            with self.engine.lock:
+                stamp=time.monotonic()
+                self.cooldowns={k:v for k,v in self.cooldowns.items() if v>stamp}
+                token=self._cooldown_key(pair)
+                if seconds:
+                    self.cooldowns[token]=stamp+seconds
+                return self.cooldowns.get(token,0)>stamp
+        def valid_grant(pair):
+            grant=snapshot["approved"].get(pair[0]["id"])
+            return grant if grant and self._valid(pair,grant) else None
+        def check():
+            gate()
+            if cancel.is_set():raise ProviderError("Solicitação cancelada.",kind="cancelled")
+            if deadline-time.monotonic()<5:raise ProviderError("Prazo da operação encerrado.",kind="timeout")
+        def attempt(pair,model,reserved=0,grant=None):
+            nonlocal attempts,last
+            p,key=pair;pid=p["id"];primary=p["model"]
+            check()
+            remaining=int(deadline-time.monotonic())-reserved
+            if remaining<5:return None,"skipped"
+            if model!=primary and (not grant or not self._valid(pair,grant) or model not in snapshot["verified"].get(pid,[])):
+                return None,"skipped"
+            timeout=min(20,int(p.get("timeout",60)),remaining,grant["timeout"] if grant else 15)
+            # A sole loopback model may need time for an initial cold start.
+            from .providers import is_ollama_local
+            if is_ollama_local(p) and grant is None:timeout=min(int(p.get("timeout",60)),remaining,45)
+            cfg=dict(p,model=model,timeout=max(5,timeout))
+            attempts+=1;event(f"Tentativa {attempts}/{budget}: {p['name']} / {model} (até {cfg['timeout']} s).")
+            try:
+                reply=self.engine.caller(cfg,key,system,prompt,cancel)
+                if not isinstance(reply,str) or not reply.strip():raise ProviderError("Resposta vazia.",retryable=True,kind="model_response")
+                if cancel.is_set():raise ProviderError("Solicitação cancelada.",kind="cancelled")
+                if time.monotonic()>=deadline:raise ProviderError("Prazo da operação encerrado.",kind="timeout")
                 gate()
-                if cancel.is_set():raise ProviderError("Solicitação cancelada.",kind="cancelled")
-                remaining=int(deadline-time.monotonic())
-                if remaining<5:raise ProviderError("Prazo da operação encerrado.",kind="timeout")
-                if model!=primary and (not valid or not self._valid(pair,grant) or model not in self._verified(pair,grant,snapshot,cancel,deadline,event,gate) or not self._valid(pair,grant)):continue
-                if cancel.is_set():raise ProviderError("Solicitação cancelada.",kind="cancelled")
-                remaining=int(deadline-time.monotonic())
-                if remaining<5:raise ProviderError("Prazo da operação encerrado.",kind="timeout")
-                timeout=min(20,int(p.get("timeout",60)),remaining,grant["timeout"] if valid else 15)
-                cfg=dict(p,model=model,timeout=max(5,timeout))
-                attempts+=1;event(f"Tentativa {attempts}/{MAX_ATTEMPTS}: {p['name']} / {model} (até {cfg['timeout']} s).")
-                try:
-                    reply=self.engine.caller(cfg,key,system,prompt,cancel)
-                    if cancel.is_set():raise ProviderError("Solicitação cancelada.",kind="cancelled")
-                    if time.monotonic()>=deadline:raise ProviderError("Prazo da operação encerrado.",kind="timeout")
-                    gate()
-                    if model!=primary:
-                        if not self._valid(pair,grant):raise ProviderError("Autorização da alternativa revogada.",kind="cancelled")
-                        snapshot["preferred"][pid]=model
-                    return reply,cfg,key
-                except ProviderError as exc:
-                    last=exc;event(f"Modelo {model}: {exc}")
-                    if cancel.is_set() or exc.kind=="cancelled":raise
-                    eligible=(exc.kind in {"timeout","transport","rate_limit","model_response"} or exc.status==404 or (exc.status is not None and 500<=exc.status<600) or (exc.kind=="provider" and exc.retryable))
-                    if eligible:
-                        snapshot["failed"].add((pid,model))
-                        if valid and attempts<MAX_ATTEMPTS:
-                            ids=self._verified(pair,grant,snapshot,cancel,deadline,event,gate)
-                            models.extend(x for x in ids if x not in tried and x not in models)
-                    else:
-                        # No same-account fallback for auth/quota or malformed request.
-                        if not exc.retryable:raise
-                        break
-            if attempts>=MAX_ATTEMPTS:break
-        raise last or ProviderError("Nenhum provedor/modelo autorizado disponível nesta operação.",kind="provider")
+                if model!=primary:
+                    if not self._valid(pair,grant):raise ProviderError("Autorização da alternativa revogada.",kind="cancelled")
+                    snapshot["preferred"][pid]=model
+                event(f"Resposta recebida de {p['name']} / {model}.")
+                return (reply,cfg,key),"success"
+            except ProviderError as exc:
+                last=exc;event(f"{p['name']} / {model}: {exc}")
+                if cancel.is_set() or exc.kind=="cancelled":raise
+                if exc.kind in {"quota","rate_limit"} or exc.status in {402,429}:
+                    cooldown(pair,QUOTA_COOLDOWN if exc.kind=="quota" or exc.status==402 else RATE_COOLDOWN)
+                    event(f"Conta {p['name']} temporariamente indisponível por cota/limite; tentando outra conta autorizada.")
+                    return None,"account"
+                eligible=(exc.kind in {"timeout","transport","model_response","tokens"} or exc.status==404 or
+                          (exc.status is not None and 500<=exc.status<600) or (exc.kind=="provider" and exc.retryable))
+                if eligible:
+                    snapshot["failed"].add((pid,model))
+                    return None,"model"
+                if exc.retryable:return None,"account"
+                # Preserve fail-closed behavior for invalid/unexpected requests.
+                raise
+        for index,pair in enumerate(pairs):
+            p,key=pair;pid=p["id"]
+            if cooldown(pair):
+                event(f"Conta {p['name']} em pausa por limite/cota; tentando outra conta autorizada.")
+                continue
+            grant=valid_grant(pair);primary=p["model"];preferred=snapshot["preferred"].get(pid)
+            model=primary
+            if grant and preferred and preferred in snapshot["verified"].get(pid,[]) and (pid,preferred) not in snapshot["failed"]:
+                # Verify the cost again when cached catalogue expires.
+                if preferred in self._verified(pair,grant,snapshot,cancel,deadline-5*(len(pairs)-index-1),event,gate):model=preferred
+            if (pid,model) not in snapshot["failed"]:
+                result,state=attempt(pair,model,5*(len(pairs)-index-1),grant)
+                if result:return result
+            else:state="model"
+            if grant and state=="model":
+                alternates.append((pair,grant,model))
+        for pair,grant,model in alternates:
+            if attempts>=budget:break
+            if cooldown(pair):continue
+            p,key=pair;pid=p["id"]
+            if not self._valid(pair,grant):continue
+            ids=self._verified(pair,grant,snapshot,cancel,deadline,event,gate)
+            for alt in ids:
+                if attempts>=budget:break
+                if alt==model or (pid,alt) in snapshot["failed"]:continue
+                result,state=attempt(pair,alt,grant=grant)
+                if result:return result
+                if state=="account":break
+        raise last or ProviderError("Nenhum provedor/modelo autorizado disponível nesta operação; contas em pausa por limite/cota ou sem resposta.",kind="provider")

@@ -294,12 +294,8 @@ class Handler(BaseHTTPRequestHandler):
             elif path=="/api/action/manual":
                 value["id"]=e.add_manual(d["mission_id"],d)
             elif path=="/api/command/check":
-                from .local_commands import parse_command
-                from .local_calculator import parse_calculator_task
-                from .local_search import parse_search_task
-                from .documents import parse_document
-                text=d.get("text")
-                value["local"]=any(f(text) is not None for f in (parse_command,parse_calculator_task,parse_search_task,parse_document))
+                from .intent import command_route
+                value.update(command_route(d.get("text")))
             elif path=="/api/mission/open_folder":
                 value["path"]=e.mission_open_folder(d["id"])
             elif path=="/api/mission/export":

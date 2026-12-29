@@ -28,8 +28,10 @@ const icons={
   sparkle:'<path d="m12 2 2.7 7.3L22 12l-7.3 2.7L12 22l-2.7-7.3L2 12l7.3-2.7L12 2Z"/>'
 };
 function ico(name){return '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">'+(icons[name]||icons.info)+'</svg>'}
+const VERSION = document.querySelector("meta[name=paty-version]")?.content||"3.1.1";
 const TOKEN = $('meta[name="paty-token"]').content;
 let data={providers:[],catalogue:[],agents:[],missions:[],settings:{},platform:{},chats:[],assistant_profile:{}}, mission=null, page=window.PatyHubWorkspace.initial||"chat", missionId=null, missionTab="runs";
+const chatFollow=new Set();
 let chatId=null,chat=null,chatSelected=false,chatDrafts=new Map(),chatJobs=new Map(),chatApprovals=new Map(),chatErrors=new Map(),chatPreparing=false,chatSpeaking=false,chatRecognition=null;
 let dictationAllowed=false,speechAllowed=false,voiceSession=null,voiceSequence=0,dictationState="";
 let providerGrants=[],grantsLoaded=false,realtimeSession=null,realtimeSequence=0,computerConfig=null,modelFallbackConfig=null;
@@ -224,8 +226,8 @@ function detailPage(){
   controls.push(button("Configurações","settings","mission-settings"));
   const lastError=[...safeData(m.events)].reverse().find(e=>e.kind==="error");
   const failed=m.status==="falhou"?'<section class="failure-summary" role="alert"><div class="avatar">'+ico("alert")+'</div><div><strong>A missão falhou'+(!runs.length?' antes de iniciar a equipe':'')+'.</strong><p>'+esc(lastError?.text||"Nenhum erro detalhado foi registrado. Consulte a atividade.")+'</p><small>Confira a conexão e o modelo do provedor ou tente executar novamente. Para ver cliques e digitação, escolha a operação visível.</small></div><div class="buttonset">'+button("Ver atividade","activity","tab","secondary compact",'data-tab="events"')+button("Tentar novamente","refresh","mission-start","secondary compact")+'</div></section>':"";
-  if(!activeStatuses.has(m.status)&&m.status!=="pausada")controls.push(button("Trabalhar no computador","activity","operator-mission","secondary compact"));
-  return '<button type="button" class="back" data-action="nav" data-page="missions">'+ico("back")+'Todas as missões</button><div class="mission-header"><div class="mission-title"><span class="eyebrow">MISSÃO · '+esc(fmt(m.created_at))+'</span><h1>'+esc(m.title)+'</h1><p class="subtitle muted">'+badge(m.status)+' &nbsp; '+esc(providerName(m.provider_id))+(safeData(m.fallback_provider_ids).length?' &nbsp; · &nbsp; <span class="badge good">'+safeData(m.fallback_provider_ids).length+' alternativa(s)</span>':"")+' &nbsp; · &nbsp; <span class="mono">'+esc(m.workspace||"Nenhuma pasta")+'</span></p></div><div class="mission-controls">'+controls.join("")+'</div></div>'+failed+note("Missões coordenam agentes e propostas de arquivos. Para acompanhar cliques e digitação em uma janela, escolha Trabalhar no computador.")+'<div class="mission-overview">'+panel("Objetivo","Instrução que você definiu",m.objective?'<div class="mission-summary">'+esc(m.objective)+'</div>':'<p class="muted">Nenhum objetivo definido. Clique em Executar para iniciar a missão.</p>',ib("Editar dados da missão","edit","mission-settings"))+panel("Produção","Contagem real dos registros",'<div class="mini-grid"><div class="mini-stat"><strong>'+runs.filter(r=>r.status==="concluido").length+'/'+runs.length+'</strong><span>Agentes concluídos</span></div><div class="mini-stat"><strong>'+actions.filter(a=>a.status==="pendente").length+'</strong><span>Ações pendentes</span></div><div class="mini-stat"><strong>'+safeData(m.changed).length+'</strong><span>Arquivos alterados</span></div><div class="mini-stat"><strong>'+[p.auto_read,p.auto_create].filter(Boolean).length+'/2</strong><span>Permissões ativas</span></div></div>')+'</div>'+tabs(m)+missionTabBody(m);
+
+  return '<button type="button" class="back" data-action="nav" data-page="missions">'+ico("back")+'Todas as missões</button><div class="mission-header"><div class="mission-title"><span class="eyebrow">MISSÃO · '+esc(fmt(m.created_at))+'</span><h1>'+esc(m.title)+'</h1><p class="subtitle muted">'+badge(m.status)+' &nbsp; '+esc(providerName(m.provider_id))+(safeData(m.fallback_provider_ids).length?' &nbsp; · &nbsp; <span class="badge good">'+safeData(m.fallback_provider_ids).length+' alternativa(s)</span>':"")+' &nbsp; · &nbsp; <span class="mono">'+esc(m.workspace||"Nenhuma pasta")+'</span></p></div><div class="mission-controls">'+controls.join("")+'</div></div>'+failed+note("Missões coordenam agentes e propostas de arquivos. Para operações visíveis, descreva o pedido diretamente em Conversar.")+'<div class="mission-overview">'+panel("Objetivo","Instrução que você definiu",m.objective?'<div class="mission-summary">'+esc(m.objective)+'</div>':'<p class="muted">Nenhum objetivo definido. Clique em Executar para iniciar a missão.</p>',ib("Editar dados da missão","edit","mission-settings"))+panel("Produção","Contagem real dos registros",'<div class="mini-grid"><div class="mini-stat"><strong>'+runs.filter(r=>r.status==="concluido").length+'/'+runs.length+'</strong><span>Agentes concluídos</span></div><div class="mini-stat"><strong>'+actions.filter(a=>a.status==="pendente").length+'</strong><span>Ações pendentes</span></div><div class="mini-stat"><strong>'+safeData(m.changed).length+'</strong><span>Arquivos alterados</span></div><div class="mini-stat"><strong>'+[p.auto_read,p.auto_create].filter(Boolean).length+'/2</strong><span>Permissões ativas</span></div></div>')+'</div>'+tabs(m)+missionTabBody(m);
 }
 function runBody(m){
  const runs=safeData(m.runs);
@@ -246,6 +248,51 @@ function eventBody(m){const list=safeData(m.events);return panel("Atividade regi
 function filesBody(m){const list=safeData(m.changed);return panel("Arquivos modificados","Exporte somente os arquivos alterados registrados.",list.length?list.map(f=>'<div class="file-row">'+ico("file")+'<span class="mono">'+esc(str(f))+'</span></div>').join(""):empty("folder","Nenhum arquivo modificado","Arquivos alterados na missão serão registrados neste painel."),button("Exportar ZIP","download","mission-export","secondary compact","",!list.length))}
 function contextBody(m){const list=safeData(m.context);return panel("Contexto aprovado","Informação autorizada para o trabalho das IAs.",list.length?list.map(c=>'<div class="file-row">'+ico("layers")+'<span class="linewrap flexgrow">'+esc(c.label||c.id)+'</span><span class="small muted">'+esc(c.length??"—")+' caracteres</span></div>').join(""):empty("layers","Sem contexto aprovado","Inclua o resultado de uma ação quando desejar autorizá-lo como contexto."),button("Limpar","trash","context-clear","dangerbutton compact","",!list.length))+note("O contexto incluído pode ser enviado ao provedor de IA configurado quando uma missão for executada.",true)}
 function missionTabBody(m){switch(missionTab){case"actions":return actionBody(m);case"events":return eventBody(m);case"files":return filesBody(m);case"context":return contextBody(m);default:return runBody(m)}}
+// Update a conversation in place: preserve the actual input element, selection, focus
+// and the first visible timeline item while status polling updates other entries.
+function captureChatAnchor(log){
+  const top=log.getBoundingClientRect().top;
+  const entry=[...log.children].find(el=>el.dataset.entry&&el.getBoundingClientRect().bottom>top);
+  return {entry:entry?.dataset.entry,offset:entry?entry.getBoundingClientRect().top-top:0,top:log.scrollTop,bottom:log.scrollHeight-log.scrollTop-log.clientHeight<70};
+}
+function restoreChatAnchor(log,anchor,follow){
+  if(follow||anchor.bottom){log.scrollTop=log.scrollHeight;return;}
+  const el=[...log.children].find(n=>n.dataset.entry===anchor.entry);
+  if(el){log.scrollTop+=el.getBoundingClientRect().top-log.getBoundingClientRect().top-anchor.offset;}
+  else log.scrollTop=anchor.top;
+}
+function patchChatLog(log,next){
+  const anchor=captureChatAnchor(log), nodes=new Map([...log.children].map(e=>[e.dataset.entry,e]));
+  let cursor=log.firstElementChild;
+  for(const fresh of [...next.children]){
+    let node=nodes.get(fresh.dataset.entry);
+    if(node&&node.outerHTML!==fresh.outerHTML){node.replaceWith(fresh);if(cursor===node)cursor=fresh;node=fresh;}
+    if(!node)node=fresh;
+    if(node!==cursor)log.insertBefore(node,cursor);
+    nodes.delete(fresh.dataset.entry);
+    cursor=node.nextElementSibling;
+  }
+  for(const stale of nodes.values())stale.remove();
+  restoreChatAnchor(log,anchor,chatFollow.delete(chatKey()));
+}
+function patchChatShell(target,html){
+  const oldLog=target.querySelector("#chatLog");if(!oldLog||oldLog.dataset.chat!==chatKey())return false;
+  const template=document.createElement("template");template.innerHTML=html;
+  const next=template.content.querySelector("#chatLog");if(!next)return false;
+  // Keep the composer intact; only patch controls and the recent-conversation list.
+  for(const selector of [".chat-history-list",".chat-head",".chat-compose-actions"]){
+    const old=target.querySelector(selector),fresh=template.content.querySelector(selector);
+    if(old&&fresh&&old.outerHTML!==fresh.outerHTML){
+      const focused=old.contains(document.activeElement)?document.activeElement:null;
+      const action=focused?.dataset.action,id=focused?.dataset.id;
+      const scroll=old.scrollTop,left=old.scrollLeft;
+      old.replaceWith(fresh);fresh.scrollTop=scroll;fresh.scrollLeft=left;
+      if(action){[...fresh.querySelectorAll("[data-action]")].find(e=>e.dataset.action===action&&e.dataset.id===id)?.focus({preventScroll:true});}
+    }
+  }
+  const input=target.querySelector("#chatInput");if(input&&input.value!==chatDraft())input.value=chatDraft();
+  patchChatLog(oldLog,next);syncChatComposer();return true;
+}
 function render(force=false){
   renderNav();
   const workspace=window.PatyHubWorkspace;
@@ -253,13 +300,15 @@ function render(force=false){
   workspace.deactivate();
   let html=page==="chat"?chatPage():page==="missions"?missionList():page==="agents"?agentsPage():page==="providers"?providersPage():page==="settings"?settingsPage():page==="detail"?detailPage():overview();
   if(!force&&html===lastRender)return;
-  const target=$("#content"), priorFocus=document.activeElement, editableFocus=["missionSearch","chatInput"].includes(priorFocus?.id)?priorFocus.id:null;
+  const target=$("#content");
+  if(page==="chat"&&patchChatShell(target,html)){lastRender=html;return;}
+  const priorFocus=document.activeElement, editableFocus=["missionSearch","chatInput"].includes(priorFocus?.id)?priorFocus.id:null;
   const selection=editableFocus?[priorFocus.selectionStart,priorFocus.selectionEnd]:null;
   const oldLog=$("#chatLog"),oldId=oldLog?.dataset.chat,oldTop=oldLog?.scrollTop||0;
   const stick=!oldLog||oldLog.scrollHeight-oldLog.scrollTop-oldLog.clientHeight<100;
   target.innerHTML=html;lastRender=html;
   if(editableFocus){const el=$("#"+editableFocus);if(el){el.focus({preventScroll:true});try{el.setSelectionRange(selection[0],selection[1])}catch(e){}}}
-  const log=$("#chatLog");if(log){if(stick||oldId!==log.dataset.chat)log.scrollTop=log.scrollHeight;else log.scrollTop=oldTop;}if(page==="chat")syncChatComposer();
+  const log=$("#chatLog");if(log){if(chatFollow.delete(chatKey())||stick||oldId!==log.dataset.chat)log.scrollTop=log.scrollHeight;else log.scrollTop=oldTop;}if(page==="chat")syncChatComposer();
 }
 async function refresh(force=false,showError=false){
   if(busy)return;busy=true;
@@ -465,16 +514,16 @@ function missionCard(message){
     return '<section class="chat-plan linked-plan"><div class="plan-heading">'+ico("missions")+'<div><small>MISSÃO</small><strong>'+esc(linked?.title||message.plan?.title||"Missão preparada")+'</strong></div>'+(linked?.status?badge(linked.status):"")+'</div>'+(linked?.answer?'<p class="plan-result">'+esc(str(linked.answer))+'</p>':"")+'<div class="buttonset">'+button("Acompanhar missão","arrow","mission-open","secondary compact",idAttr(id))+'</div></section>';
   }
   const plan=message.plan;if(!plan||typeof plan!=="object"||!String(plan.objective||"").trim())return "";
-  return '<section class="chat-plan"><div class="plan-heading">'+ico("missions")+'<div><small>PROPOSTA DE MISSÃO</small><strong>'+esc(plan.title||"Missão preparada")+'</strong></div></div><p>'+esc(plan.objective)+'</p><small class="muted">Trabalhar no computador abre a operação visível. Executar com agentes coordena tarefas e arquivos. Nada é executado até você iniciar.</small><div class="buttonset">'+button("Trabalhar no computador","activity","operator-new","primary compact",idAttr(message.id))+button("Executar com agentes","play","chat-proposal","secondary compact",idAttr(message.id))+button("Outra pasta","folder","chat-proposal-folder","textbutton",idAttr(message.id))+'</div></section>';
+  return '<section class="chat-plan"><div class="plan-heading">'+ico("missions")+'<div><small>PROPOSTA DE MISSÃO</small><strong>'+esc(plan.title||"Missão preparada")+'</strong></div></div><p>'+esc(plan.objective)+'</p><small class="muted">Executar com agentes coordena tarefas e arquivos. Para ações no computador, descreva o pedido na conversa. Nada é executado só pela proposta.</small><div class="buttonset">'+button("Executar com agentes","play","chat-proposal","secondary compact",idAttr(message.id))+button("Outra pasta","folder","chat-proposal-folder","textbutton",idAttr(message.id))+'</div></section>';
 }
 function chatMessage(m){
   const isUser=m.role==="user",role=isUser?"user":m.role==="assistant"?"assistant":"system";
-  return '<article class="chat-message '+role+'"><div class="chat-avatar">'+(isUser?'<span>EU</span>':ico(role==="assistant"?"sparkle":"info"))+'</div><div class="chat-message-main"><div class="chat-message-meta"><strong>'+esc(isUser?"Você":role==="assistant"?assistantName():"Sistema")+'</strong><time>'+esc(fmt(m.time))+'</time></div><div class="chat-bubble">'+ (role==="assistant"?chatTextMarkup(m.text):esc(m.text??""))+(role==="assistant"?missionCard(m):"")+'</div>'+(role==="assistant"&&(m.provider||m.model||m.text)?'<div class="chat-message-tools">'+(m.text&&("speechSynthesis" in window)?ib("Ouvir resposta","speaker","chat-speak",idAttr(m.id)):"")+(m.provider||m.model?'<span class="small muted">'+esc([m.provider,m.model].filter(Boolean).join(" · "))+'</span>':"")+'</div>':"")+'</div></article>';
+  return '<article data-entry="message-'+esc(m.id)+'" class="chat-message '+role+'"><div class="chat-avatar">'+(isUser?'<span>EU</span>':ico(role==="assistant"?"sparkle":"info"))+'</div><div class="chat-message-main"><div class="chat-message-meta"><strong>'+esc(isUser?"Você":role==="assistant"?assistantName():"Sistema")+'</strong><time>'+esc(fmt(m.time))+'</time></div><div class="chat-bubble">'+ (role==="assistant"?chatTextMarkup(m.text):esc(m.text??""))+(role==="assistant"?missionCard(m):"")+'</div>'+(role==="assistant"&&(m.provider||m.model||m.text)?'<div class="chat-message-tools">'+(m.text&&("speechSynthesis" in window)?ib("Ouvir resposta","speaker","chat-speak",idAttr(m.id)):"")+(m.provider||m.model?'<span class="small muted">'+esc([m.provider,m.model].filter(Boolean).join(" · "))+'</span>':"")+'</div>':"")+'</div></article>';
 }
 const operatorStatuses={prepared:"Preparado",running:"Em execução",success:"Concluído",failed:"Falhou",cancelled:"Cancelado",interrompida:"Interrompido",timeout:"Tempo encerrado"};
 async function copyOperatorDiagnostic(id){
  const o=safeData(chat?.operators).find(x=>String(x.id)===String(id));if(!o)throw Error("Operação não encontrada.");
- const lines=["PatyHub Premium 3.0.1","Status: "+String(o.status||""),"Modo: "+String(o.scope?.mode||""),"Erro: "+String(o.error||"Sem erro registrado"),"Eventos:"];
+ const lines=["PatyHub Premium "+VERSION,"Status: "+String(o.status||""),"Modo: "+String(o.scope?.mode||""),"Erro: "+String(o.error||"Sem erro registrado"),"Eventos:"];
  for(const e of safeData(o.events).slice(-16))lines.push(String(e.time||"")+" | "+String(e.text||"").slice(0,1000));
  const diagnostic=lines.join("\n");
  try{await navigator.clipboard.writeText(diagnostic);toast("Diagnóstico copiado. Você pode colar e enviar.");}
@@ -483,7 +532,7 @@ async function copyOperatorDiagnostic(id){
 function operatorCard(o){
  const scope=o.scope||{},status=String(o.status||"prepared"),active=["prepared","running"].includes(status),ev=safeData(o.events),providerFailure=fallbackFailure(o),localResult=o.result_source==="local_calculator";
  const target=scope.mode==="computer"?"Computador · aplicativos, navegador e pastas autorizadas":scope.mode==="window"?"Janela autorizada: "+(scope.app||"Windows"):scope.mode==="notepad"||scope.kind==="desktop"?"Bloco de Notas":scope.start_url||scope.url||"Navegador dedicado";
- return '<section class="operator-card"><div class="plan-heading">'+ico("activity")+'<div><small>OPERADOR · AÇÃO REAL</small><strong>'+esc(o.objective||"Operação")+'</strong></div><span class="badge '+(status==="success"?"good":status==="running"?"active":status==="failed"||status==="timeout"?"bad":"pending")+'">'+esc(operatorStatuses[status]||status)+'</span></div><p class="operator-target">'+esc(target)+'</p>'+(o.error?'<div class="chat-error" role="alert">'+esc(str(o.error))+(providerFailure?'<p class="small">O provedor não conseguiu responder. Isso não confirma falha na automação da janela. Confira os eventos antes de tentar novamente.</p>':'')+'</div>':"")+(status==="running"?'<div class="operator-running"><span class="spinner"></span> Executando no ambiente autorizado. Acompanhe a janela aberta.</div>':"")+(ev.length?'<div class="operator-events" role="log" aria-label="Eventos do operador">'+ev.slice(-12).map(e=>'<div class="operator-event"><time>'+esc(fmt(e.time))+'</time><span>'+esc(e.text||"")+'</span></div>').join("")+'</div>':"")+(o.result?'<div class="operator-result"><small class="muted">'+(localResult?'Resultado confirmado pela interface':(/^local_/.test(o.result_source)?'Ação local, sem IA':'Relato da IA sobre a execução'))+'</small><div>'+chatTextMarkup(str(o.result))+'</div></div>':"")+(active?'<div class="buttonset">'+button("Parar operador","stop","operator-stop","dangerbutton compact",idAttr(o.id))+'</div>':scope.mode==="computer"&&["failed","timeout","interrompida","cancelled"].includes(status)?'<div class="buttonset">'+button("Revisar e tentar novamente","refresh","operator-retry","secondary compact",idAttr(o.id))+button("Copiar diagnóstico","info","operator-diagnostic","secondary compact",idAttr(o.id))+(providerFailure?button("Ativar alternativas gratuitas","network","model-fallback-open","primary compact")+button("Testar Calculadora local","activity","operator-local-test","secondary compact"):"")+'</div>':"")+'</section>';
+ return '<section class="operator-card" data-entry="operator-'+esc(o.id)+'"><div class="plan-heading">'+ico("activity")+'<div><small>OPERADOR · AÇÃO REAL</small><strong>'+esc(o.objective||"Operação")+'</strong></div><span class="badge '+(status==="success"?"good":status==="running"?"active":status==="failed"||status==="timeout"?"bad":"pending")+'">'+esc(operatorStatuses[status]||status)+'</span></div><p class="operator-target">'+esc(target)+'</p>'+(o.error?'<div class="chat-error" role="alert">'+esc(str(o.error))+(providerFailure?'<p class="small">O provedor não conseguiu responder. Isso não confirma falha na automação da janela. Confira os eventos antes de tentar novamente.</p>':'')+'</div>':"")+(status==="running"?'<div class="operator-running"><span class="spinner"></span> Executando no ambiente autorizado. Acompanhe a janela aberta.</div>':"")+(ev.length?'<div class="operator-events" role="log" aria-label="Eventos do operador">'+ev.slice(-12).map(e=>'<div class="operator-event"><time>'+esc(fmt(e.time))+'</time><span>'+esc(e.text||"")+'</span></div>').join("")+'</div>':"")+(o.result?'<div class="operator-result"><small class="muted">'+(localResult?'Resultado confirmado pela interface':(/^local_/.test(o.result_source)?'Ação local, sem IA':'Relato da IA sobre a execução'))+'</small><div>'+chatTextMarkup(str(o.result))+'</div></div>':"")+(active?'<div class="buttonset">'+button("Parar operador","stop","operator-stop","dangerbutton compact",idAttr(o.id))+'</div>':scope.mode==="computer"&&["failed","timeout","interrompida","cancelled"].includes(status)?'<div class="buttonset">'+button("Revisar e tentar novamente","refresh","operator-retry","secondary compact",idAttr(o.id))+button("Copiar diagnóstico","info","operator-diagnostic","secondary compact",idAttr(o.id))+(providerFailure?button("Ativar alternativas gratuitas","network","model-fallback-open","primary compact")+button("Testar Calculadora local","activity","operator-local-test","secondary compact"):"")+'</div>':"")+'</section>';
 }
 function computerScopeChips(scope){
  const chips=[];
@@ -522,64 +571,66 @@ function revokeComputer(){
  confirm("Revogar o Modo Computador?","A Paty deixará de iniciar tarefas neste modo sem nova autorização. Se houver uma operação no Computador ativa, a Central solicitará sua parada.",async()=>{computerConfig=await timedPost("/api/operator/computer/settings",{enabled:false},10000);toast("Autorização do Computador revogada.");},"Revogar e parar");
 }
 async function openOperatorChat(){
- if(chatId==null){const r=await post("/api/chat/create",{});if(r.id==null)throw Error("Não foi possível criar a conversa.");await openChat(r.id);}
+ if(chatId==null){const r=await post("/api/chat/create",{});if(r.id==null)throw Error("Não foi possível criar a conversa.");if(page!=="chat"||chatId!=null)throw Error("A conversa mudou.");const old=chatDraft();chatId=r.id;chatSelected=true;chatDrafts.set(chatKey(),old);chatDrafts.delete("new");chat={id:r.id,title:"Nova conversa",messages:[],operators:[]};}
  return chatId;
 }
-async function startComputerOperation(objective,alreadyConfigured=false){
+async function startComputerOperation(objective,alreadyConfigured=false,fromInput=false){
+ const originKey=chatKey();
  const cfg=await api("/api/operator/computer/settings");computerConfig=cfg;
+ if(page!=="chat"||chatKey()!==originKey)throw Error("A conversa mudou. Envie novamente.");
  if(!cfg.enabled||!cfg.standing_approval){
    if(alreadyConfigured)throw Error("As configurações ou as contas mudaram. Atualize a autorização do Computador.");
-   computerSettingsModal(cfg,()=>startComputerOperation(objective,true),objective);return;
+   computerSettingsModal(cfg,()=>{if(page!=="chat"||chatKey()!==originKey)throw Error("A conversa mudou. Envie novamente.");return startComputerOperation(objective,true,fromInput)},objective);return;
  }
+ if(page!=="chat"||chatKey()!==originKey)throw Error("A conversa mudou. Envie novamente.");
  const id=await openOperatorChat();
  const result=await timedPost("/api/operator/prepare",{chat_id:id,objective,scope:{kind:"computer"}},65000);
  if(result.id==null)throw Error("Não foi possível preparar o operador.");
  if(!result.standing_approval){
    try{await timedPost("/api/operator/cancel",{id:result.id},5000)}catch(e){}
    if(alreadyConfigured)throw Error("As contas mudaram durante a preparação. Renove a autorização.");
-   const updated=await api("/api/operator/computer/settings");computerConfig=updated;computerSettingsModal(updated,()=>startComputerOperation(objective,true),objective);return;
+   const updated=await api("/api/operator/computer/settings");computerConfig=updated;computerSettingsModal(updated,()=>{if(page!=="chat"||String(chatId)!==String(id))throw Error("A conversa mudou. Envie novamente.");return startComputerOperation(objective,true,fromInput)},objective);return;
  }
  const providers=safeData(result.providers);
- if(!result.consent_key||!providers.length||providers.some(p=>p.id==null||!p.url||!p.model||!p.adapter))throw Error("O operador não recebeu uma autorização válida.");
- await timedPost("/api/operator/start",{id:result.id,consent_key:result.consent_key,standing:true,approve_egress:false,approved_providers:exactProviders(providers)},15000);
+ try{
+   if(page!=="chat"||String(chatId)!==String(id))throw Error("A conversa mudou. A operação não foi iniciada.");
+   if(!result.consent_key||!providers.length||providers.some(p=>p.id==null||!p.url||!p.model||!p.adapter))throw Error("O operador não recebeu uma autorização válida.");
+   await timedPost("/api/operator/start",{id:result.id,consent_key:result.consent_key,standing:true,approve_egress:false,approved_providers:exactProviders(providers)},15000);
+ }catch(err){
+   // Cancel only a still-prepared record; a timeout may have started an operation.
+   try{const latest=await api("/api/chat/"+encodeURIComponent(id));const item=safeData(latest.operators).find(o=>String(o.id)===String(result.id));if(item?.status==="prepared")await timedPost("/api/operator/cancel",{id:result.id},5000);}catch(e){}
+   throw err;
+ }
  toast("A Paty começou a trabalhar no computador. Acompanhe as janelas ou pare pelo cartão da operação.");
- await openChat(id);await refresh(true);
+ if(fromInput&&chatDrafts.get(chatKey(id))?.trim()===objective)chatDrafts.set(chatKey(id),"");
+ chatFollow.add(chatKey(id));
+ const updatedChat=await api("/api/chat/"+encodeURIComponent(id));
+ if(page==="chat"&&String(chatId)===String(id)){chat=updatedChat;render(true);}
+ await refresh(false);
 }
-async function operatorModal(messageId,initialObjective=null,retry=false){
- stopVoiceConversation();stopDictation();
- const m=safeData(chat?.messages).find(x=>String(x.id)===String(messageId)),initial=initialObjective||m?.plan?.objective||chatDraft()||"";
- let windows=[],windowsError="";try{const r=await api("/api/operator/windows");windows=safeData(r.windows);}catch(e){windowsError=e.message;}
- let cfg=null;try{cfg=await api("/api/operator/computer/settings");computerConfig=cfg;}catch(e){}
- const ready=cfg?.enabled&&cfg?.standing_approval;
- const options=windows.map((w,i)=>'<option value="'+i+'">'+esc((w.title||"Janela")+" · "+(w.app||"Windows"))+'</option>').join("");
- modalOpen("Trabalhar no computador",'<div class="computer-task">'+(retry?note("Uma nova tentativa não retoma automaticamente a sessão anterior. Confira as ações que já ocorreram e revise a tarefa abaixo antes de iniciar.",true):"")+area("O que devo fazer?","objective",initial,"rows=4 required","Conte a tarefa em palavras comuns.")+'<div class="buttonset">'+["abra a calculadora e calcule 7+5","pesquise no google por arcoll digital","abra o site arcoll.digital","abra a pasta downloads","organize meus downloads","desfaça a organização","status do computador","abra o gmail; depois abra o youtube","salve a rotina bom dia: abra o gmail; abra a agenda","rotina bom dia","crie uma pasta chamada Projetos na área de trabalho"].map(t=>'<button type="button" class="button secondary compact" data-quick="'+t+'">'+t+'</button>').join("")+'</div><div id="operatorComputerScope" class="computer-highlight"><div class="computer-status-card"><div class="avatar">'+ico("browser")+'</div><div class="grow"><strong>Computador completo</strong><p class="small muted">A Paty escolhe a janela, aplicativo ou site para esta tarefa, dentro da sua autonomia.</p></div><span class="badge '+(ready?"good":"pending")+'">'+esc(ready?"Autorizado":"Configurar uma vez")+'</span></div>'+(ready?computerScopeChips(cfg.scope):'<p class="small muted">Na primeira vez, confirme as áreas e IAs autorizadas. Depois, basta pedir a tarefa.</p>')+'</div><details class="wizard-advanced"><summary>'+ico("settings")+' Escolher uma área específica (opcional)</summary>'+select("Onde trabalhar?","kind",'<option value="computer" selected>Computador completo</option><option value="browser">Navegador visível (site público)</option><option value="desktop">Bloco de Notas (nova janela)</option><option value="window">Janela existente do Windows</option>',"","O modo Computador alterna entre áreas autorizadas sem exigir um endereço.",true)+'<div id="operatorBrowserScope" hidden>'+field("Endereço do site","url","","url","placeholder=https://exemplo.com/","Somente HTTPS e o mesmo domínio. O operador abre uma nova sessão sem seus logins.",true)+toggle("Permitir preencher campos de busca","allow_search",false,"O site pode receber a consulta digitada. Não permite login, envio de formulários ou publicações.")+'</div><div id="operatorWindowScope" hidden>'+select("Janela do Windows","window_index",'<option value="">Selecione uma janela</option>'+options,"",windows.length?"Abra a janela desejada antes de selecionar.":"Nenhuma janela compatível encontrada. Abra um aplicativo e tente atualizar.",true)+'<button type="button" id="refreshWindows" class="secondary compact">'+ico("refresh")+' Atualizar janelas</button><p id="windowStatus" class="small muted">'+esc(windowsError)+'</p></div></details>'+note("Acompanhe as janelas e pare quando quiser. O operador não realiza login, pagamentos, publicação, uploads ou mudanças em produção.",true)+'</div>',
- async fd=>{
-   const objective=String(fd.get("objective")||"").trim(),kind=String(fd.get("kind")||"");
-   if(!objective)throw Error("Descreva o trabalho.");
-   if(kind==="computer"){await startComputerOperation(objective);return;}
-   const scope={kind};if(kind==="browser"){let url;try{url=new URL(String(fd.get("url")||""));}catch(e){throw Error("Informe o endereço HTTPS completo do site.");}if(url.protocol!=="https:"||url.username||url.password)throw Error("Informe um endereço HTTPS sem credenciais.");scope.url=url.href;scope.allow_search=fd.has("allow_search");}else if(kind==="desktop")scope.app="bloco_de_notas";else if(kind==="window"){const index=String(fd.get("window_index")||"");const w=/^\d+$/.test(index)?windows[Number(index)]:null;if(!w)throw Error("Selecione uma janela compatível.");scope.kind="desktop";scope.app="selected_window";scope.window={handle:w.handle,pid:w.pid,process_created:w.process_created,app:w.app};}else throw Error("Escolha um ambiente válido.");
-   const id=await openOperatorChat();
-   const result=await timedPost("/api/operator/prepare",{chat_id:id,objective,scope},65000);
-   if(result.id==null)throw Error("Não foi possível preparar o operador.");
-   operatorConsent(result);
- },ready?"Iniciar trabalho":"Continuar","OPERADOR");
- const kindSelect=modalForm.elements.kind;if(kindSelect)kindSelect.addEventListener("change",()=>{const group=$("#operatorBrowserScope"),win=$("#operatorWindowScope"),comp=$("#operatorComputerScope");if(group)group.hidden=kindSelect.value!=="browser";if(win)win.hidden=kindSelect.value!=="window";if(comp)comp.hidden=kindSelect.value!=="computer";$("#confirmModal").textContent=kindSelect.value==="computer"&&ready?"Iniciar trabalho":"Continuar";});
- $("#refreshWindows").addEventListener("click",async()=>{const epoch=modalEpoch;try{const r=await api("/api/operator/windows");if(epoch!==modalEpoch)return;windows=safeData(r.windows);modalForm.elements.window_index.innerHTML='<option value="">Selecione uma janela</option>'+windows.map((w,i)=>'<option value="'+i+'">'+esc((w.title||"Janela")+" · "+(w.app||"Windows"))+'</option>').join("");$("#windowStatus").textContent=windows.length?"Lista atualizada.":"Nenhuma janela compatível.";}catch(e){if(epoch===modalEpoch)$("#windowStatus").textContent=e.message;}});
-}
-function operatorConsent(result){
- const providers=safeData(result.providers),scope=result.scope||{},target=scope.mode==="window"?"Janela autorizada: "+(scope.title||scope.app||"Windows"):scope.mode==="notepad"||scope.kind==="desktop"?"Uma nova janela do Bloco de Notas":scope.start_url||scope.url||"Navegador dedicado";
- if(!providers.length||providers.some(p=>!p.id||!p.url||!p.model||!p.adapter)||!result.consent_key)throw Error("A autorização do operador não foi preparada.");
- modalOpen("Autorizar o operador",'<div class="fieldgrid single"><div><strong>'+esc(result.objective||"Operação")+'</strong><p class="muted small">'+esc(target)+'</p>'+ (safeData(scope.origins).length?'<p class="small muted">Destino permitido: '+esc(scope.origins.join(', '))+'</p>':'')+'</div></div>'+(scope.allow_search?note('A autorização inclui preencher campos de busca no site '+safeData(scope.origins).join(', ')+'. O site pode receber a consulta; não inclui envio de formulários, login ou publicação.',true):'')+note("O operador poderá ler textos e acionar controles no ambiente acima. As observações limitadas e o pedido serão enviados somente às IAs abaixo. Pode consumir créditos. Pare a qualquer momento; as ações já ocorridas não serão desfeitas.",true)+'<details class="wizard-advanced consent-details"><summary>'+ico("info")+' IAs, destinos e custos</summary><div class="consent-list">'+providers.map(p=>'<div class="consent-provider">'+ico("providers")+'<div><strong>'+esc(p.name||"Provedor")+'</strong><span class="small mono muted">'+esc(p.model)+' · '+esc(p.url)+'</span><span class="small muted">'+esc(modelCostLabel(p.model_cost))+'</span></div></div>').join("")+'</div></details>',async()=>{await timedPost("/api/operator/start",{id:result.id,consent_key:result.consent_key,approve_egress:true,approved_providers:exactProviders(providers)},15000);toast("Operador iniciado. Veja a janela autorizada.");await openChat(chatId);await refresh(true);},"Autorizar e trabalhar","OPERADOR");
+// Retry is explicit and reuses the original objective, never a second input.
+function retryOperator(objective){
+ confirm("Tentar novamente","A tarefa anterior pode ter realizado ações. Confirme que deseja repetir: "+objective,async()=>{await startComputerOperation(objective);},"Tentar novamente");
 }
 async function stopOperator(id){await timedPost("/api/operator/cancel",{id},10000);toast("Parada solicitada ao operador.");await refresh(true);}
 function chatWelcome(){
-  return '<div class="chat-welcome"><div class="chat-orb">'+ico("sparkle")+'</div><span class="eyebrow">ESTOU AQUI PARA AJUDAR</span><h1>Oi, eu sou '+esc(assistantName())+'.</h1><p>Me conta do teu jeito o que você quer fazer. Podemos conversar primeiro; quando estiver claro, preparo a missão pra você.</p><button type="button" class="chat-example" data-action="chat-example">'+ico("sparkle")+' Quero organizar meus projetos digitais '+ico("arrow")+'</button></div>';
+  return '<div data-entry="welcome" class="chat-welcome"><div class="chat-orb">'+ico("sparkle")+'</div><span class="eyebrow">ESTOU AQUI PARA AJUDAR</span><h1>Oi, eu sou '+esc(assistantName())+'.</h1><p>Converse comigo ou peça uma ação no computador, por texto ou microfone. Eu escolho o caminho adequado ao pedido.</p><button type="button" class="chat-example" data-action="chat-example">'+ico("sparkle")+' Quero organizar meus projetos digitais '+ico("arrow")+'</button></div>';
+}
+function chatTimeline(messages,operators){
+  const items=messages.map((m,i)=>({time:String(m.time||""),index:i,html:chatMessage(m)}));
+  for(const o of operators){
+    const time=String(o.created_at||o.events?.[0]?.time||"");
+    items.push({time,index:items.length,html:chatMessage({id:"operator-user-"+o.id,role:"user",text:o.objective,time})});
+    items.push({time,index:items.length,html:operatorCard(o)});
+  }
+  items.sort((a,b)=>a.time.localeCompare(b.time)||a.index-b.index);
+  return items.length?items.map(x=>x.html).join(""):chatWelcome();
 }
 function chatPage(){
   const messages=safeData(chat?.messages),running=chatJobs.has(chatKey())||chat?.status==="running";
   const error=chatErrors.get(chatKey())||chat?.error||"";
   const microphone=Boolean(window.SpeechRecognition||window.webkitSpeechRecognition),voiceCapable=microphone&&("speechSynthesis" in window);
-  return '<div class="chat-layout">'+chatHistory()+'<section class="chat-board"><header class="chat-head"><div class="chat-identity"><span class="avatar paty-avatar">'+ico("sparkle")+'</span><div><h2>'+esc(assistantName())+'</h2><p>Assistente da tua empresa digital</p></div></div>'+'<div class="buttonset">'+button("Trabalhar no computador","activity","operator-new","primary compact")+button("Personalizar","settings","chat-profile","secondary compact")+'</div></header><div class="chat-log" id="chatLog" data-chat="'+esc(chatKey())+'" role="log" aria-live="polite" aria-label="Conversa">'+(messages.length?messages.map(chatMessage).join(""):chatWelcome())+safeData(chat?.operators).map(operatorCard).join("")+(running||chatPreparing?'<div class="chat-working"><span class="spinner"></span><span>'+esc(chatPreparing?"Preparando a conversa…":assistantName()+" está pensando…")+'</span></div>':"")+(error?'<div class="chat-error" role="alert">'+ico("alert")+'<span>'+esc(error)+'</span></div>':"")+'</div><div class="chat-compose-shell"><div class="chat-composer"><div id="voiceStatus" class="voice-status-slot">'+voiceStatusMarkup()+'</div><textarea id="chatInput" aria-label="Mensagem para a assistente" rows="2" maxlength="12000" placeholder="Escreve aqui ou usa o microfone…"'+(voiceSession?" readonly":"")+'>'+esc(chatDraft())+'</textarea><div class="chat-compose-actions"><span class="small muted">Enter envia · Shift+Enter quebra linha</span><div class="buttonset">'+(microphone?'<button type="button" id="chatMic" class="iconbutton'+(chatRecognition?" recording":"")+'" title="'+(chatRecognition?"Parar ditado":"Ditar mensagem")+'" aria-label="'+(chatRecognition?"Parar ditado":"Ditar mensagem")+'" data-action="chat-dictate"'+(voiceSession?" disabled":"")+'>'+ico(chatRecognition?"stop":"mic")+'</button>':"")+button("Ligar para a Paty","speaker","realtime-toggle","secondary compact")+(voiceCapable?'<button id="chatVoice" type="button" class="secondary compact voice-button'+(voiceSession?" recording":"")+'" aria-pressed="'+Boolean(voiceSession)+'" data-action="chat-voice">'+ico(voiceSession?"stop":"speaker")+esc(voiceSession?"Encerrar voz":"Voz por turnos")+'</button>':"")+(running?button("Parar resposta","stop","chat-cancel","secondary compact"):'<button id="chatSend" class="primary compact" type="button" data-action="chat-send"'+(voiceSession||!chatDraft().trim()||chatPreparing?' disabled':'')+'>'+ico("send")+'Enviar</button>')+'</div></div></div><p class="chat-privacy">'+ico("shield")+' Não inclua senhas ou dados confidenciais. A conversa usa os provedores de IA autorizados por você.'+(!microphone?" O ditado não está disponível neste navegador.":"")+'</p></div></section></div>';
+  return '<div class="chat-layout">'+chatHistory()+'<section class="chat-board"><header class="chat-head"><div class="chat-identity"><span class="avatar paty-avatar">'+ico("sparkle")+'</span><div><h2>'+esc(assistantName())+'</h2><p>Assistente da tua empresa digital</p></div></div>'+'<div class="buttonset">'+button("Personalizar","settings","chat-profile","secondary compact")+'</div></header><div class="chat-log" id="chatLog" data-chat="'+esc(chatKey())+'" role="log" aria-live="polite" aria-label="Conversa">'+chatTimeline(messages,safeData(chat?.operators))+(running||chatPreparing?'<div data-entry="working" class="chat-working"><span class="spinner"></span><span>'+esc(chatPreparing?"Preparando a conversa…":assistantName()+" está pensando…")+'</span></div>':"")+(error?'<div data-entry="error" class="chat-error" role="alert">'+ico("alert")+'<span>'+esc(error)+'</span></div>':"")+'</div><div class="chat-compose-shell"><div class="chat-composer"><div id="voiceStatus" class="voice-status-slot">'+voiceStatusMarkup()+'</div><textarea id="chatInput" aria-label="Mensagem para a assistente" rows="2" maxlength="12000" placeholder="Converse ou peça uma ação aqui…"'+(voiceSession?" readonly":"")+'>'+esc(chatDraft())+'</textarea><div class="chat-compose-actions"><span class="small muted">Enter envia · Shift+Enter quebra linha</span><div class="buttonset">'+(microphone?'<button type="button" id="chatMic" class="iconbutton'+(chatRecognition?" recording":"")+'" title="'+(chatRecognition?"Parar ditado":"Ditar mensagem")+'" aria-label="'+(chatRecognition?"Parar ditado":"Ditar mensagem")+'" data-action="chat-dictate"'+(voiceSession?" disabled":"")+'>'+ico(chatRecognition?"stop":"mic")+'</button>':"")+button("Ligar para a Paty","speaker","realtime-toggle","secondary compact")+(voiceCapable?'<button id="chatVoice" type="button" class="secondary compact voice-button'+(voiceSession?" recording":"")+'" aria-pressed="'+Boolean(voiceSession)+'" data-action="chat-voice">'+ico(voiceSession?"stop":"speaker")+esc(voiceSession?"Encerrar voz":"Voz por turnos")+'</button>':"")+(running?button("Parar resposta","stop","chat-cancel","secondary compact"):'<button id="chatSend" class="primary compact" type="button" data-action="chat-send"'+(voiceSession||!chatDraft().trim()||chatPreparing?' disabled':'')+'>'+ico("send")+'Enviar</button>')+'</div></div></div><p class="chat-privacy">'+ico("shield")+' Não inclua senhas ou dados confidenciais. A conversa usa os provedores de IA autorizados por você.'+(!microphone?" O ditado não está disponível neste navegador.":"")+'</p></div></section></div>';
 }
 async function openChat(id){
   stopVoiceConversation();stopDictation();chatSelected=true;chatId=id;chat=null;page="chat";const m=await api("/api/chat/"+encodeURIComponent(id));
@@ -604,7 +655,19 @@ function chatConsent(id,text,providers,key,session=null){
 }
 async function submitChat(session=null){
   const text=chatDraft().trim();if(!text||chatPreparing||chatJobs.has(chatKey())||chat?.status==="running")return;
-  if(!session){try{if((await timedPost("/api/command/check",{text},8000)).local){chatDrafts.set(chatKey(),"");render(true);await startComputerOperation(text);return;}}catch(err){toast(err.message,true);return;}}
+  const origin=chatKey();
+  chatPreparing=true;chatErrors.delete(origin);syncChatComposer();
+  try{
+    const decision=await timedPost("/api/command/check",{text},8000);
+    if(page!=="chat"||chatKey()!==origin||(session&&voiceSession!==session))return;
+    if(decision.route==="computer"){
+      stopDictation();
+      if(session&&voiceSession===session)stopVoiceConversation();
+      await startComputerOperation(typeof decision.objective==="string"&&decision.objective?decision.objective:text,false,true);return;
+    }
+  }catch(err){chatErrors.set(origin,err.message);toast(err.message,true);return;}
+  finally{chatPreparing=false;syncChatComposer();render(false);}
+  if(page!=="chat"||chatKey()!==origin||(session&&voiceSession!==session))return;
   if(!data.providers.some(providerReady)){if(session&&voiceSession===session)stopVoiceConversation();modalOpen("Conecte uma IA",note("Adicione e teste um provedor de IA para conversar."),async()=>navigate("providers"),"Abrir provedores");return;}
   if(session&&session!==voiceSession)return;stopDictation();if(session){session.state="processing";syncVoiceUi();}chatPreparing=true;chatErrors.delete(chatKey());render(true);
   try{
@@ -623,10 +686,10 @@ async function sendChatWithApproval(id,text,providers,key,session=null,standing=
   if(chatJobs.has(chatKey(id)))throw Error("Aguarde a resposta atual.");
   const result=await timedPost("/api/chat/send",{id,text,approve_egress:!standing,standing,approved_providers:exactProviders(providers),consent_key:key},15000);
   if(result.job_id==null)throw Error("A central não retornou o trabalho da resposta.");
-  if(!standing)chatApprovals.set(chatKey(id),key);chatDrafts.set(chatKey(id),"");chatErrors.delete(chatKey(id));
-  if(String(chatId)===String(id)){const input=$("#chatInput");if(input)input.value="";}
+  if(!standing)chatApprovals.set(chatKey(id),key);if(chatDrafts.get(chatKey(id))?.trim()===text)chatDrafts.set(chatKey(id),"");chatErrors.delete(chatKey(id));
+  if(String(chatId)===String(id)){const input=$("#chatInput");if(input&&input.value!==chatDraft())input.value=chatDraft();}
   if(session&&voiceSession!==session){try{await timedPost("/api/chat/cancel",{id,job_id:result.job_id},8000)}catch(e){}}
-  if(session&&voiceSession===session){session.chatId=id;session.jobId=result.job_id;session.state="processing";syncVoiceUi();}trackChatJob(id,result.job_id,session);await refresh(true);
+  if(session&&voiceSession===session){session.chatId=id;session.jobId=result.job_id;session.state="processing";syncVoiceUi();}chatFollow.add(chatKey(id));trackChatJob(id,result.job_id,session);await refresh(true);
 }
 function recoverChatJob(c){
   const jobId=c?.job_id??c?.active_job_id;if(c?.status==="running"&&jobId!=null&&!chatJobs.has(chatKey(c.id)))trackChatJob(c.id,jobId);
@@ -900,18 +963,16 @@ async function handle(btn){
    case "realtime-toggle":await realtimeToggle();break;
    case "realtime-stop":await realtimeStop("Ligação encerrada.");break;
    case "realtime-audio":if(realtimeSession)await realtimePlay(realtimeSession);break;
-   case "operator-new":await operatorModal(id);break;
-   case "operator-mission":await operatorModal(null,mission?.objective);break;
    case "computer-settings":await showComputerSettings();break;
    case "computer-revoke":revokeComputer();break;
    case "model-fallback-open":await showModelFallback(id||null);break;
    case "model-fallback-revoke":revokeModelFallback(id);break;
-   case "operator-local-test":await operatorModal(null,"Abra a Calculadora, calcule 12 + 8 e diga o resultado.");break;
+   case "operator-local-test":setChatDraft("Abra a Calculadora, calcule 12 + 8 e diga o resultado.");await submitChat();break;
    case "consent-enable":providerGrantModal(id,true);break;
    case "consent-revoke":providerGrantModal(id,false);break;
    case "operator-stop":await stopOperator(id);break;
    case "operator-diagnostic":await copyOperatorDiagnostic(id);break;
-   case "operator-retry":{const o=safeData(chat?.operators).find(x=>String(x.id)===String(id));if(o?.scope?.mode==="computer"&&["failed","timeout","interrompida","cancelled"].includes(o.status))await operatorModal(null,o.objective,true);break;}
+   case "operator-retry":{const o=safeData(chat?.operators).find(x=>String(x.id)===String(id));if(o?.scope?.mode==="computer"&&["failed","timeout","interrompida","cancelled"].includes(o.status))retryOperator(o.objective);break;}
    case "chat-speak":speakChat(id);break;
    case "chat-proposal":btn.disabled=true;try{await prepareChatMission(id)}finally{btn.disabled=false};break;
    case "chat-proposal-folder":await prepareChatMission(id,true);break;
@@ -961,4 +1022,3 @@ if(window.PatyHubWorkspace.initial)render(true);
 refresh(true,true);interval=setInterval(()=>{if(!document.hidden&&!modal.open)refresh(false,false)},2500);
 document.addEventListener("visibilitychange",()=>{if(document.hidden){stopVoiceConversation();stopDictation();}else if(!modal.open)refresh(false,false)});window.addEventListener("pagehide",()=>{stopVoiceConversation();stopDictation();realtimeStop();});
 
-document.addEventListener("click",e=>{const b=e.target.closest("[data-quick]");if(!b)return;const f=b.closest("form")||document;const t=f.querySelector('[name="objective"]');if(t){t.value=b.dataset.quick;t.dispatchEvent(new Event("input",{bubbles:true}));t.focus();}});

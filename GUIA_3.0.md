@@ -1,3 +1,7 @@
+# Atualização 3.1.1
+
+O canal homologacao-3 tornou-se público por autorização do proprietário. A partir de 3.1.1, o botão Atualizar consulta automaticamente a publicação, sem token. Use a conversa única para pedidos explícitos ou perguntas. O guia histórico abaixo descreve a linha de homologação anterior.
+
 # PatyHub Premium 3.1.0 · Guia de atualização
 
 **Edição para homologação.** O ZIP contém o sistema completo derivado do 2.2.0. A instalação local pode ser testada agora. A arquitetura corporativa do PDF foi implementada parcialmente. Veja a tabela abaixo antes de conectar serviços ou dados sensíveis.

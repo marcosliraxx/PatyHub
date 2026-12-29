@@ -238,28 +238,31 @@ class ChatService:
         timer=threading.Timer(CHAT_SECONDS,timeout);timer.daemon=True
         def worker():
             try:
-                last=None
-                for p,secret in pairs[:8]:
-                    remain=deadline-time.monotonic()
-                    if cancel.is_set() or remain<5:break
-                    config=dict(p,timeout=min(int(p.get("timeout",60)),20,max(5,int(remain))))
-                    try:
-                        reply=self.engine.caller(config,secret,system,prompt,cancel)
-                        if not isinstance(reply,str) or not reply.strip():raise ProviderError("Resposta vazia.",retryable=True,kind="provider")
-                        with self.lock:
-                            if not cancel.is_set() and time.monotonic()<deadline:
-                                message=_reply(reply)
-                                if re.search(r"(?i)\b(?:sem (?:criar |executar )?miss[aã]o|apenas convers[ae]|s[oó] convers[ae]|n[aã]o (?:crie|execute) (?:uma )?miss[aã]o)\b",text):
-                                    message.pop("plan",None)
-                                message.update(provider=p["name"],model=p["model"])
-                                self._finish(id,jid,"success",message=message)
-                        return
-                    except ProviderError as exc:
-                        last=exc
-                        if not exc.retryable:break
-                with self.lock:
-                    if not cancel.is_set():
-                        self._finish(id,jid,"failed","Nenhum provedor autorizado respondeu. "+(str(last) if last else "Prazo de teste encerrado."))
+                model_snapshot=self.engine.model_pool.snapshot(pairs)
+                signature=self.engine._route_signature(pairs)
+                def route_gate():
+                    with self.engine.lock:
+                        try:
+                            latest=[self.engine._provider_snapshot(p["id"]) for p,_ in pairs]
+                            valid=self.engine._route_signature(latest)==signature
+                            if data.get("standing") is True:valid=valid and self.engine.consent.allowed(latest)
+                        except Exception:valid=False
+                        if not valid:
+                            raise ProviderError("Autorização da conversa revogada ou conta alterada.",kind="cancelled")
+                try:
+                    reply,p,secret=self.engine.model_pool.call(
+                        pairs,model_snapshot,system,prompt,cancel,deadline,lambda text:None,route_gate)
+                    with self.lock:
+                        if not cancel.is_set() and time.monotonic()<deadline:
+                            message=_reply(reply)
+                            if re.search(r"(?i)\b(?:sem (?:criar |executar )?miss[aã]o|apenas convers[ae]|s[oó] convers[ae]|n[aã]o (?:crie|execute) (?:uma )?miss[aã]o)\b",text):
+                                message.pop("plan",None)
+                            message.update(provider=p["name"],model=p["model"])
+                            self._finish(id,jid,"success",message=message)
+                except ProviderError as exc:
+                    with self.lock:
+                        if not cancel.is_set():
+                            self._finish(id,jid,"failed","Nenhum provedor autorizado respondeu. "+str(exc))
             except Exception:
                 with self.lock:
                     if not cancel.is_set():self._finish(id,jid,"failed","Não foi possível concluir a resposta. Confira os provedores.")

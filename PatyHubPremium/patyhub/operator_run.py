@@ -140,7 +140,11 @@ class OperatorService:
                                 self._finish(id,"success",result=result,result_source="local_calculator")
                             return
                     if document:
-                        result=run_document(document,r["scope"],pairs,cancel,computer_gate,lambda text:self._event(id,text))
+                        def document_call(system,prompt):
+                            reply,_,_=self.engine.model_pool.call(pairs,model_snapshot,system,prompt,cancel,deadline,
+                                lambda text:self._event(id,text),computer_gate)
+                            return reply
+                        result=run_document(document,r["scope"],pairs,cancel,computer_gate,lambda text:self._event(id,text),document_call)
                         if not cancel.is_set():
                             self._finish(id,"success",result=result,result_source="ai_document")
                         return

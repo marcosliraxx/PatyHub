@@ -236,38 +236,44 @@ function Start-OllamaLocal([string]$AppExe) {
 }
 function Invoke-OllamaHelper([string]$Venv,[string]$Mode,[int]$Seconds=60,[int]$Percent=95){
     if($Mode -notin @('--probe','--configure','--download')){throw 'Ação Ollama inválida.'}
-    $stdout=Join-Path $script:data ('ollama-'+[Guid]::NewGuid().ToString('N')+'.out')
-    $stderr=$stdout+'.err'
-    $p=$null;$seen=0
-    try {
-        $p=Start-Process -FilePath $Venv -ArgumentList @('-X','utf8','-m','patyhub.ollama_setup',$Mode) -WorkingDirectory $script:app -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru -WindowStyle Hidden
-        $watch=[Diagnostics.Stopwatch]::StartNew()
-        do {
-            if(Test-Path -LiteralPath $stdout){
-                $lines=@(Get-Content -LiteralPath $stdout -Encoding UTF8 -ErrorAction SilentlyContinue)
-                for($i=$seen;$i -lt $lines.Count;$i++){
-                    $line=[string]$lines[$i]
-                    if($line.StartsWith('Ollama:') -and $line.Length -le 240){Status $line $Percent}
-                }
-                $seen=$lines.Count
+    # Keep the native process handle open; Refresh() after exit used to
+    # discard the return code even when the local model was found.
+    $info=New-Object Diagnostics.ProcessStartInfo
+    $info.FileName=$Venv
+    $info.Arguments=(@(@('-X','utf8','-m','patyhub.ollama_setup',$Mode) | ForEach-Object {Quote-Native $_}) -join ' ')
+    $info.WorkingDirectory=$script:app
+    $info.UseShellExecute=$false;$info.CreateNoWindow=$true
+    $info.RedirectStandardOutput=$true;$info.RedirectStandardError=$true
+    $info.StandardOutputEncoding=[Text.Encoding]::UTF8
+    $info.StandardErrorEncoding=[Text.Encoding]::UTF8
+    $p=New-Object Diagnostics.Process;$p.StartInfo=$info
+    try{
+        if(!$p.Start()){throw 'Não foi possível iniciar a preparação do Ollama.'}
+        $errors=$p.StandardError.ReadToEndAsync()
+        $lineTask=$p.StandardOutput.ReadLineAsync()
+        $watch=[Diagnostics.Stopwatch]::StartNew();$eof=$false
+        do{
+            while(!$eof -and $lineTask.IsCompleted){
+                $line=$lineTask.GetAwaiter().GetResult()
+                if($null -eq $line){$eof=$true;break}
+                if($line.StartsWith('Ollama:') -and $line.Length -le 240){Status $line $Percent}
+                $lineTask=$p.StandardOutput.ReadLineAsync()
             }
-            if($p.HasExited){break}
+            if($p.HasExited -and $eof){break}
             if($watch.Elapsed.TotalSeconds -gt $Seconds){
-                Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+                try{$p.Kill();$p.WaitForExit()}catch{}
                 throw 'Tempo limite na preparação local do Ollama.'
             }
-            Start-Sleep -Milliseconds 300
-            [Windows.Forms.Application]::DoEvents()
-            $p.Refresh()
+            Start-Sleep -Milliseconds 150;[Windows.Forms.Application]::DoEvents()
         }while($true)
-        $p.WaitForExit();$p.Refresh()
-        if($null -eq $p.ExitCode){return 11}
+        $p.WaitForExit();[void]$errors.GetAwaiter().GetResult()
         return [int]$p.ExitCode
     }finally{
-        if($p -and !$p.HasExited){Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue}
-        foreach($file in @($stdout,$stderr)){Remove-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue}
+        try{if(!$p.HasExited){$p.Kill()}}catch{}
+        $p.Dispose()
     }
 }
+
 function Wait-OllamaLocal([string]$Venv){
     $watch=[Diagnostics.Stopwatch]::StartNew()
     do {
@@ -336,7 +342,7 @@ function Install-OllamaLocal([string]$Venv,[bool]$AllowDownload=$false){
             if($result -ne 0){throw 'O modelo local existente não respondeu ao teste.'}
             return
         }
-        # A caixa opcional, desmarcada por padrão, é a única autorização
+        # A caixa opcional, marcada por solicitação do usuário, autoriza o download
         # de download. O instalador nunca faz um download grande não pedido.
         if(!$AllowDownload){
             Status 'Ollama opcional adiado. Prepare pela Central quando quiser.' 98
@@ -357,13 +363,8 @@ function Install-OllamaLocal([string]$Venv,[bool]$AllowDownload=$false){
                 Get-OllamaSetup $download
                 Status 'Ollama: assinatura digital verificada. Instalando no teu perfil...' 95
                 $env:OLLAMA_HOST='127.0.0.1:11434';$env:OLLAMA_NO_CLOUD='1'
-                $proc=Start-Process -FilePath $download -ArgumentList @('/VERYSILENT','/NORESTART','/SUPPRESSMSGBOXES') -PassThru -WindowStyle Hidden
-                $watch=[Diagnostics.Stopwatch]::StartNew()
-                while(!$proc.HasExited){
-                    if($watch.Elapsed.TotalMinutes -gt 10){Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue;throw 'Tempo limite do instalador Ollama.'}
-                    Start-Sleep -Milliseconds 250;[Windows.Forms.Application]::DoEvents();$proc.Refresh()
-                }
-                if($proc.ExitCode -ne 0){throw 'Instalação opcional do Ollama falhou.'}
+                $installResult=Invoke-Native $download @('/VERYSILENT','/NORESTART','/SUPPRESSMSGBOXES') 600
+                if($installResult.ExitCode -ne 0){throw ('Instalação opcional do Ollama retornou código '+$installResult.ExitCode+'.')}
             }finally{
                 $env:OLLAMA_HOST=$previous;$env:OLLAMA_NO_CLOUD=$previousCloud
                 Remove-Item -LiteralPath $download -Force -ErrorAction SilentlyContinue
