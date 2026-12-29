@@ -119,6 +119,27 @@ class ComputerModeTest(unittest.TestCase):
   self.assertEqual(d["result_source"],"local_search")
   self.assertFalse(self.calls or self.sessions)
   self.assertEqual(session.search_public_google.call_args.args[0],"controle financeiro empresarial")
+ def test_exact_olx_action_routes_to_actual_observed_search(self):
+  from unittest.mock import patch,MagicMock
+  from patyhub.local_search import run_search_task
+  self.enable()
+  objective="encontre na olx algum veiculo ate 30 mil"
+  self.assertTrue(self.req("/api/command/check",{"text":objective})["local"])
+  p=self.req("/api/operator/prepare",{"chat_id":self.cid,"objective":objective,"scope":{"kind":"computer"}})
+  factory=MagicMock()
+  factory.return_value.__enter__.return_value.search_public_olx.return_value={"entries":[{"title":"Fixture carro","price_text":"R$ 25.000","url":"https://pa.olx.com.br/carro-123456"}]}
+  with patch("patyhub.local_search.run_search_task",side_effect=lambda *args:run_search_task(*args,session_factory=factory,display_seconds=0)):
+   self.req("/api/operator/start",self.start_data(p))
+   for _ in range(100):
+    d=self.req("/api/operator/"+p["id"])
+    if d["status"]!="running":break
+    time.sleep(.02)
+  self.assertEqual(d["status"],"success",d)
+  self.assertEqual(d["result_source"],"local_search")
+  self.assertFalse(self.calls or self.sessions)
+  self.assertIn("Fixture carro",d["result"])
+  self.assertIn("R$ 25.000",d["result"])
+  self.assertIn("pe=30000",factory.call_args.args[0]["start_url"])
  def test_key_change_requires_renewal(self):
   self.enable();p=self.prep();self.store.set_secret(self.pid,"changed")
   self.req("/api/operator/start",self.start_data(p),400)

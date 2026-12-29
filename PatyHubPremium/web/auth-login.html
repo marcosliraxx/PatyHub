@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="paty-login-page" content="1">
+  <meta name="paty-login-nonce" content="__PATY_LOGIN_NONCE__">
+  <title>Entrar · PatyHub Premium</title>
+  <link rel="stylesheet" href="/auth.css">
+  <script defer src="/auth-login.js"></script>
+</head>
+<body>
+  <main class="shell login-shell">
+    <header class="brand"><div class="mark" aria-hidden="true">PH</div><div><h1>PatyHub <span>PRO</span></h1><p>Empresa digital · Central local</p></div></header>
+    <section class="panel">
+      <h2>Entrar na Central</h2>
+      <p class="muted">Use o nome de usuário e a senha que você configurou neste computador.</p>
+      <form id="loginForm">
+        <label for="username">Usuário</label>
+        <input id="username" autocomplete="username" autocapitalize="none" spellcheck="false" required maxlength="80">
+        <label for="password">Senha</label>
+        <input type="password" id="password" autocomplete="current-password" required maxlength="128">
+        <button class="primary" type="submit" id="submit">Entrar</button>
+      </form>
+      <p class="status" id="message" role="status" aria-live="polite"></p>
+    </section>
+    <footer>Login local · Nenhuma senha é enviada a provedores de IA</footer>
+  </main>
+</body>
+</html>

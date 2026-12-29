@@ -98,7 +98,8 @@ def ready(process, directory, previous_nonce, timeout=35):
             isinstance(url,str) and re.fullmatch(r"http://127\.0\.0\.1:[0-9]{1,5}",url)):
             try:
                 with opener.open(url + "/",timeout=2) as response:
-                    if response.status == 200 and b"paty-token" in response.read(200000):
+                    body=response.read(200000)
+                    if response.status == 200 and (b"paty-token" in body or b"paty-login-page" in body):
                         # App only writes running.json after its full check passed.
                         return True
             except OSError:

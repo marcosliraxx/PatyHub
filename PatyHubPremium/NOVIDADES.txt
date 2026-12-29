@@ -1,3 +1,12 @@
+PATYHUB PREMIUM 3.1.5 — Central mais prática e protegida
+- Tela alinhada à altura disponível, rolagem interna e grupos de menus recolhíveis.
+- Excluir conversa individual com confirmação; operações ativas são protegidas e missões/arquivos independentes preservados.
+- Configurações > Login e segurança: proteção opcional com usuário próprio, senha de pelo menos 10 caracteres, sessão local e alteração/desativação mediante senha atual. Nunca há senha padrão. Login local não substitui a conta Windows nem as proteções do Tailscale.
+- Desinstalação registrada em Aplicativos instalados do Windows: confirmação, encerramento seguro, preservação de conversas, credenciais e projetos; não remove Python externo, Ollama ou Tailscale.
+- Pesquisa explícita em sites públicos: pedido OLX até 30 mil abre a página, confere preços visíveis e mostra links quando observados. Se a página bloquear a busca, informa a limitação e pode consultar resultados indexados, sem inventar preços.
+- Link de publicação GitHub removido da janela de atualização. A Central permanece em http://127.0.0.1:8766.
+- A execução visual no Windows, os sites externos e a desinstalação no Windows ainda exigem teste real; nenhuma funcionalidade foi declarada ilimitada.
+
 PATYHUB PREMIUM 3.1.4 — Endereço local fixo
 - A Central abre sempre em http://127.0.0.1:8766 (loopback), inclusive após reiniciar ou atualizar. O painel remoto mantém sua própria porta.
 - Se já estiver aberta, o atalho reaproveita a sessão existente. Uma porta ocupada não é trocada silenciosamente nem libera o serviço para a rede; informe o conflito.

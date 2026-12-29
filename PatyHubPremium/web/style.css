@@ -173,9 +173,54 @@ dialog:has(.quick-mission),dialog:has(.mission-confirm){width:min(550px,calc(100
 @media(max-width:1200px){.workbench-layout{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:650px){.workbench-metrics{grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}.workbench-metric{padding:8px;gap:5px;align-items:flex-start;flex-direction:column}.workbench-metric .avatar{width:26px;height:26px}.workbench-metric .icon{width:14px;height:14px}.workbench-metric strong{font-size:18px}.workbench-metric small{font-size:10px}.workbench-shortcut-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.workbench-page .section-heading .buttonset{gap:6px}.sidebar .brand{margin-bottom:12px}.side-note{display:none}}
 
-/* Conversation polling changes individual timeline entries, not the viewport. */
-.chat-log{overflow-anchor:none;overscroll-behavior:contain;scroll-behavior:auto}
-.chat-board{min-height:0;height:calc(100dvh - 145px)}
-.chat-history{min-height:0}
-.chat-compose-shell{flex-shrink:0}
-@media(max-width:850px){.chat-board{height:calc(100dvh - 230px);min-height:320px}}
+/* Application viewport: navigation and the main frame share exactly the
+   visible window. Content scrolls in the main region, chat scrolls only in its
+   conversation history and timeline. */
+html,body{height:100%;overflow:hidden}
+.shell{height:100vh;height:100dvh;min-height:0;overflow:hidden}
+.sidebar{height:100%;min-height:0}
+.mainframe{height:100%;min-height:0;overflow:hidden}
+.topbar,.footer{flex:0 0 auto}
+.topbar{position:relative}
+#content{flex:1 1 auto;min-height:0;overflow:auto;overscroll-behavior:contain}
+.chat-view #content{display:flex;flex-direction:column;overflow:hidden;padding-block:clamp(8px,2vh,22px)}
+.chat-layout{flex:1 1 auto;height:100%;min-height:0;width:100%;max-width:1500px;align-items:stretch;grid-template-rows:minmax(0,1fr);overflow:hidden}
+.chat-history,.chat-board{height:100%;min-height:0;max-height:none;overflow:hidden}
+.chat-history-list{flex:1 1 auto;display:grid;align-content:start;min-height:0;overscroll-behavior:contain;scrollbar-width:thin}
+.chat-head,.chat-compose-shell{flex:0 0 auto}
+.chat-log{flex:1 1 auto;overflow-y:auto;overflow-x:hidden;overflow-anchor:none;overscroll-behavior:contain;scroll-behavior:auto}
+.chat-composer textarea{max-height:clamp(65px,18vh,160px);overflow-y:auto;resize:vertical}
+.chat-compose-actions{min-width:0;flex-wrap:wrap}
+.chat-compose-actions .buttonset{min-width:0;flex-wrap:wrap}
+.nav-section{border-bottom:1px solid #262c3944;margin-bottom:4px;padding-bottom:4px}
+.nav-section-toggle{width:100%;display:flex;align-items:center;gap:9px;background:transparent;border:1px solid transparent;border-radius:8px;padding:9px 10px;color:var(--muted);font-size:12px;text-align:left;font-weight:650}
+.nav-section-toggle .icon{width:17px;height:17px;flex:0 0 auto}
+.nav-section-toggle span:first-of-type{flex:1;min-width:0}
+.nav-section-toggle:hover,.nav-section-toggle.selected{background:#24243a;color:var(--text)}
+.nav-chevron{font-size:18px;line-height:1;transition:transform .16s ease;color:var(--soft)}
+.nav-section-toggle[aria-expanded=true] .nav-chevron{transform:rotate(180deg)}
+#navigation .nav-section .navgroup{padding:4px 0 2px 9px;border-left:1px solid #3a3d4c;margin:4px 0 4px 17px}
+#navigation .nav-section .navbtn{padding:7px 8px;min-height:32px;font-size:12px}
+.chat-history-row{display:flex;align-items:center;gap:3px;border:1px solid transparent;border-radius:10px;min-width:0}
+.chat-history-row.selected{border-color:#4e4577;background:#28233e}
+.chat-history-row .chat-history-item{flex:1 1 auto;border:0;min-width:0;background:transparent}
+.chat-history-row .chat-history-item:hover{background:#242a40}
+.chat-history-delete{display:grid;place-items:center;flex:0 0 26px;width:26px;height:28px;border:1px solid transparent;border-radius:7px;background:transparent;color:var(--soft);margin-right:4px}
+.chat-history-delete .icon{width:15px;height:15px}
+.chat-history-delete:hover:not(:disabled),.chat-history-delete:focus-visible{color:var(--danger);background:#342333;border-color:#673b4b}
+@media(max-width:850px){
+  .sidebar{height:100dvh}
+  .chat-layout{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr);gap:8px}
+  .chat-history{height:auto;min-height:0;max-height:104px;padding:7px;display:flex;flex-direction:row;align-items:center;gap:6px}
+  .chat-new-button{flex:0 0 auto;align-self:center;width:auto;padding:8px;white-space:nowrap}
+  .chat-history-list{display:flex;overflow-x:auto;overflow-y:hidden;flex:1 1 auto;gap:5px}
+  .chat-history-row{flex:0 0 164px;min-width:0;max-width:164px}
+  .chat-history-row .chat-history-item{width:auto;padding:6px}
+  .chat-history-row .chat-history-item>.icon{display:none}
+  .chat-board{min-height:0;height:100%}
+  .chat-compose-shell{padding:8px}
+  .chat-head{padding:10px 12px}
+  .footer{padding:8px 12px;gap:4px}
+}
+@media(max-height:670px){.chat-view #content{padding-block:6px}.chat-view .footer{padding-block:5px}.chat-head{padding-block:8px}.chat-compose-shell{padding-block:6px}.chat-privacy,.chat-history-note{display:none}.chat-compose-actions>.muted{display:none}.chat-log{padding-block:10px}}
+@media(max-width:520px){.chat-view #content{padding-inline:8px}.chat-privacy{display:none}.chat-compose-actions>.muted{display:none}.chat-compose-actions .buttonset{gap:5px}.chat-history-row{flex-basis:142px;max-width:142px}}

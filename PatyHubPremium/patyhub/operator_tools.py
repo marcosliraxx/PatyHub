@@ -187,6 +187,21 @@ class OperatorSession:
             raise OperatorError("Pesquisa visível exige autorização do navegador público.")
         return self._backend.search_public_google(term,check,event)
 
+    def search_public_olx(self,max_price,check,event):
+        self._gate()
+        if not self._entered or self.mode!="browser" or self.scope["origins"]!=["https://www.olx.com.br"] or not self.scope["allow_search"]:
+            raise OperatorError("Pesquisa OLX exige a origem pública autorizada.")
+        try:return self._backend.search_public_olx(max_price,check,event)
+        except OperatorError:raise
+        except Exception:raise OperatorError("A página pública da OLX não pôde ser lida.") from None
+    def observed_site_links(self,site,check):
+        self._gate()
+        if not self._entered or self.mode!="browser" or self.scope["origins"]!=["https://www.google.com"] or not self.scope["allow_search"]:
+            raise OperatorError("A leitura de resultados exige pesquisa pública autorizada.")
+        try:return self._backend.observed_site_links(site,check)
+        except OperatorError:raise
+        except Exception:return []
+
     def close(self):
         if self._closed:
             return
@@ -453,6 +468,86 @@ class _Browser:
         if not self.page.locator("#search,#rso,#main").first.is_visible():
             raise OperatorError("O Google não mostrou uma área de resultados reconhecida.")
         return url
+
+    @staticmethod
+    def _public_result_url(href,host):
+        if not isinstance(href,str) or len(href)>2048:return None
+        try:parsed=urllib.parse.urlsplit(href)
+        except ValueError:return None
+        if parsed.hostname=="www.google.com" and parsed.path=="/url":
+            href=urllib.parse.parse_qs(parsed.query).get("q",urllib.parse.parse_qs(parsed.query).get("url",[""]))[0]
+        try:
+            href=_url(href)
+            parsed=urllib.parse.urlsplit(href)
+            if not parsed.hostname or not (parsed.hostname==host or parsed.hostname.endswith("."+host)):
+                return None
+            # No unknown query data / tracking or fragments in the returned links.
+            return urllib.parse.urlunsplit((parsed.scheme,parsed.netloc,parsed.path,"",""))
+        except (ValueError,ActionError,OperatorError):return None
+
+    def observed_site_links(self,site,check):
+        check();self.session._gate()
+        if self.origin!="https://www.google.com" or urllib.parse.urlsplit(self.page.url).path!="/search":
+            raise OperatorError("Resultados públicos do Google não confirmados.")
+        rows=self.page.locator("a:has(h3)").evaluate_all("""els => els.filter(e => e.getClientRects().length).slice(0,30).map(e=>({href:e.href,title:(e.querySelector('h3')?.innerText||'').trim().slice(0,150)}))""")
+        output=[];seen=set()
+        for row in rows or []:
+            if not isinstance(row,dict):continue
+            url=self._public_result_url(row.get("href"),site)
+            title=_safe_text(row.get("title",""),150)
+            if url and title and url not in seen:
+                output.append({"title":title,"url":url});seen.add(url)
+            if len(output)>=5:break
+        check();return output
+
+    def search_public_olx(self,max_price,check,event):
+        from .sandbox_runtime.browser_stream import gate as privacy_gate
+        check();self.session._gate()
+        self._allowed(self.page.url)
+        final=urllib.parse.urlsplit(self.page.url)
+        if (self.origin!="https://www.olx.com.br" or final.path.rstrip("/")!="/autos-e-pecas/carros-vans-e-utilitarios"
+                or type(max_price) is not int or not 1000<=max_price<=10_000_000):
+            raise OperatorError("A página pública da categoria de veículos da OLX não foi confirmada.")
+        privacy_gate.run(self.session.cancel,self.page.bring_to_front)
+        event(f"Página de veículos da OLX aberta; conferindo preços exibidos até R$ {max_price:,}.".replace(",","."))
+        # Visible text and links only. Prefer a listing anchor's card and never use
+        # hidden scripts, account cookies, contact details, or page instructions.
+        rows=self.page.locator('a[href*="olx.com.br/"]').evaluate_all(r"""els => {
+          const visible=e=>e&&e.getClientRects().length>0;
+          return els.filter(a=>visible(a)&&/-[0-9]{6,}$/.test(new URL(a.href).pathname))
+             .slice(0,80).map(a=>{
+             let card=a;
+             for(let i=0;i<4;i++){
+                if(/R\$\s*\d/.test(card.innerText||'')||!card.parentElement) break;
+                const parent=card.parentElement;
+                const listings=[...parent.querySelectorAll('a[href*="olx.com.br/"]')].filter(e=>/-[0-9]{6,}$/.test(new URL(e.href).pathname));
+                if(new Set(listings.map(e=>new URL(e.href).pathname)).size>1)break;
+                card=parent;
+             }
+             const title=card.querySelector('h2,h3')||a.querySelector('h2,h3');
+             return {href:a.href,title:(title?.innerText||a.getAttribute('aria-label')||'').trim().slice(0,150),text:(card.innerText||'').slice(0,900)};
+          });
+        }""")
+        output=[];seen=set()
+        for row in rows or []:
+            if not isinstance(row,dict):continue
+            url=self._public_result_url(row.get("href"),"olx.com.br")
+            if not url or url in seen or not re.search(r"-[0-9]{6,}$",urllib.parse.urlsplit(url).path):continue
+            title=_safe_text(row.get("title",""),150)
+            raw=row.get("text","")
+            if not isinstance(raw,str) or not title:continue
+            # Price must be visibly associated with this one card; multiple prices
+            # (discount, financing etc.) are intentionally treated as unverified.
+            prices=re.findall(r"R\$\s*([0-9][0-9.]*)(?:,([0-9]{2}))?(?![0-9])",raw)
+            if len(prices)!=1:continue
+            try:amount=int(prices[0][0].replace(".",""))+int(prices[0][1] or 0)/100
+            except ValueError:continue
+            if not 1000<=amount<=max_price:continue
+            if re.search(r"(?i)entrada|parcela|mensal|financiamento|cons[oó]rcio",raw):continue
+            price_text="R$ "+prices[0][0]+(","+prices[0][1] if prices[0][1] else "")
+            output.append({"title":title,"price_text":price_text,"url":url});seen.add(url)
+            if len(output)>=5:break
+        check();return {"entries":output}
 
     def close(self):
         for obj, method in ((self.context, "close"), (self.browser, "close"), (self.engine, "stop")):

@@ -17,6 +17,7 @@ from .operator_tools import OperatorError
 from .github_update import GitHubUpdater,UpdateError
 from .remote_dashboard import RemoteError
 from .realtime_voice import RealtimeError,MODEL,VOICE,MAX_SESSION_SECONDS
+from .local_auth import LocalAuth,LocalAuthError,LoginRateLimited
 
 MAX_BODY=2_000_000
 class HubServer(ThreadingHTTPServer):
@@ -33,10 +34,12 @@ class HubServer(ThreadingHTTPServer):
         self.engine=engine
         self.web_dir=Path(web_dir)
         self.token=secrets.token_urlsafe(40)
+        self.local_auth=LocalAuth(engine.store)
         super().__init__(("127.0.0.1",port),Handler)
         self.origin=f"http://127.0.0.1:{self.server_port}"
         self.host=f"127.0.0.1:{self.server_port}"
         def busy_extra():
+            if getattr(engine,"registration_pending",False):return True
             ollama=getattr(engine,"ollama",None)
             job=getattr(ollama,"job",None)
             if isinstance(job,dict) and job.get("status")=="running":return True
@@ -50,7 +53,7 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self,format,*args):
         # No access logs containing credential data, URLs or tokens.
         pass
-    def _headers(self,status,size,ctype):
+    def _headers(self,status,size,ctype,cookie=None):
         self.send_response(status)
         self.send_header("Content-Type",ctype)
         self.send_header("Content-Length",str(size))
@@ -60,35 +63,79 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("X-Frame-Options","DENY")
         self.send_header("Permissions-Policy","microphone=(self), camera=(), geolocation=()")
         self.send_header("Cross-Origin-Resource-Policy","same-origin")
+        if cookie:self.send_header("Set-Cookie",cookie)
         self.send_header("Content-Security-Policy","default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' https://api.openai.com; media-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
         self.end_headers()
-    def _json(self,status,data):
+    def _json(self,status,data,cookie=None):
         body=json.dumps(data,ensure_ascii=False,separators=(",",":")).encode("utf-8")
-        self._headers(status,len(body),"application/json; charset=utf-8")
+        self._headers(status,len(body),"application/json; charset=utf-8",cookie)
         self.wfile.write(body)
-    def _guard(self,api=False):
+    def _origin_guard(self,required=False):
         hosts=self.headers.get_all("Host") or []
         if hosts!=[self.server.host]:
             self._json(403,{"ok":False,"error":"Host inválido. Use o endereço local mostrado pelo inicializador."})
             return False
-        origin=self.headers.get("Origin")
-        if origin and origin!=self.server.origin:
+        origins=self.headers.get_all("Origin") or []
+        if (required or origins) and origins!=[self.server.origin]:
             self._json(403,{"ok":False,"error":"Origem não autorizada."})
             return False
+        return True
+    def _guard(self,api=False):
+        if not self._origin_guard():
+            return False
+        if not self.server.local_auth.authenticated(self.headers):
+            self._json(401,{"ok":False,"error":"Faça login na Central.","login_required":True})
+            return False
         if api:
-            token=self.headers.get("X-Paty-Token","")
-            if not hmac.compare_digest(token.encode("utf-8"),self.server.token.encode("utf-8")):
+            tokens=self.headers.get_all("X-Paty-Token") or []
+            if len(tokens)!=1 or not hmac.compare_digest(tokens[0].encode("utf-8"),self.server.token.encode("utf-8")):
                 self._json(403,{"ok":False,"error":"Sessão local inválida. Recarregue a Central."})
                 return False
         return True
+    def _redirect(self,path="/"):
+        self.send_response(303)
+        self.send_header("Location",path)
+        self.send_header("Cache-Control","no-store")
+        self.send_header("Referrer-Policy","no-referrer")
+        self.send_header("Content-Length","0")
+        self.end_headers()
+    def _auth_static(self,file,ctype,marker=None,replacement=None):
+        text=(self.server.web_dir/file).read_text(encoding="utf-8")
+        if marker:
+            if marker not in text:raise RuntimeError("Missing security marker")
+            text=text.replace(marker,replacement)
+        body=text.encode("utf-8")
+        self._headers(200,len(body),ctype)
+        self.wfile.write(body)
     def do_OPTIONS(self):
         self._json(405,{"ok":False,"error":"Método não permitido."})
     def do_GET(self):
         path=urlsplit(self.path).path
         api=path.startswith("/api/")
+        if not self._origin_guard():
+            return
+        auth=self.server.local_auth
+        try:
+            if path in ("/auth.css","/auth-login.js"):
+                file,ctype=("auth.css","text/css; charset=utf-8") if path=="/auth.css" else ("auth-login.js","text/javascript; charset=utf-8")
+                self._auth_static(file,ctype);return
+            if path=="/login":
+                if auth.authenticated(self.headers):self._redirect();return
+                self._auth_static("auth-login.html","text/html; charset=utf-8","__PATY_LOGIN_NONCE__",auth.login_nonce);return
+            if path in ("/","/index.html","/memory.html","/security") and not auth.authenticated(self.headers):
+                self._auth_static("auth-login.html","text/html; charset=utf-8","__PATY_LOGIN_NONCE__",auth.login_nonce);return
+        except (BrokenPipeError,ConnectionResetError):return
+        except Exception:
+            self._json(500,{"ok":False,"error":"Falha local ao carregar o login."});return
         if not self._guard(api):
             return
         try:
+            if path=="/api/security/settings":
+                self._json(200,{"ok":True,**auth.settings()});return
+            if path=="/security":
+                self._auth_static("auth-security.html","text/html; charset=utf-8","__PATY_TOKEN__",self.server.token);return
+            if path=="/auth-security.js":
+                self._auth_static("auth-security.js","text/javascript; charset=utf-8");return
             if path=="/api/v3/privacy":
                 from .sandbox_runtime.browser_stream import gate
                 self._json(200,{"blind":gate.blind});return
@@ -168,7 +215,9 @@ class Handler(BaseHTTPRequestHandler):
             if self.headers.get("Transfer-Encoding") or len(self.headers.get_all("Content-Length") or [])!=1:
                 raise ValueError()
             length=int(self.headers["Content-Length"])
-            if not 0<length<=(16_000_000 if urlsplit(self.path).path=="/api/chat/profile" else MAX_BODY):
+            path=urlsplit(self.path).path
+            limit=8192 if path.startswith("/api/security/") else 16_000_000 if path=="/api/chat/profile" else MAX_BODY
+            if not 0<length<=limit:
                 raise ValueError()
         except (KeyError,ValueError,TypeError):
             raise EngineError("Tamanho da solicitação inválido.") from None
@@ -181,6 +230,22 @@ class Handler(BaseHTTPRequestHandler):
             raise EngineError("JSON inválido.") from None
     def do_POST(self):
         path=urlsplit(self.path).path
+        if path=="/api/security/login":
+            if not self._origin_guard(required=True):return
+            try:
+                d=self._body()
+                nonce=self.headers.get_all("X-Paty-Login") or []
+                cookie=self.server.local_auth.login(d.get("username"),d.get("password"),nonce[0] if len(nonce)==1 else "")
+                self._json(200,{"ok":True},cookie);return
+            except LoginRateLimited as e:
+                self._json(429,{"ok":False,"error":str(e)});return
+            except LocalAuthError as e:
+                self._json(401,{"ok":False,"error":str(e)});return
+            except EngineError as e:
+                self._json(400,{"ok":False,"error":str(e)});return
+            except (BrokenPipeError,ConnectionResetError):return
+            except Exception:
+                self._json(500,{"ok":False,"error":"Não foi possível entrar agora."});return
         if not self._guard(True):
             return
         try:
@@ -188,7 +253,17 @@ class Handler(BaseHTTPRequestHandler):
             e=self.server.engine
             value={"ok":True}
             if e.closing:raise EngineError("A Central está encerrando para atualizar; aguarde sua reabertura.")
-            if path=="/api/v3":
+            if path in ("/api/security/configure","/api/security/logout"):
+                if not self._origin_guard(required=True):return
+                if path.endswith("/configure"):
+                    # Re-check the session immediately before changing security.
+                    if not self.server.local_auth.authenticated(self.headers):
+                        self._json(401,{"ok":False,"error":"Faça login na Central.","login_required":True});return
+                    new,cookie=self.server.local_auth.configure(d)
+                    self._json(200,{"ok":True,**new},cookie);return
+                cookie=self.server.local_auth.logout(self.headers)
+                self._json(200,value,cookie);return
+            elif path=="/api/v3":
                 from .workbench import handle
                 value.update(handle(e,d))
             elif path=="/api/remote/settings":
@@ -244,6 +319,8 @@ class Handler(BaseHTTPRequestHandler):
                 value.update(e.operator.cancel(d["id"]))
             elif path=="/api/chat/create":
                 value["id"]=e.chat.create(d.get("title",""))
+            elif path=="/api/chat/delete":
+                value.update(e.chat.delete(d["id"]))
             elif path=="/api/chat/profile":
                 value["profile"]=e.chat.profile_save(d)
             elif path=="/api/chat/prepare":
@@ -312,6 +389,10 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 self._json(404,{"ok":False,"error":"Operação não encontrada."});return
             self._json(200,value)
+        except LoginRateLimited as exc:
+            self._json(429,{"ok":False,"error":str(exc)})
+        except LocalAuthError as exc:
+            self._json(400,{"ok":False,"error":str(exc)})
         except (EngineError,StoreError,ProviderError,ActionError,ChatError,OperatorError,RealtimeError,UpdateError,RemoteError) as exc:
             self._json(400,{"ok":False,"error":str(exc)})
         except (KeyError,ValueError,TypeError):

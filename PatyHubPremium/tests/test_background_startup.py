@@ -64,4 +64,37 @@ class BackgroundTest(unittest.TestCase):
             self.assertIn(b"PORTA_LOCAL_OCUPADA",result.stdout)
             self.assertFalse((Path(tmp)/"running.json").exists())
             self.assertEqual(existing.getsockname()[1],port)
+    def test_password_enabled_profile_starts_after_restart(self):
+        from patyhub.store import Store
+        from patyhub.local_auth import LocalAuth
+        from urllib.error import HTTPError
+        from urllib.request import Request
+        import re
+        root=Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as tmp:
+            auth=LocalAuth(Store(tmp))
+            auth.configure({"action":"setup","username":"dono","new_password":"senha-de-teste-123","confirm_password":"senha-de-teste-123"})
+            command=[sys.executable,str(root/"app.py"),"--no-browser","--data-dir",tmp,"--port","0"]
+            proc=subprocess.Popen(command,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+            try:
+                marker=Path(tmp)/"running.json";deadline=time.monotonic()+12
+                while time.monotonic()<deadline and not marker.exists():
+                    if proc.poll() is not None:self.fail("Protected central failed readiness.")
+                    time.sleep(.05)
+                url=json.loads(marker.read_text())["url"]
+                with urlopen(url+"/",timeout=3) as response:html=response.read()
+                self.assertIn(b'paty-login-page',html);self.assertNotIn(b'name="paty-token"',html)
+                with self.assertRaises(HTTPError) as exc:urlopen(url+"/api/state",timeout=3)
+                self.assertEqual(exc.exception.code,401)
+                nonce=re.search(rb'name="paty-login-nonce" content="([^"]+)"',html).group(1).decode()
+                body=json.dumps({"username":"dono","password":"senha-de-teste-123"}).encode()
+                with urlopen(Request(url+"/api/security/login",data=body,headers={"Content-Type":"application/json","Origin":url,"X-Paty-Login":nonce}),timeout=3) as response:
+                    cookie=response.headers["Set-Cookie"].split(";",1)[0]
+                with urlopen(Request(url+"/",headers={"Cookie":cookie}),timeout=3) as response:
+                    self.assertIn(b'name="paty-token"',response.read())
+                result=subprocess.run([sys.executable,str(root/"app.py"),"--stop","--data-dir",tmp],capture_output=True,timeout=20)
+                self.assertEqual(result.returncode,0,result.stderr)
+                self.assertEqual(proc.wait(timeout=5),0)
+            finally:
+                if proc.poll() is None:proc.terminate();proc.wait(timeout=5)
 if __name__=="__main__":unittest.main()

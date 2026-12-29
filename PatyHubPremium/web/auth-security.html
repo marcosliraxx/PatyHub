@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="paty-token" content="__PATY_TOKEN__">
+  <title>Login e segurança · PatyHub Premium</title>
+  <link rel="stylesheet" href="/auth.css">
+  <script defer src="/auth-security.js"></script>
+</head>
+<body>
+  <main class="shell">
+    <header class="brand"><div class="mark" aria-hidden="true">PH</div><div><h1>Login e segurança</h1><p>PatyHub Premium · Central local</p></div><a class="button" href="/">Voltar</a></header>
+    <section class="panel">
+      <h2 id="heading">Proteção de entrada</h2>
+      <span class="pill" id="badge">Consultando...</span>
+      <p>Ative uma senha local para que somente uma sessão autenticada possa abrir a Central e suas APIs. Instalações existentes permanecem acessíveis até você decidir ativar a proteção.</p>
+      <p class="muted">Esta configuração não altera o pareamento do celular, não altera a autonomia e não interrompe tarefas já autorizadas.</p>
+      <p class="status" id="message" role="status" aria-live="polite"></p>
+      <form id="securityForm" hidden>
+        <div id="currentWrap" hidden>
+          <label for="current">Senha atual</label>
+          <input type="password" id="current" autocomplete="current-password" maxlength="128">
+        </div>
+        <label for="username">Nome de usuário</label>
+        <input id="username" autocomplete="username" autocapitalize="none" spellcheck="false" required maxlength="80" minlength="2">
+        <label for="newPassword">Nova senha</label>
+        <input type="password" id="newPassword" autocomplete="new-password" required minlength="10" maxlength="128">
+        <label for="repeatPassword">Repita a nova senha</label>
+        <input type="password" id="repeatPassword" autocomplete="new-password" required minlength="10" maxlength="128">
+        <button class="primary" type="submit" id="save">Ativar login</button>
+      </form>
+      <div class="controls" id="enabledControls" hidden>
+        <button id="logout" type="button">Sair da Central</button>
+        <button id="disable" type="button" class="danger">Desativar login</button>
+      </div>
+      <div id="disablePanel" class="warning" hidden>
+        <p>Ao desativar, este computador voltará a confiar no acesso local sem senha. Todas as sessões anteriores serão invalidadas. Informe a senha atual para confirmar.</p>
+        <label for="disablePassword">Senha atual</label>
+        <input type="password" id="disablePassword" autocomplete="current-password" maxlength="128">
+        <div class="controls"><button type="button" id="confirmDisable" class="danger">Confirmar desativação</button><button id="cancelDisable" type="button">Voltar</button></div>
+      </div>
+    </section>
+    <section class="panel">
+      <h2>Sobre esta proteção</h2>
+      <ul>
+        <li>Não há senha padrão. Escolha e guarde a sua; a senha não é recuperável pela Central.</li>
+        <li>A senha é guardada como verificador criptográfico com sal aleatório, não em texto legível.</li>
+        <li>Após reiniciar o PatyHub ou expirar a sessão, entre novamente.</li>
+        <li>A Central é exclusiva do endereço HTTP local em loopback. Não a publique na Internet. Quem administra o mesmo perfil do sistema operacional pode modificar dados locais; a senha não substitui a proteção do Windows.</li>
+      </ul>
+    </section>
+  </main>
+</body>
+</html>

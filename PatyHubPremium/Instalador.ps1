@@ -1,6 +1,345 @@
 ﻿#requires -Version 5.1
-param([switch]$AutoInstall)
+param([switch]$AutoInstall,[switch]$RegisterUninstall,[switch]$Uninstall,[switch]$UninstallDryRun)
 $ErrorActionPreference='Stop'
+# Desinstalação por usuário, registrada em Aplicativos Instalados do Windows.
+# Estes caminhos são fixos; nenhuma opção permite escolher outro diretório.
+function Get-UninstallPaths {
+    $local=[IO.Path]::GetFullPath([Environment]::GetFolderPath('LocalApplicationData'))
+    $data=Join-Path $local 'PatyHubPremium'
+    $app=Join-Path $local 'Programs\PatyHubPremium'
+    return [pscustomobject]@{Local=$local;Data=$data;App=$app;
+        Script=(Join-Path $data 'desinstalador.ps1');Inventory=(Join-Path $data 'app-owned-files.json');
+        Registry='HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\PatyHubPremium';
+        Startup='HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'}
+}
+function Assert-PlainUninstallPath([string]$Path) {
+    # Não segue junctions, links simbólicos ou reparse points, inclusive pais.
+    $full=[IO.Path]::GetFullPath($Path)
+    $cursor=$full
+    while($cursor){
+        $entry=Get-Item -LiteralPath $cursor -Force -ErrorAction SilentlyContinue
+        if($entry -and ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint)){
+            throw 'Local da desinstalação contém um link ou redirecionamento. Nada será removido por esse caminho.'
+        }
+        $parent=[IO.Path]::GetDirectoryName($cursor)
+        if(!$parent -or $parent -eq $cursor){break};$cursor=$parent
+    }
+}
+function Get-OwnedRelativePath([string]$Relative) {
+    if(!$Relative -or $Relative.Length -gt 260 -or $Relative -match '[/\x00-\x1f:]' -or
+       $Relative -notmatch '^[A-Za-z0-9_][A-Za-z0-9_.-]*(?:\\[A-Za-z0-9_][A-Za-z0-9_.-]*)*$'){return $false}
+    foreach($part in $Relative.Split('\')){
+        if($part.EndsWith('.') -or $part -match '^(?i:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)'){return $false}
+    }
+    $root=@('app.py','Instalador.ps1','INSTALAR.cmd','Iniciar.cmd','Iniciar.ps1','Diagnostico.cmd','Testar.cmd',
+        'Instalar_Navegador_IA.cmd','Abrir_PatyHub.cmd','COMECE_AQUI.txt','LEIA-ME.txt','NOVIDADES.txt','VALIDACAO.txt','COMPARATIVO_PROJETO.txt')
+    if($Relative -notmatch '\\'){return $root -contains $Relative}
+    return ($Relative -match '^(?i:(patyhub|web|tests)\\)' -and
+            [IO.Path]::GetExtension($Relative).ToLowerInvariant() -in @('.py','.pyc','.js','.html','.css','.svg','.png','.jpg','.jpeg','.webp','.ico','.woff2','.json'))
+}
+function Get-PlainTree([string]$Root) {
+    Assert-PlainUninstallPath $Root
+    if(!(Test-Path -LiteralPath $Root -PathType Container)){return @()}
+    $stack=New-Object 'System.Collections.Generic.Stack[string]';$stack.Push($Root)
+    $items=New-Object 'System.Collections.Generic.List[object]'
+    while($stack.Count -gt 0){
+        $dir=$stack.Pop()
+        foreach($entry in @(Get-ChildItem -LiteralPath $dir -Force -ErrorAction Stop)){
+            if($entry.Attributes -band [IO.FileAttributes]::ReparsePoint){
+                throw 'Há um link em componentes instalados; essa pasta será preservada.'
+            }
+            $items.Add($entry)
+            if($entry.PSIsContainer){$stack.Push($entry.FullName)}
+            if($items.Count -gt 100000){throw 'A estrutura encontrada excede o limite de segurança.'}
+        }
+    }
+    return $items.ToArray()
+}
+function Get-RegisteredRuntime($Paths) {
+    $marker=Join-Path $Paths.Data 'runtime-current.txt'
+    Assert-PlainUninstallPath $marker
+    if(!(Test-Path -LiteralPath $marker -PathType Leaf)){return $null}
+    if((Get-Item -LiteralPath $marker).Length -gt 128){return $null}
+    $runtime=(Get-Content -LiteralPath $marker -Raw).Trim()
+    if($runtime -notmatch '^runtime(?:-[a-fA-F0-9]{32})?$'){return $null}
+    $dir=Join-Path $Paths.Data $runtime
+    Assert-PlainUninstallPath $dir
+    # Apenas o venv particular da Central; Python do Windows, Ollama,
+    # Tailscale, navegadores e qualquer outro programa ficam intactos.
+    if(!(Test-Path -LiteralPath (Join-Path $dir 'pyvenv.cfg') -PathType Leaf)){return $null}
+    Assert-PlainUninstallPath (Join-Path $dir 'pyvenv.cfg')
+    if(!(Test-Path -LiteralPath (Join-Path $dir 'Scripts\python.exe') -PathType Leaf)){return $null}
+    Assert-PlainUninstallPath (Join-Path $dir 'Scripts\python.exe')
+    return $runtime
+}
+function Read-UninstallInventory($Paths) {
+    Assert-PlainUninstallPath $Paths.Inventory
+    if(!(Test-Path -LiteralPath $Paths.Inventory -PathType Leaf)){return $null}
+    if((Get-Item -LiteralPath $Paths.Inventory).Length -gt 3000000){throw 'Registro de componentes inválido.'}
+    $record=Get-Content -LiteralPath $Paths.Inventory -Raw | ConvertFrom-Json
+    if($record.format -ne 1 -or $record.version -notmatch '^\d+\.\d+\.\d+$' -or
+       @($record.files).Count -gt 10000){throw 'Registro de componentes inválido.'}
+    $seen=@{}
+    foreach($file in @($record.files)){
+        $relative=[string]$file.path
+        if(!(Get-OwnedRelativePath $relative) -or $file.sha256 -notmatch '^[a-fA-F0-9]{64}$' -or $seen.ContainsKey($relative)){throw 'Registro de componentes inválido.'}
+        $seen[$relative]=$true
+    }
+    return $record
+}
+function Get-UninstallCommand($Paths) {
+    $powershell=Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe'
+    return [pscustomobject]@{Exe=$powershell;Args=('-NoProfile -ExecutionPolicy Bypass -File "'+$Paths.Script+'" -Uninstall')}
+}
+function Register-PatyHubUninstall {
+    $p=Get-UninstallPaths
+    Assert-PlainUninstallPath $p.App
+    Assert-PlainUninstallPath $p.Data
+    $source=Join-Path $p.App 'Instalador.ps1'
+    Assert-PlainUninstallPath $source
+    if(![string]::Equals([IO.Path]::GetFullPath($PSCommandPath),$source,[StringComparison]::OrdinalIgnoreCase)){
+        throw 'Registre apenas a instalação oficial.'
+    }
+    if(!(Test-Path -LiteralPath (Join-Path $p.App 'app.py') -PathType Leaf)){throw 'Instalação não encontrada.'}
+    $versionMatch=[regex]::Match((Get-Content -LiteralPath (Join-Path $p.App 'app.py') -Raw),'(?m)^VERSION\s*=\s*"([0-9]+\.[0-9]+\.[0-9]+)"\s*$')
+    if(!$versionMatch.Success){throw 'Versão instalada não reconhecida.'}
+    $version=$versionMatch.Groups[1].Value
+    [void][IO.Directory]::CreateDirectory($p.Data)
+    $record=Read-UninstallInventory $p
+    # Não resnapshotar arquivos editados/adicionados pelo usuário a cada início.
+    if(!$record -or $record.version -ne $version){
+        $files=New-Object 'System.Collections.Generic.List[object]'
+        $rootPath=$p.App.TrimEnd('\')+'\'
+        foreach($entry in @(Get-PlainTree $p.App)){
+            if($entry.PSIsContainer){continue}
+            $relative=$entry.FullName.Substring($rootPath.Length)
+            if(Get-OwnedRelativePath $relative){
+                $files.Add([pscustomobject]@{path=$relative;sha256=(Get-FileHash -LiteralPath $entry.FullName -Algorithm SHA256).Hash.ToLowerInvariant()})
+            }
+        }
+        $record=[pscustomobject]@{format=1;version=$version;runtime=(Get-RegisteredRuntime $p);files=$files.ToArray()}
+        $temp=Join-Path $p.Data ('uninstall-inventory-'+[Guid]::NewGuid().ToString('N')+'.tmp')
+        $record | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $temp -Encoding UTF8
+        Move-Item -LiteralPath $temp -Destination $p.Inventory -Force
+    }
+    Assert-PlainUninstallPath $p.Script
+    # Cópia estável fora da pasta do programa, para poder remover o app
+    # enquanto o desinstalador está em execução (sem tentar apagar o próprio script).
+    if(!(Test-Path -LiteralPath $p.Script -PathType Leaf) -or
+       (Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash -ne (Get-FileHash -LiteralPath $p.Script -Algorithm SHA256).Hash){
+        Copy-Item -LiteralPath $source -Destination $p.Script -Force
+    }
+    $cmd=Get-UninstallCommand $p
+    [void](New-Item -Path $p.Registry -Force)
+    $values=@{DisplayName='PatyHub Premium';DisplayVersion=$version;Publisher='PatyHub Premium';
+        InstallLocation=$p.App;UninstallString=('"'+$cmd.Exe+'" '+$cmd.Args);DisplayIcon=($cmd.Exe+',0')}
+    foreach($name in $values.Keys){[void](New-ItemProperty -LiteralPath $p.Registry -Name $name -Value $values[$name] -PropertyType String -Force)}
+    foreach($name in @('NoModify','NoRepair')){[void](New-ItemProperty -LiteralPath $p.Registry -Name $name -Value 1 -PropertyType DWord -Force)}
+    # Atalho próprio; não requisita privilégios de administrador.
+    $programs=[Environment]::GetFolderPath('Programs')
+    $shortcutPath=Join-Path $programs 'Desinstalar PatyHub Premium.lnk'
+    Assert-PlainUninstallPath $shortcutPath
+    if(!(Test-Path -LiteralPath $shortcutPath -PathType Leaf)){
+        $ws=New-Object -ComObject WScript.Shell
+        $shortcut=$ws.CreateShortcut($shortcutPath)
+        $shortcut.TargetPath=$cmd.Exe;$shortcut.Arguments=$cmd.Args;$shortcut.WorkingDirectory=$p.Data
+        $shortcut.Description='Desinstalar PatyHub Premium';$shortcut.Save()
+    }
+}
+function Try-LockPatyProfile($Paths) {
+    $lockPath=Join-Path $Paths.Data 'instance.lock'
+    Assert-PlainUninstallPath $lockPath
+    $handle=$null
+    try{
+        $handle=[IO.File]::Open($lockPath,[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::ReadWrite)
+        $handle.Lock(0,1)
+        return ,$handle
+    }catch{
+        if($handle){$handle.Dispose()}
+        return $null
+    }
+}
+function Acquire-IdlePatyProfile($Paths) {
+    $handle=Try-LockPatyProfile $Paths
+    if($handle){return ,$handle}
+    # Compatível com stop_existing do serviço: pedido autenticado pelo
+    # nonce da sessão, seguido pelo mesmo lock de instância. Nunca mata PID.
+    $recordPath=Join-Path $Paths.Data 'running.json'
+    $request=Join-Path $Paths.Data 'stop.request';$denied=Join-Path $Paths.Data 'stop.denied'
+    foreach($path in @($recordPath,$request,$denied)){Assert-PlainUninstallPath $path}
+    if(!(Test-Path -LiteralPath $recordPath -PathType Leaf) -or (Get-Item -LiteralPath $recordPath).Length -gt 8192){throw 'A Central está ocupada. Encerre a atualização ou trabalho em curso.'}
+    $record=Get-Content -LiteralPath $recordPath -Raw | ConvertFrom-Json
+    $nonce=[string]$record.nonce
+    if($nonce -notmatch '^[a-f0-9]{32}$'){throw 'Não foi possível confirmar a sessão ativa.'}
+    if(Test-Path -LiteralPath $denied -PathType Leaf){[IO.File]::Delete($denied)}
+    $temp=Join-Path $Paths.Data ('stop-uninstall-'+[Guid]::NewGuid().ToString('N')+'.tmp')
+    [IO.File]::WriteAllText($temp,$nonce,[Text.Encoding]::ASCII)
+    Move-Item -LiteralPath $temp -Destination $request -Force
+    $watch=[Diagnostics.Stopwatch]::StartNew()
+    while($watch.Elapsed.TotalSeconds -lt 30){
+        Start-Sleep -Milliseconds 200
+        if((Test-Path -LiteralPath $denied -PathType Leaf) -and ((Get-Content -LiteralPath $denied -Raw -ErrorAction SilentlyContinue) -eq $nonce)){
+            throw 'Há uma tarefa ou ação ativa. Termine ou cancele-a antes de desinstalar.'
+        }
+        $handle=Try-LockPatyProfile $Paths
+        if($handle){return ,$handle}
+    }
+    throw 'A Central não encerrou no prazo. Nada foi removido.'
+}
+function Get-UninstallPlan($Paths,$Record) {
+    $owned=New-Object 'System.Collections.Generic.List[string]'
+    foreach($file in @($Record.files)){
+        $target=Join-Path $Paths.App ([string]$file.path)
+        Assert-PlainUninstallPath $target
+        if((Test-Path -LiteralPath $target -PathType Leaf) -and
+           (Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash -eq $file.sha256){$owned.Add($target)}
+    }
+    $runtime=Get-RegisteredRuntime $Paths
+    $runtimePath=$null
+    if($runtime -and $runtime -eq [string]$Record.runtime){$runtimePath=Join-Path $Paths.Data $runtime}
+    return [pscustomobject]@{AppFiles=$owned.ToArray();Runtime=$runtimePath;ProfilePreserved=$Paths.Data}
+}
+function Remove-VerifiedShortcut([string]$Path,$Paths,$Record) {
+    Assert-PlainUninstallPath $Path
+    if(!(Test-Path -LiteralPath $Path -PathType Leaf)){return}
+    $ws=New-Object -ComObject WScript.Shell
+    $link=$ws.CreateShortcut($Path)
+    $appEntry=Join-Path $Paths.App 'app.py'
+    $cmd=Get-UninstallCommand $Paths
+    $validUninstaller=($link.TargetPath -ieq $cmd.Exe -and $link.Arguments -eq $cmd.Args)
+    $validApp=$false
+    $runtime=[string]$Record.runtime
+    if($runtime -match '^runtime(?:-[a-fA-F0-9]{32})?$'){
+        $pythonw=Join-Path (Join-Path $Paths.Data $runtime) 'Scripts\pythonw.exe'
+        $validApp=($link.TargetPath -ieq $pythonw -and $link.Arguments -in @(('"'+$appEntry+'"'),('"'+$appEntry+'" --stop')))
+    }
+    if($validApp -or $validUninstaller){[IO.File]::Delete($Path)}
+}
+function Remove-EmptyOwnedDirectories([string[]]$Files,[string]$App) {
+    $dirs=@{}
+    foreach($file in $Files){
+        $dir=[IO.Path]::GetDirectoryName($file)
+        while($dir -and ($dir -ieq $App -or $dir.StartsWith($App.TrimEnd('\')+'\',[StringComparison]::OrdinalIgnoreCase))){
+            $dirs[$dir]=$true
+            if($dir -ieq $App){break}
+            $dir=[IO.Path]::GetDirectoryName($dir)
+        }
+    }
+    foreach($dir in @($dirs.Keys | Sort-Object Length -Descending)){
+        Assert-PlainUninstallPath $dir
+        if(Test-Path -LiteralPath $dir -PathType Container){
+            try{[IO.Directory]::Delete($dir,$false)}catch [IO.IOException]{}  # não recursivo: preserva qualquer conteúdo novo
+        }
+    }
+}
+function Test-RuntimeHasNoWorkspace([string]$Runtime,$Paths) {
+    # Read-only SQLite inspection via the installed private interpreter.
+    # On uncertainty, do not remove the runtime: user work takes precedence.
+    $python=Join-Path $Runtime 'Scripts\python.exe'
+    $db=Join-Path $Paths.Data 'patyhub.sqlite3'
+    Assert-PlainUninstallPath $python
+    Assert-PlainUninstallPath $db
+    $probe="exec(__import__('base64').b64decode('aW1wb3J0IG9zLHN5cyxzcWxpdGUzLGpzb24scGF0aGxpYgpkYj1wYXRobGliLlBhdGgoc3lzLmFyZ3ZbMV0pO3J0PW9zLnBhdGgubm9ybWNhc2Uob3MucGF0aC5yZWFscGF0aChzeXMuYXJndlsyXSkpCmlmIG5vdCBkYi5pc19maWxlKCk6CiBwcmludCgnc2FmZScpO3N5cy5leGl0KDApCmNvbj1zcWxpdGUzLmNvbm5lY3QoZGIucmVzb2x2ZSgpLmFzX3VyaSgpKyc/bW9kZT1ybycsdXJpPVRydWUsdGltZW91dD01KQpmb3IgKHZhbHVlLCkgaW4gY29uLmV4ZWN1dGUoIlNFTEVDVCBkb2MgRlJPTSByZWNvcmRzIFdIRVJFIGtpbmQ9J21pc3Npb24nIik6CiB4PWpzb24ubG9hZHModmFsdWUpLmdldCgnd29ya3NwYWNlJykKIGlmIGlzaW5zdGFuY2UoeCxzdHIpIGFuZCB4OgogIHc9b3MucGF0aC5ub3JtY2FzZShvcy5wYXRoLnJlYWxwYXRoKHgpKQogIHRyeToKICAgaWYgb3MucGF0aC5jb21tb25wYXRoKFt3LHJ0XSkgaW4gW3cscnRdOgogICAgcHJpbnQoJ3ByZXNlcnZlJyk7c3lzLmV4aXQoMCkKICBleGNlcHQgVmFsdWVFcnJvcjpwYXNzCnByaW50KCdzYWZlJykK'))"
+    try{
+        $answer=& $python -I -c $probe $db $Runtime 2>$null
+        return ($LASTEXITCODE -eq 0 -and @($answer).Count -eq 1 -and [string]$answer -eq 'safe')
+    }catch{return $false}
+}
+function Invoke-PatyHubUninstall([switch]$DryRun) {
+    $p=Get-UninstallPaths
+    Assert-PlainUninstallPath $p.App
+    Assert-PlainUninstallPath $p.Data
+    $record=Read-UninstallInventory $p
+    if(!$record){throw 'Registro de componentes não encontrado. Execute o instalador para reparar o registro de desinstalação.'}
+    $plan=Get-UninstallPlan $p $record
+    if($DryRun){$plan | ConvertTo-Json -Depth 3;return}  # não altera registro, arquivos ou processos
+    Add-Type -AssemblyName System.Windows.Forms
+    $choice=[Windows.Forms.MessageBox]::Show(
+        "Remover o PatyHub Premium deste usuário do Windows?\r\n\r\nConversas, chaves, configurações, projetos e arquivos pessoais serão mantidos. Python externo, Ollama, Tailscale e outros programas não serão removidos.".Replace('\r\n',[Environment]::NewLine),
+        'Desinstalar PatyHub Premium',[Windows.Forms.MessageBoxButtons]::YesNo,[Windows.Forms.MessageBoxIcon]::Question)
+    if($choice -ne [Windows.Forms.DialogResult]::Yes){return}
+    $mutex=Acquire-IdlePatyProfile $p
+    $runtimeLeft=$false
+    try{
+        # Revalidar tudo após a parada; nunca executar a exclusão usando uma lista antiga.
+        $plan=Get-UninstallPlan $p $record
+        if($plan.Runtime){
+            try{
+                if(Test-RuntimeHasNoWorkspace $plan.Runtime $p){$runtimeItems=@(Get-PlainTree $plan.Runtime)}
+                else{$runtimeItems=$null;$runtimeLeft=$true}
+            }catch{$runtimeItems=$null;$runtimeLeft=$true}
+        }else{$runtimeItems=$null}
+        # Remover somente o valor de inicialização pertencente a esta instalação.
+        $startupName='PatyHubPremiumAutonomy'
+        $startup=Get-ItemProperty -LiteralPath $p.Startup -Name $startupName -ErrorAction SilentlyContinue
+        if($startup){
+            $value=[string]$startup.$startupName
+            $appEntry=Join-Path $p.App 'app.py'
+            $runtimeName=[string]$record.runtime
+            if($runtimeName -match '^runtime(?:-[a-fA-F0-9]{32})?$'){
+                $root=Join-Path $p.Data $runtimeName
+                foreach($leaf in @('python.exe','pythonw.exe')){
+                    $exe=Join-Path $root ('Scripts\'+$leaf)
+                    $pattern='^(?:"'+[regex]::Escape($exe)+'"|'+[regex]::Escape($exe)+')\s+(?:"'+[regex]::Escape($appEntry)+'"|'+[regex]::Escape($appEntry)+')(?:\s|$)'
+                    if($value -match $pattern){Remove-ItemProperty -LiteralPath $p.Startup -Name $startupName -ErrorAction Stop;break}
+                }
+            }
+        }
+        foreach($folder in @([Environment]::GetFolderPath('DesktopDirectory'),[Environment]::GetFolderPath('Programs'))){
+            foreach($name in @('PatyHub Premium.lnk','Encerrar PatyHub Premium.lnk','Desinstalar PatyHub Premium.lnk')){
+                try{Remove-VerifiedShortcut (Join-Path $folder $name) $p $record}catch{}
+            }
+        }
+        # De novo, validar hash antes de cada exclusão. Conteúdo alterado ou
+        # não registrado, incluindo arquivos pessoais, fica na instalação.
+        foreach($file in @($record.files)){
+            $target=Join-Path $p.App ([string]$file.path)
+            Assert-PlainUninstallPath $target
+            if((Test-Path -LiteralPath $target -PathType Leaf) -and
+               (Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash -eq $file.sha256){[IO.File]::Delete($target)}
+        }
+        Remove-EmptyOwnedDirectories $plan.AppFiles $p.App
+        if($null -ne $runtimeItems){
+            # Venv privado exato. Não há Remove-Item -Recurse, nem exclusão da
+            # pasta de dados; links são recusados antes de percorrer filhos.
+            foreach($entry in @($runtimeItems | Where-Object {!$_.PSIsContainer})){
+                Assert-PlainUninstallPath $entry.FullName
+                [IO.File]::Delete($entry.FullName)
+            }
+            foreach($entry in @($runtimeItems | Where-Object {$_.PSIsContainer} | Sort-Object {$_.FullName.Length} -Descending)){
+                Assert-PlainUninstallPath $entry.FullName
+                [IO.Directory]::Delete($entry.FullName,$false)
+            }
+            [IO.Directory]::Delete($plan.Runtime,$false)
+            $marker=Join-Path $p.Data 'runtime-current.txt'
+            Assert-PlainUninstallPath $marker
+            [IO.File]::Delete($marker)
+        }
+        # Registro próprio; não altera outras entradas de Aplicativos.
+        if(Test-Path -LiteralPath $p.Registry){Remove-Item -LiteralPath $p.Registry -Force -ErrorAction Stop}
+        $extra=''
+        if((Test-Path -LiteralPath $p.App -PathType Container) -or $runtimeLeft){$extra="\r\nArquivos modificados, não registrados ou componentes de segurança foram mantidos.".Replace('\r\n',[Environment]::NewLine)}
+        [void][Windows.Forms.MessageBox]::Show("PatyHub Premium removido. Teus dados e chaves foram preservados."+$extra,'Desinstalação concluída')
+    }finally{
+        if($mutex){try{$mutex.Unlock(0,1)}finally{$mutex.Dispose()}}
+    }
+}
+# Modos de registro e remoção retornam ANTES de inicializar a interface do instalador,
+# criar runtimes, baixar componentes ou tocar nas configurações pessoais.
+if($RegisterUninstall -or $Uninstall -or $UninstallDryRun){
+    try{
+        if($RegisterUninstall){Register-PatyHubUninstall}
+        else{Invoke-PatyHubUninstall -DryRun:$UninstallDryRun}
+        exit 0
+    }catch{
+        # Registro do Windows em startup não deve bloquear a Central com popups.
+        if($Uninstall -and !$UninstallDryRun){
+            try{Add-Type -AssemblyName System.Windows.Forms;[void][Windows.Forms.MessageBox]::Show($_.Exception.Message,'PatyHub Premium')}catch{}
+        }
+        exit 1
+    }
+}
+
 # Startup failures (before the form appears) are visible and also return nonzero.
 trap {
     try {
@@ -533,6 +872,11 @@ $install.Add_Click({
         }
         Install-OllamaLocal $venv $ollama.Checked
         Set-Content -LiteralPath (Join-Path $script:data 'runtime-current.txt') -Value $runtimeName -Encoding ASCII
+        Status 'Registrando a opção de desinstalação no Windows...' 98
+        try{
+            $registryTool=Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe'
+            Run-Step $registryTool @('-NoProfile','-ExecutionPolicy','Bypass','-File',(Join-Path $script:app 'Instalador.ps1'),'-RegisterUninstall') 'Registro de desinstalação' 90
+        }catch{Status 'Registro de desinstalação pendente. A Central tentará registrar ao iniciar.' 98}
         Status 'Instalação concluída. Central verificada localmente.' 100
         if($launch.Checked){Start-Process -FilePath $pythonw -ArgumentList $entryArgs}
         $script:exitCode=0

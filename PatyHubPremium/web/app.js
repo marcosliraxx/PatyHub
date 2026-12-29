@@ -28,10 +28,10 @@ const icons={
   sparkle:'<path d="m12 2 2.7 7.3L22 12l-7.3 2.7L12 22l-2.7-7.3L2 12l7.3-2.7L12 2Z"/>'
 };
 function ico(name){return '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">'+(icons[name]||icons.info)+'</svg>'}
-const VERSION = document.querySelector("meta[name=paty-version]")?.content||"3.1.4";
+const VERSION = document.querySelector("meta[name=paty-version]")?.content||"3.1.5";
 const TOKEN = $('meta[name="paty-token"]').content;
 let data={providers:[],catalogue:[],agents:[],missions:[],settings:{},platform:{},chats:[],assistant_profile:{}}, mission=null, page=window.PatyHubWorkspace.initial||"chat", missionId=null, missionTab="runs";
-const chatFollow=new Set();
+const chatFollow=new Set(),deletedChats=new Set();
 let chatId=null,chat=null,chatSelected=false,chatDrafts=new Map(),chatJobs=new Map(),chatApprovals=new Map(),chatErrors=new Map(),chatPreparing=false,chatSpeaking=false,chatRecognition=null;
 let dictationAllowed=false,speechAllowed=false,voiceSession=null,voiceSequence=0,dictationState="";
 let providerGrants=[],grantsLoaded=false,realtimeSession=null,realtimeSequence=0,computerConfig=null,modelFallbackConfig=null;
@@ -75,6 +75,7 @@ async function api(path,method="GET",payload=undefined,signal=undefined){
   let response;
   try{response=await fetch(path,opts)}catch(e){if(signal?.aborted)throw Error("Tempo de espera encerrado.");setOnline(false);throw Error("Não foi possível conectar à central local. Verifique se o PatyHub está em execução.")}
   let result;try{result=await response.json()}catch(e){throw Error("Resposta inválida da central local.")}
+  if(response.status===401&&result?.login_required===true){location.replace("/login");throw Error("Faça login na Central.");}
   if(!response.ok||result?.ok===false){throw Error(str(result?.error)||("A central retornou o código "+response.status))}
   setOnline(true);
   return result;
@@ -85,23 +86,42 @@ async function timedPost(path,body,ms=10000){
   try{return await api(path,"POST",body,controller.signal)}finally{clearTimeout(timer)}
 }
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+const navGroups=[
+  ["central","Central","dashboard",[["chat","chat"],["overview","dashboard"],["missions","missions"],["agents","team"]]],
+  ["work","Trabalho autônomo","activity",[["autonomy-open","activity","Fila de trabalho"],["goals","activity"],["watches","clock"],["inbox","chat"]]],
+  ["knowledge","Conhecimento","layers",[["facts","layers"],["research","search"]]],
+  ["projects","Projetos e criação","folder",[["spaces","folder"],["files","file"]]],
+  ["security","Segurança","shield",[["drafts","check"],["audit","shield"],["settings","shield"]]],
+  ["config","Configurações","settings",[["providers","providers"],["remote-open","network","Acesso pelo celular"],["security-open","shield","Login e segurança"]]]
+];
+let expandedNav=new Set(["central"]),lastNavPage=null;
+try{const saved=JSON.parse(localStorage.getItem("patyhub-nav-groups")||"null");if(Array.isArray(saved))expandedNav=new Set(saved.filter(id=>navGroups.some(g=>g[0]===id)))}catch(e){}
+function saveNav(){try{localStorage.setItem("patyhub-nav-groups",JSON.stringify([...expandedNav]))}catch(e){}}
+function toggleNavGroup(id){if(!navGroups.some(g=>g[0]===id))return;if(expandedNav.has(id))expandedNav.delete(id);else expandedNav.add(id);saveNav();renderNav()}
 function renderNav(){
   const count=data.missions.filter(m=>activeStatuses.has(m.status)).length;
-  const groups=[
-    ["CENTRAL",[["chat","chat"],["overview","dashboard"],["missions","missions"],["agents","team"]]],
-    ["TRABALHO AUTÔNOMO",[["autonomy-open","activity","Fila de trabalho"],["goals","activity"],["watches","clock"],["inbox","chat"]]],
-    ["CONHECIMENTO",[["facts","layers"],["research","search"]]],
-    ["PROJETOS E CRIAÇÃO",[["spaces","folder"],["files","file"]]],
-    ["SEGURANÇA",[["drafts","check"],["audit","shield"],["settings","shield"]]],
-    ["CONFIGURAÇÕES",[["providers","providers"],["remote-open","network","Acesso pelo celular"]]]
-  ];
-  const markup=groups.map(([title,items])=>'<div class="navcaption">'+title+'</div><div class="navgroup">'+items.map(([name,icon,label])=>{
-    const active=page===name||(page==="detail"&&name==="missions"),action=label?name:"nav";
-    return '<button class="navbtn '+(active?"active":"")+'" data-action="'+action+'" data-page="'+name+'" type="button"'+(active?' aria-current="page"':'')+'>'+ico(icon)+esc(label||pages[name])+(name==="missions"&&count?'<span class="navcount">'+count+'</span>':"")+'</button>'
-  }).join("")+'</div>').join("");
-  const nav=$("#navigation");if(nav.dataset.markup!==markup){const top=nav.scrollTop,focused=nav.contains(document.activeElement)?document.activeElement.dataset.page:null;nav.innerHTML=markup;nav.dataset.markup=markup;nav.scrollTop=top;if(focused)nav.querySelector('[data-page="'+focused+'"]')?.focus({preventScroll:true});}
+  const selectedPage=page==="detail"?"missions":page;
+  if(lastNavPage!==selectedPage){
+    lastNavPage=selectedPage;
+    const group=navGroups.find(g=>g[3].some(([name])=>name===selectedPage));if(group)expandedNav.add(group[0]);
+  }
+  const markup=navGroups.map(([id,title,groupIcon,items])=>{
+    const open=expandedNav.has(id),activeGroup=items.some(([name])=>name===selectedPage);
+    return '<section class="nav-section"><button class="nav-section-toggle'+(activeGroup?' selected':'')+'" data-action="nav-group" data-id="'+id+'" type="button" aria-expanded="'+open+'" aria-controls="nav-'+id+'">'+ico(groupIcon)+'<span>'+title+'</span><span class="nav-chevron" aria-hidden="true">⌄</span></button><div class="navgroup" id="nav-'+id+'"'+(open?'':' hidden')+'>'+items.map(([name,icon,label])=>{
+      const active=selectedPage===name,action=label?name:"nav";
+      return '<button class="navbtn '+(active?"active":"")+'" data-action="'+action+'" data-page="'+name+'" type="button"'+(active?' aria-current="page"':'')+'>'+ico(icon)+esc(label||pages[name])+(name==="missions"&&count?'<span class="navcount">'+count+'</span>':"")+'</button>'
+    }).join("")+'</div></section>'
+  }).join("");
+  const nav=$("#navigation");
+  if(nav.dataset.markup!==markup){
+    const top=nav.scrollTop,focused=nav.contains(document.activeElement)?document.activeElement.dataset:null;
+    const focusedPage=focused?.page,focusedGroup=focused?.action==="nav-group"?focused.id:null;
+    nav.innerHTML=markup;nav.dataset.markup=markup;nav.scrollTop=top;
+    const next=focusedPage?nav.querySelector('[data-page="'+focusedPage+'"]'):focusedGroup?nav.querySelector('[data-action="nav-group"][data-id="'+focusedGroup+'"]'):null;
+    next?.focus({preventScroll:true});
+  }
   $("#breadcrumb").textContent=page==="detail"?"Detalhes da missão":pages[page]||"Central";
-  const quick=$("#quickMission");if(quick){quick.dataset.action=page==="chat"?"chat-new":"mission-new";quick.innerHTML=ico("plus")+(page==="chat"?"Nova conversa":"Nova missão");}
+  const quick=$("#quickMission");if(quick){const action=page==="chat"?"chat-new":"mission-new",label=page==="chat"?"Nova conversa":"Nova missão";if(quick.dataset.action!==action||quick.textContent!==label){quick.dataset.action=action;quick.innerHTML=ico("plus")+label;}}
 }
 function workspaceLinks(){
   return '<section class="panel workbench-shortcuts"><header class="panel-head"><div><h2>Central de ferramentas</h2><small>Conhecimento, projetos e trabalho autônomo em um só lugar.</small></div></header><div class="workbench-shortcut-grid">'+window.PatyHubWorkspace.quickLinks().map(({id,title,icon})=>'<button class="workbench-shortcut" type="button" data-action="nav" data-page="'+id+'"><span class="avatar">'+ico(icon)+'</span><strong>'+esc(title)+'</strong>'+ico("arrow")+'</button>').join("")+'</div></section>';
@@ -261,8 +281,8 @@ function restoreChatAnchor(log,anchor,follow){
   if(el){log.scrollTop+=el.getBoundingClientRect().top-log.getBoundingClientRect().top-anchor.offset;}
   else log.scrollTop=anchor.top;
 }
-function patchChatLog(log,next){
-  const anchor=captureChatAnchor(log), nodes=new Map([...log.children].map(e=>[e.dataset.entry,e]));
+function patchChatLog(log,next,anchor=captureChatAnchor(log)){
+  const nodes=new Map([...log.children].map(e=>[e.dataset.entry,e]));
   let cursor=log.firstElementChild;
   for(const fresh of [...next.children]){
     let node=nodes.get(fresh.dataset.entry);
@@ -279,6 +299,7 @@ function patchChatShell(target,html){
   const oldLog=target.querySelector("#chatLog");if(!oldLog||oldLog.dataset.chat!==chatKey())return false;
   const template=document.createElement("template");template.innerHTML=html;
   const next=template.content.querySelector("#chatLog");if(!next)return false;
+  const anchor=captureChatAnchor(oldLog);
   // Keep the composer intact; only patch controls and the recent-conversation list.
   for(const selector of [".chat-history-list",".chat-head",".chat-compose-actions"]){
     const old=target.querySelector(selector),fresh=template.content.querySelector(selector);
@@ -291,9 +312,10 @@ function patchChatShell(target,html){
     }
   }
   const input=target.querySelector("#chatInput");if(input&&input.value!==chatDraft())input.value=chatDraft();
-  patchChatLog(oldLog,next);syncChatComposer();return true;
+  syncChatComposer();patchChatLog(oldLog,next,anchor);return true;
 }
 function render(force=false){
+  $("#shell").classList.toggle("chat-view",page==="chat");
   renderNav();
   const workspace=window.PatyHubWorkspace;
   if(workspace.isPage(page)){workspace.mount($("#content"),page,{api,toast,navigate,icon:ico,confirm,modal:modalOpen,escape:esc,openMission});lastRender="workspace:"+page;return;}
@@ -312,12 +334,12 @@ function render(force=false){
 }
 async function refresh(force=false,showError=false){
   if(busy)return;busy=true;
-  try{const state=await api("/api/state");data={providers:safeData(state.providers),catalogue:safeData(state.catalogue),agents:safeData(state.agents),missions:safeData(state.missions),settings:state.settings||{},platform:state.platform||{},chats:safeData(state.chats),assistant_profile:state.assistant_profile||{}};if(page==="providers"||page==="settings"){try{const grants=await api("/api/consent/providers");providerGrants=safeData(grants.providers);grantsLoaded=true;}catch(e){grantsLoaded=false;}try{modelFallbackConfig=await api("/api/operator/model-fallback");}catch(e){modelFallbackConfig=null;}if(page==="settings"){try{computerConfig=await api("/api/operator/computer/settings");}catch(e){computerConfig=null;}}}if(page==="detail"&&missionId!=null){mission=await api("/api/missions/"+encodeURIComponent(missionId));}if(page==="chat"){if(!chatSelected&&chatId==null&&data.chats.length)chatId=data.chats[0].id;chatSelected=true;if(chatId!=null){const id=chatId;const next=await api("/api/chat/"+encodeURIComponent(id));if(String(chatId)===String(id)){chat=next;recoverChatJob(next);}}}render(force)}catch(e){if(showError)toast(e.message,true);if(!lastRender)$("#content").innerHTML='<div class="screen-error"><h2>Não foi possível conectar</h2><p>'+esc(e.message)+'</p><br>'+button("Tentar novamente","refresh","refresh","secondary")+'</div>'}finally{busy=false}
+  try{const state=await api("/api/state");data={providers:safeData(state.providers),catalogue:safeData(state.catalogue),agents:safeData(state.agents),missions:safeData(state.missions),settings:state.settings||{},platform:state.platform||{},chats:safeData(state.chats).filter(c=>!deletedChats.has(String(c.id))),assistant_profile:state.assistant_profile||{}};if(page==="providers"||page==="settings"){try{const grants=await api("/api/consent/providers");providerGrants=safeData(grants.providers);grantsLoaded=true;}catch(e){grantsLoaded=false;}try{modelFallbackConfig=await api("/api/operator/model-fallback");}catch(e){modelFallbackConfig=null;}if(page==="settings"){try{computerConfig=await api("/api/operator/computer/settings");}catch(e){computerConfig=null;}}}if(page==="detail"&&missionId!=null){mission=await api("/api/missions/"+encodeURIComponent(missionId));}if(page==="chat"){if(!chatSelected&&chatId==null&&data.chats.length)chatId=data.chats[0].id;chatSelected=true;if(chatId!=null){const id=chatId;const next=await api("/api/chat/"+encodeURIComponent(id));if(String(chatId)===String(id)&&!deletedChats.has(String(id))){chat=next;recoverChatJob(next);}}}render(force)}catch(e){if(showError)toast(e.message,true);if(!lastRender)$("#content").innerHTML='<div class="screen-error"><h2>Não foi possível conectar</h2><p>'+esc(e.message)+'</p><br>'+button("Tentar novamente","refresh","refresh","secondary")+'</div>'}finally{busy=false}
 }
 async function openMission(id,tab=null){
-  const m=await api("/api/missions/"+encodeURIComponent(id));mission=m;missionId=id;missionTab=tab||(m.status==="falhou"?"events":"runs");page="detail";render(true);window.scrollTo({top:0,behavior:"instant"});$("#shell").classList.remove("menu-open");
+  const m=await api("/api/missions/"+encodeURIComponent(id));mission=m;missionId=id;missionTab=tab||(m.status==="falhou"?"events":"runs");page="detail";render(true);$("#content").scrollTop=0;$("#shell").classList.remove("menu-open");
 }
-function navigate(p){if(p!=="chat"){stopVoiceConversation();stopDictation();}page=Object.hasOwn(pages,p)?p:"chat";if(p!=="missions"){searchTerm="";missionFilter=""}mission=null;missionId=null;lastRender="";$("#shell").classList.remove("menu-open");render(true);if(["chat","providers","settings"].includes(page))refresh(true,true);window.scrollTo({top:0,behavior:"instant"});}
+function navigate(p){if(p!=="chat"){stopVoiceConversation();stopDictation();}page=Object.hasOwn(pages,p)?p:"chat";if(p!=="missions"){searchTerm="";missionFilter=""}mission=null;missionId=null;lastRender="";$("#shell").classList.remove("menu-open");render(true);if(["chat","providers","settings"].includes(page))refresh(true,true);$("#content").scrollTop=0;}
 function providerOptions(selected=null,inherit=false){return (inherit?'<option value="">Escolha automática</option>':'<option value="" disabled'+(selected==null?" selected":"")+'>Selecione o provedor</option>')+data.providers.map(p=>'<option value="'+esc(p.id)+'"'+(String(p.id)===String(selected)?" selected":"")+(!providerReady(p)&&String(p.id)!==String(selected)?" disabled":"")+'>'+esc(p.name)+' · '+esc(modelLabel(p))+(providerReady(p)?"":" · pendente")+'</option>').join("")}
 function field(label,name,value="",type="text",attrs="",hint="",full=false){return '<label class="field'+(full?" full":"")+'"><span>'+esc(label)+'</span><input type="'+esc(type)+'" name="'+esc(name)+'" value="'+esc(value)+'" '+attrs+'>'+(hint?'<span class="hint">'+esc(hint)+'</span>':"")+'</label>'}
 function select(label,name,options,attrs="",hint="",full=false){return '<label class="field'+(full?" full":"")+'"><span>'+esc(label)+'</span><select name="'+esc(name)+'" '+attrs+'>'+options+'</select>'+(hint?'<span class="hint">'+esc(hint)+'</span>':"")+'</label>'}
@@ -504,7 +526,11 @@ function chatNaturalText(value){let raw=String(value??"");const trimmed=raw.trim
 function chatTextMarkup(value){return esc(chatNaturalText(value)).replace(/\*\*([^*\n]+)\*\*/g,"<strong>$1</strong>").replace(/__([^_\n]+)__/g,"<strong>$1</strong>").replace(/(^|\n)#{1,6}\s+([^\n]+)/g,"$1<strong>$2</strong>").replace(/`([^`\n]+)`/g,"<code>$1</code>");}
 function syncChatComposer(){const send=$("#chatSend");if(send)send.disabled=Boolean(voiceSession)||!chatDraft().trim()||chatPreparing||chatJobs.has(chatKey())||chat?.status==="running";const mic=$("#chatMic");if(mic){mic.innerHTML=ico(chatRecognition?"stop":"mic");mic.title=chatRecognition?"Parar ditado":"Ditar mensagem";mic.setAttribute("aria-label",mic.title);mic.classList.toggle("recording",Boolean(chatRecognition));mic.disabled=Boolean(voiceSession);}syncVoiceUi();}
 function chatHistory(){
-  const list=data.chats.length?data.chats.map(c=>'<button type="button" class="chat-history-item '+(String(c.id)===String(chatId)?"active":"")+'" data-action="chat-open" '+idAttr(c.id)+'>'+ico("chat")+'<span><strong>'+esc(c.title||"Nova conversa")+'</strong><small>'+esc(fmt(c.updated_at))+'</small></span></button>').join(""):'<p class="small muted">Suas conversas aparecem aqui.</p>';
+  const list=data.chats.length?data.chats.map(c=>{
+    const selected=String(c.id)===String(chatId),locked=chatJobs.has(chatKey(c.id))||(selected&&(chatPreparing||voiceSession||realtimeSession||chat?.status==="running"||safeData(chat?.operators).some(o=>o.status==="running")));
+    const title=c.title||"Nova conversa";
+    return '<div class="chat-history-row'+(selected?' selected':'')+'"><button type="button" class="chat-history-item '+(selected?"active":"")+'" data-action="chat-open" '+idAttr(c.id)+(selected?' aria-current="true"':'')+' title="'+esc(title)+'">'+ico("chat")+'<span><strong>'+esc(title)+'</strong><small>'+esc(fmt(c.updated_at))+'</small></span></button><button type="button" class="chat-history-delete" data-action="chat-delete" '+idAttr(c.id)+' title="'+esc(locked?"Aguarde a conversa terminar":"Excluir conversa")+'" aria-label="'+esc("Excluir conversa: "+title)+'"'+(locked?" disabled":"")+'>'+ico("trash")+'</button></div>';
+  }).join(""):'<p class="small muted">Suas conversas aparecem aqui.</p>';
   return '<aside class="chat-history">'+button("Nova conversa","plus","chat-new","secondary chat-new-button")+'<h3>Conversas recentes</h3><div class="chat-history-list">'+list+'</div><p class="chat-history-note">'+ico("shield")+' Histórico salvo no perfil Windows, sem criptografia.</p></aside>';
 }
 function missionCard(message){
@@ -531,11 +557,19 @@ async function copyOperatorDiagnostic(id){
 }
 function searchResultLink(o){
  if(o.result_source!=="local_search"||o.status!=="success")return "";
- const text=String(o.result||"");const match=text.match(/Resultados: (https:\/\/www\.google\.com\/search\?[^\s]+)/);
- if(!match)return "";
- try{const url=new URL(match[1]);if(url.origin!=="https://www.google.com"||url.pathname!=="/search"||!url.searchParams.has("q"))return "";
- return '<p><a class="secondary compact" href="'+esc(url.href)+'" target="_blank" rel="noopener noreferrer">Abrir resultados no navegador</a></p>';
- }catch(_){return "";}
+ const found=String(o.result||"").match(/https:\/\/[^\s<>"']+/g)||[];
+ const seen=new Set(),links=[];
+ for(const raw of found){
+  try{
+   const url=new URL(raw),host=url.hostname.toLowerCase();
+   if(url.protocol!=="https:"||url.username||url.password||url.port||!/[a-z]\.[a-z]{2,}$/i.test(host)||/\.(?:local|localhost|internal|test|invalid)$/i.test(host)||seen.has(url.href))continue;
+   seen.add(url.href);
+   const label=host==="www.google.com"&&url.pathname==="/search"?"Abrir a pesquisa no Google":host.endsWith("olx.com.br")&&url.pathname.startsWith("/autos-e-pecas")&&!/-[0-9]{6,}$/.test(url.pathname)?"Abrir pesquisa na OLX":"Abrir resultado "+(links.length+1)+" · "+host;
+   links.push('<a class="secondary compact" href="'+esc(url.href)+'" target="_blank" rel="noopener noreferrer">'+esc(label)+'</a>');
+   if(links.length>=8)break;
+  }catch(_){}
+ }
+ return links.length?'<div class="buttonset">'+links.join("")+'</div>':"";
 }
 function operatorCard(o){
  const scope=o.scope||{},status=String(o.status||"prepared"),active=["prepared","running"].includes(status),ev=safeData(o.events),providerFailure=fallbackFailure(o),localResult=o.result_source==="local_calculator";
@@ -641,13 +675,28 @@ function chatPage(){
   return '<div class="chat-layout">'+chatHistory()+'<section class="chat-board"><header class="chat-head"><div class="chat-identity"><span class="avatar paty-avatar">'+ico("sparkle")+'</span><div><h2>'+esc(assistantName())+'</h2><p>Assistente da tua empresa digital</p></div></div>'+'<div class="buttonset">'+button("Personalizar","settings","chat-profile","secondary compact")+'</div></header><div class="chat-log" id="chatLog" data-chat="'+esc(chatKey())+'" role="log" aria-live="polite" aria-label="Conversa">'+chatTimeline(messages,safeData(chat?.operators))+(running||chatPreparing?'<div data-entry="working" class="chat-working"><span class="spinner"></span><span>'+esc(chatPreparing?"Preparando a conversa…":assistantName()+" está pensando…")+'</span></div>':"")+(error?'<div data-entry="error" class="chat-error" role="alert">'+ico("alert")+'<span>'+esc(error)+'</span></div>':"")+'</div><div class="chat-compose-shell"><div class="chat-composer"><div id="voiceStatus" class="voice-status-slot">'+voiceStatusMarkup()+'</div><textarea id="chatInput" aria-label="Mensagem para a assistente" rows="2" maxlength="12000" placeholder="Converse ou peça uma ação aqui…"'+(voiceSession?" readonly":"")+'>'+esc(chatDraft())+'</textarea><div class="chat-compose-actions"><span class="small muted">Enter envia · Shift+Enter quebra linha</span><div class="buttonset">'+(microphone?'<button type="button" id="chatMic" class="iconbutton'+(chatRecognition?" recording":"")+'" title="'+(chatRecognition?"Parar ditado":"Ditar mensagem")+'" aria-label="'+(chatRecognition?"Parar ditado":"Ditar mensagem")+'" data-action="chat-dictate"'+(voiceSession?" disabled":"")+'>'+ico(chatRecognition?"stop":"mic")+'</button>':"")+button("Ligar para a Paty","speaker","realtime-toggle","secondary compact")+(voiceCapable?'<button id="chatVoice" type="button" class="secondary compact voice-button'+(voiceSession?" recording":"")+'" aria-pressed="'+Boolean(voiceSession)+'" data-action="chat-voice">'+ico(voiceSession?"stop":"speaker")+esc(voiceSession?"Encerrar voz":"Voz por turnos")+'</button>':"")+(running?button("Parar resposta","stop","chat-cancel","secondary compact"):'<button id="chatSend" class="primary compact" type="button" data-action="chat-send"'+(voiceSession||!chatDraft().trim()||chatPreparing?' disabled':'')+'>'+ico("send")+'Enviar</button>')+'</div></div></div><p class="chat-privacy">'+ico("shield")+' Não inclua senhas ou dados confidenciais. A conversa usa os provedores de IA autorizados por você.'+(!microphone?" O ditado não está disponível neste navegador.":"")+'</p></div></section></div>';
 }
 async function openChat(id){
+  if(deletedChats.has(String(id)))return;
   stopVoiceConversation();stopDictation();chatSelected=true;chatId=id;chat=null;page="chat";const m=await api("/api/chat/"+encodeURIComponent(id));
-  if(String(chatId)!==String(id))return;chat=m;recoverChatJob(m);render(true);$("#shell").classList.remove("menu-open");window.scrollTo({top:0,behavior:"instant"});
+  if(String(chatId)!==String(id))return;chat=m;recoverChatJob(m);render(true);$("#shell").classList.remove("menu-open");$("#content").scrollTop=0;
 }
 async function newChat(){
   stopVoiceConversation();stopDictation();if(chatPreparing)throw Error("Aguarde a preparação da mensagem atual.");
   const r=await post("/api/chat/create",{});if(r.id==null)throw Error("A central não retornou a conversa.");
   await openChat(r.id);await refresh(true);
+}
+function deleteChat(id){
+  const entry=data.chats.find(c=>String(c.id)===String(id));if(!entry)return;
+  if(chatJobs.has(chatKey(id))||(String(chatId)===String(id)&&(chatPreparing||voiceSession||realtimeSession||chat?.status==="running"||safeData(chat?.operators).some(o=>o.status==="running"))))throw Error("Aguarde ou pare a conversa antes de excluir.");
+  confirm("Excluir conversa?","Excluir definitivamente “"+(entry.title||"Nova conversa")+"” e o histórico dela? Missões, arquivos e outras conversas serão preservados.",async()=>{
+    await api("/api/chat/delete","POST",{id});
+    const key=String(id);deletedChats.add(key);chatDrafts.delete(key);chatJobs.delete(key);chatErrors.delete(key);chatApprovals.delete(key);chatFollow.delete(key);
+    data.chats=data.chats.filter(c=>String(c.id)!==key);
+    if(String(chatId)===key){
+      stopVoiceConversation();stopDictation();chatId=null;chat=null;chatSelected=true;render(true);
+      if(data.chats.length)await openChat(data.chats[0].id);
+    }else render(true);
+    toast("Conversa excluída.");
+  },"Excluir conversa");
 }
 async function profileModal(){
  const p=await api("/api/chat/profile");
@@ -963,6 +1012,9 @@ async function handle(btn){
   switch(action){
    case "chat-new":await newChat();break;
    case "chat-open":await openChat(id);break;
+   case "chat-delete":deleteChat(id);break;
+   case "nav-group":toggleNavGroup(id);break;
+   case "security-open":location.assign("/security");break;
    case "chat-send":if(!voiceSession)await submitChat();break;
    case "chat-cancel":await cancelChat();break;
    case "chat-profile":await profileModal();break;

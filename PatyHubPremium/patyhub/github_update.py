@@ -328,10 +328,12 @@ def unpack_verified(data, files, commit, stage, progress=lambda n: None):
         raise UpdateError("Não foi possível validar o pacote publicado.") from None
 
 
-def busy_engine(engine):
-    if any(bool(getattr(engine, n, None)) for n in ("active", "action_busy", "closing", "_test_workers")):
+def busy_engine(engine, *, include_closing=True):
+    if any(bool(getattr(engine, n, None)) for n in ("active", "action_busy", "_test_workers")) or (include_closing and getattr(engine,"closing",False)):
         return True
     if any(bool(getattr(getattr(engine, name, None), "active", None)) for name in ("chat", "operator")):
+        return True
+    if bool(getattr(getattr(engine,"chat",None),"workers",0)):
         return True
     voice = getattr(getattr(engine, "realtime", None), "_active", None)
     if isinstance(voice, dict) and voice.get("deadline", float("inf")) > time.monotonic():

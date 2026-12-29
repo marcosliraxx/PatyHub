@@ -1,3 +1,5 @@
+PatyHub 3.1.5: configuração de login opcional, menus recolhíveis, exclusão de conversas, pesquisa em sites públicos e desinstalação pelo Windows. Veja NOVIDADES.txt para os detalhes.
+
 PatyHub 3.1.4: endereço local padrão fixo http://127.0.0.1:8766. O Painel móvel usa porta separada. Em conflito, a Central informa o problema, sem escolher outra porta.
 
 Validado na 3.1.1: 288 testes automatizados passaram, inclusive alternância de 429 para outra conta autorizada, intenção do composer, geração de DOCX, manifestos e pacote público validado por hash em simulação. Repositório público confirmado. Windows real e chamadas locais de IA ainda devem ser conferidos.

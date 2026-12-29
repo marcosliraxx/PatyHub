@@ -38,14 +38,8 @@
         '<div class="fieldgrid single"><p>Instalado: <strong>'+esc(state.version)+'</strong> · Nova versão: <strong>'+esc(result.target)+'</strong></p>'+
         '<p class="small muted">A Central verifica os arquivos antes de instalar e preserva as tuas conversas, chaves e preferências. Aguarda a reabertura automática.</p>'+
         '<div id="githubUpdateStatus" class="wizard-state" role="status" aria-live="polite">Preparando...</div>'+
-        '<div id="githubReleaseInfo"></div></div>',null,"Fechar","ATUALIZAÇÕES");
+        '</div>',null,"Fechar","ATUALIZAÇÕES");
       status=document.getElementById("githubUpdateStatus");
-      const info=document.getElementById("githubReleaseInfo");
-      if(/^[a-f0-9]{40}$/.test(result.commit)){
-        const a=document.createElement("a");
-        a.href="https://github.com/marcosliraxx/PatyHub/commit/"+result.commit;
-        a.target="_blank";a.rel="noopener noreferrer";a.textContent="Ver publicação "+result.commit.slice(0,12);info.append(a);
-      }
       if(!state.active){
         await api(path+"/install","POST",{challenge:result.challenge,commit:result.commit,version:result.target});
       }
@@ -64,6 +58,7 @@
             const response=await fetch("/",{cache:"no-store"});
             if(response.ok){
               const doc=new DOMParser().parseFromString(await response.text(),"text/html");
+              if(doc.querySelector('meta[name="paty-login-page"]')){location.reload();return;}
               const token=doc.querySelector('meta[name="paty-token"]')?.content;
               const version=doc.querySelector('meta[name="paty-version"]')?.content;
               if(version===result.target&&token&&token!==document.querySelector('meta[name="paty-token"]')?.content){

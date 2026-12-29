@@ -6,6 +6,7 @@ import errno
 import json
 import os
 import secrets
+import subprocess
 import re
 from pathlib import Path
 import sys
@@ -16,7 +17,7 @@ import urllib.request
 import webbrowser
 
 ROOT=Path(__file__).resolve().parent
-VERSION="3.1.4"
+VERSION="3.1.5"
 DEFAULT_PORT=8766
 def log(code, exc=None):
     # Deliberately no exception message, paths, URLs, API keys, prompts or tracebacks.
@@ -38,22 +39,23 @@ def log(code, exc=None):
 def readiness(server):
     # Bypass proxies; verify actual protected API and all three UI assets.
     client=urllib.request.build_opener(urllib.request.ProxyHandler({}))
-    deadline=time.monotonic()+5
-    while time.monotonic()<deadline:
-        try:
-            for path in ("/","/app.js","/style.css","/favicon.svg","/autonomy.js","/update.js","/ollama_inapp.js","/remote-settings.js","/hub.js","/hub.css","/manifest.json","/api/state","/api/autonomy","/api/github-update/state","/api/v3"):
-                req=urllib.request.Request(server.origin+path,headers={"X-Paty-Token":server.token})
-                with client.open(req,timeout=2) as f:
-                    body=f.read()
-                    if f.status!=200 or not body:raise RuntimeError("response")
-                    if path=="/api/state" and "providers" not in json.loads(body):raise RuntimeError("api")
-                    if path=="/api/autonomy" and "jobs" not in json.loads(body):raise RuntimeError("autonomy")
-                    if path=="/api/v3" and "facts" not in json.loads(body):raise RuntimeError("workbench")
-                    if path=="/api/github-update/state" and json.loads(body).get("version")!=VERSION:raise RuntimeError("version")
-            return
-        except Exception:
-            time.sleep(.15)
-    raise RuntimeError("readiness")
+    with server.local_auth.readiness_cookie() as cookie:
+        deadline=time.monotonic()+5
+        while time.monotonic()<deadline:
+            try:
+                for path in ("/","/app.js","/style.css","/favicon.svg","/autonomy.js","/update.js","/ollama_inapp.js","/remote-settings.js","/hub.js","/hub.css","/manifest.json","/api/state","/api/autonomy","/api/github-update/state","/api/v3"):
+                    req=urllib.request.Request(server.origin+path,headers={"X-Paty-Token":server.token,**({"Cookie":cookie} if cookie else {})})
+                    with client.open(req,timeout=2) as f:
+                        body=f.read()
+                        if f.status!=200 or not body:raise RuntimeError("response")
+                        if path=="/api/state" and "providers" not in json.loads(body):raise RuntimeError("api")
+                        if path=="/api/autonomy" and "jobs" not in json.loads(body):raise RuntimeError("autonomy")
+                        if path=="/api/v3" and "facts" not in json.loads(body):raise RuntimeError("workbench")
+                        if path=="/api/github-update/state" and json.loads(body).get("version")!=VERSION:raise RuntimeError("version")
+                return
+            except Exception:
+                time.sleep(.15)
+        raise RuntimeError("readiness")
 
 def dialog(message,title="PatyHub Premium"):
     if os.name=="nt":
@@ -76,7 +78,8 @@ def reopen(directory,show_browser=True):
     try:
         client=urllib.request.build_opener(urllib.request.ProxyHandler({}))
         with client.open(rec["url"],timeout=2) as response:
-            if response.status!=200 or b"paty-token" not in response.read(200000):return False
+            body=response.read(200000)
+            if response.status!=200 or not (b"paty-token" in body or b"paty-login-page" in body):return False
         if show_browser:open_browser(rec["url"])
         return True
     except Exception:return False
@@ -124,6 +127,26 @@ def open_browser(url):
         log("BROWSER_AUTO_FALHOU",exc)
     print("Nao foi possivel abrir automaticamente. Copie o endereco local mostrado acima.",flush=True)
     if sys.stdout is None:dialog("Não foi possível abrir o navegador. Copie este endereço: "+url)
+
+def register_uninstall(root,directory):
+    """Repair current-user Windows Apps registration after verified auto-updates."""
+    if os.name!="nt":return
+    try:
+        from patyhub.github_update import installed_root_ok
+        if not installed_root_ok(root,directory):return
+        script=root/"Instalador.ps1"
+        if not script.is_file() or script.is_symlink():return
+        import ctypes
+        buffer=ctypes.create_unicode_buffer(32768)
+        length=ctypes.windll.kernel32.GetSystemWindowsDirectoryW(buffer,len(buffer))
+        if not 0<length<len(buffer):return
+        shell=Path(buffer.value)/"System32"/"WindowsPowerShell"/"v1.0"/"powershell.exe"
+        if not shell.is_file():return
+        proc=subprocess.run([str(shell),"-NoProfile","-NonInteractive","-ExecutionPolicy","Bypass","-File",str(script),"-RegisterUninstall"],
+            stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=40,
+            creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
+        if proc.returncode:log("REGISTRO_DESINSTALACAO_PENDENTE")
+    except Exception as exc:log("REGISTRO_DESINSTALACAO_PENDENTE",exc)
 
 def main():
     if hasattr(sys.stdout,"reconfigure"):
@@ -242,6 +265,17 @@ def main():
         nonce=secrets.token_hex(16)
         directory=Path(directory);record=directory/"running.json"
         record.write_text(json.dumps({"nonce":nonce,"url":server.origin}),encoding="utf-8")
+        if os.name=="nt":
+            from patyhub.github_update import installed_root_ok
+            if installed_root_ok(ROOT,directory):
+                # The restart must be responsive even on very slow Windows disks.
+                # Block package replacement while the metadata inventory is generated.
+                engine.registration_pending=True
+                def register_in_background():
+                    try:register_uninstall(ROOT,directory)
+                    finally:
+                        with engine.lock:engine.registration_pending=False
+                threading.Thread(target=register_in_background,name="PatyHubUninstallRegistration",daemon=True).start()
         for marker in ("stop.request","stop.denied"):
             try:(directory/marker).unlink()
             except OSError:pass
@@ -258,7 +292,9 @@ def main():
                 except OSError:continue
                 if received==nonce:
                     with engine.lock:
-                        busy=bool(engine.active or engine.action_busy or engine.chat.active or engine.operator.active)
+                        from patyhub.github_update import busy_engine
+                        busy=bool(busy_engine(engine,include_closing=False) or server.github_update.busy_extra()
+                                  or (server.github_update.active and not engine.closing))
                         if not busy:engine.closing=True
                     if busy:(directory/"stop.denied").write_text(nonce,encoding="utf-8")
                     else:break

@@ -109,6 +109,28 @@ class ChatService:
     def create(self,title=""):
         title=_text(title or "",120) or "Nova conversa"
         return self.store.create("chat",{"title":title,"messages":[],"status":"idle","error":""})["id"]
+    def delete(self,id):
+        """Delete a single local conversation, never independent missions or files.
+
+        Serialize against new chat work and computer work; an operator can still
+        finish cleanup after cancellation, so active IDs also prevent deletion.
+        """
+        with self.engine.lock,self.lock,self.engine.operator.lock:
+            c=self.store.get("chat",id)
+            cid=c["id"]
+            if cid in self.active or c.get("status")=="running" or any(j.get("chat_id")==cid and j.get("status")=="running" for j in self.jobs.values()):
+                raise ChatError("Aguarde ou pare a resposta atual antes de excluir a conversa.")
+            operators=[o for o in self.store.all("operator") if o["chat_id"]==cid]
+            if any(o["id"] in self.engine.operator.active or o.get("status")=="running" for o in operators):
+                raise ChatError("Aguarde o operador encerrar antes de excluir a conversa.")
+            self.prepared.pop(cid,None)
+            for jid,job in list(self.jobs.items()):
+                if job.get("chat_id")==cid:self.jobs.pop(jid,None)
+            for o in operators:
+                self.engine.operator.prepared.pop(o["id"],None)
+                self.store.delete("operator",o["id"])
+            self.store.delete("chat",cid)
+            return {"deleted":cid}
     def detail(self,id):
         c=self.store.get("chat",id)
         for msg in c["messages"]:
