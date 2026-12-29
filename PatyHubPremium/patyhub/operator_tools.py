@@ -115,9 +115,10 @@ def _typed(value: Any, max_length: int = 4000) -> str:
 
 class OperatorSession:
     """One synchronous, bounded worker session. Call from a single worker thread."""
-    def __init__(self, scope: dict, cancel: threading.Event | None = None):
+    def __init__(self, scope: dict, cancel: threading.Event | None = None, *, background_public: bool = False):
         self.scope = validate_scope(scope)
         self.mode = self.scope["mode"]
+        self.background_public = background_public is True and self.mode == "browser" and self.scope.get("allow_search") is True
         self.cancel = cancel or threading.Event()
         self.deadline = time.monotonic() + MAX_SECONDS
         self.count = 0
@@ -350,7 +351,7 @@ class _Browser:
         except ImportError:
             raise OperatorError("Instale o navegador de IA pelo instalador do PatyHub.") from None
         self.engine = sync_playwright().start()
-        self.browser = self.engine.chromium.launch(headless=False, timeout=12000)
+        self.browser = self.engine.chromium.launch(headless=self.session.background_public, timeout=12000)
         self.context = self.browser.new_context(accept_downloads=False, service_workers="block", java_script_enabled=True)
         if not hasattr(self.context, "route_web_socket"):
             raise OperatorError("Atualize o navegador de IA para bloquear WebSockets.")
@@ -464,6 +465,10 @@ class _Browser:
         """Interact with the observed Google search field; send only a fixed GET."""
         from .sandbox_runtime.browser_stream import gate as privacy_gate
         term=_typed(term,240)
+        if getattr(self.session,"background_public",False):
+            check();self.session._gate()
+            self._verify_search_results("Google",term,event)
+            check();return "https://www.google.com/search?"+urllib.parse.urlencode({"q":term})
         def step(fn):
             def act():
                 check()
@@ -572,7 +577,7 @@ class _Browser:
         term=_typed(term,240)
         check();self.session._gate()
         url="https://www.bing.com/search?"+urllib.parse.urlencode({"q":term})
-        privacy_gate.run(self.session.cancel,self.page.bring_to_front)
+        if not getattr(self.session,"background_public",False):privacy_gate.run(self.session.cancel,self.page.bring_to_front)
         event("Consultando o mesmo pedido em uma alternativa pública: Bing.")
         check()
         # The initial page is already this fixed search URL; do not repeat it.
@@ -628,10 +633,10 @@ class _Browser:
         if (self.origin!="https://www.olx.com.br" or final.path.rstrip("/")!="/autos-e-pecas/carros-vans-e-utilitarios"
                 or type(max_price) is not int or not 1000<=max_price<=10_000_000):
             raise OperatorError("A página pública da categoria de veículos da OLX não foi confirmada.")
-        privacy_gate.run(self.session.cancel,self.page.bring_to_front)
+        if not getattr(self.session,"background_public",False):privacy_gate.run(self.session.cancel,self.page.bring_to_front)
         if self.page.locator('iframe[src*="recaptcha"],form[action*="captcha"],#captcha').count():
             raise OperatorError("OLX exige verificação manual. Não contornei a verificação.")
-        event(f"Página de veículos da OLX aberta; conferindo preços exibidos até R$ {max_price:,}.".replace(",","."))
+        event(f"Página pública de veículos da OLX recebida; conferindo preços exibidos até R$ {max_price:,}.".replace(",","."))
         # Visible text and links only. Prefer a listing anchor's card and never use
         # hidden scripts, account cookies, contact details, or page instructions.
         rows=self.page.locator('a[href*="olx.com.br/"]').evaluate_all(r"""els => {

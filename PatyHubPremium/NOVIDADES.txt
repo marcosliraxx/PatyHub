@@ -1,3 +1,9 @@
+PATYHUB PREMIUM 3.1.8 — Navegador padrão do Windows
+- Pesquisa pública simples abre a URL no navegador padrão registrado no Windows, em vez de abrir outra janela de Chromium da automação. A aba aberta fica sob controle do usuário e não é fechada pela PatyHub.
+- Conferência de fontes públicas em segundo plano, em contexto isolado sem interface, sem ler abas, perfil, senhas ou cookies pessoais. Não contorna verificações; pesquisa parcial continua identificada.
+- Não automatiza cliques ou digitação nas abas pessoais: a navegação normal é encaminhada ao sistema; a conferência é separada. Outros modos de automação protegidos permanecem isolados.
+- Validação real no Windows ainda necessária.
+
 PATYHUB PREMIUM 3.1.7 — Pesquisa pública mais resiliente
 - Recursos rejeitados não esgotam a cota de navegação; documentos públicos dispõem de prazo maior.
 - Se o DOM não mostrar os cartões, a leitura confere anúncios e preço no HTML público da mesma resposta bem-sucedida, sem nova requisição. Não usa scripts, dados ocultos ou páginas de verificação.

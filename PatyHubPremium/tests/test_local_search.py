@@ -212,3 +212,42 @@ class LocalSearchTests(unittest.TestCase):
         route.request.url="https://www.olx.com.br/autos-e-pecas/carros-vans-e-utilitarios";route.request.resource_type="document"
         route.fetch.return_value.status=200;route.fetch.return_value.headers={}
         b._route(route);route.fetch.assert_called_once_with(max_redirects=0,timeout=12000);self.assertEqual(b.requests,1)
+
+    def test_windows_search_opens_default_once_and_checks_public_source_in_background(self):
+        import threading
+        from unittest.mock import MagicMock
+        from patyhub.local_search import run_search_task
+        from patyhub.operator_tools import OperatorError
+        olx,google,bing=MagicMock(),MagicMock(),MagicMock()
+        olx.__enter__.side_effect=OperatorError("OLX indisponível")
+        google.__enter__.return_value.search_public_google.side_effect=OperatorError("verificação manual")
+        bing.__enter__.return_value.search_public_bing.return_value="https://www.bing.com/search?q=site%3Aolx.com.br"
+        bing.__enter__.return_value.observed_site_links.return_value=[]
+        factory=MagicMock(side_effect=[olx,google,bing]);opener=MagicMock(return_value=True)
+        events=[]
+        result=run_search_task(parse_search_task("encontre na olx algum veiculo ate 30 mil"),threading.Event(),events.append,lambda:None,factory,0,system_browser=True,opener=opener)
+        opener.assert_called_once_with("https://www.olx.com.br/autos-e-pecas/carros-vans-e-utilitarios?pe=30000")
+        self.assertEqual(factory.call_count,3)
+        self.assertTrue(all(c.kwargs["background_public"] for c in factory.call_args_list))
+        self.assertTrue(result.startswith("Pesquisa parcial:"))
+        self.assertIn("em segundo plano",str(events));self.assertNotIn("Abrindo navegador dedicado visível",str(events))
+
+    def test_system_browser_failure_does_not_launch_separate_window(self):
+        import threading
+        from unittest.mock import MagicMock
+        from patyhub.local_search import run_search_task
+        from patyhub.operator_tools import OperatorError
+        factory=MagicMock();opener=MagicMock(return_value=False)
+        with self.assertRaisesRegex(OperatorError,"navegador padrão"):
+            run_search_task({"term":"teste","enter":False},threading.Event(),lambda e:None,lambda:None,factory,0,system_browser=True,opener=opener)
+        factory.assert_not_called()
+
+    def test_background_google_does_not_type_or_focus_personal_browser(self):
+        import threading
+        from types import SimpleNamespace
+        from unittest.mock import MagicMock
+        from patyhub.operator_tools import _Browser
+        b=_Browser(SimpleNamespace(scope={"origins":["https://www.google.com"]},background_public=True,cancel=threading.Event(),_gate=lambda:None))
+        b.page=MagicMock();b._verify_search_results=MagicMock();b.page.url="https://www.google.com/search?q=teste"
+        self.assertEqual(b.search_public_google("teste",lambda:None,lambda e:None),"https://www.google.com/search?q=teste")
+        b._verify_search_results.assert_called_once();b.page.bring_to_front.assert_not_called();b.page.locator.assert_not_called()
