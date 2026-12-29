@@ -1,3 +1,9 @@
+PATYHUB PREMIUM 3.2.0 — Reconhecimento visual do Google
+- O teste Windows confirmou a aba normal, mas não reconheceu o campo antigo. Agora a busca considera caixas de edição e de combinação, ValuePattern/TextPattern e nomes atuais, isolando falhas de leitura por controle.
+- A identificação da aba depende do endereço com marcador exato, não do idioma do nome do controle. Se a busca da página não puder ser identificada, usa o campo de endereço/pesquisa somente com documento Google ativo confirmado e foco preservado.
+- Movimento e digitação continuam interrompidos se mudar janela, documento, foco ou se o texto final não corresponder. Diagnóstico distingue endereço não reconhecido de campo não reconhecido.
+- OLX HTTP 403 e verificações humanas externas continuam sendo impedimentos, nunca são contornados. Controle nativo continua experimental até confirmar no Windows.
+
 PATYHUB PREMIUM 3.1.9 — Controle visual de pesquisa (homologação Windows)
 - Abre uma aba de pesquisa Google marcada no navegador padrão e tenta identificar via acessibilidade o campo público em branco. Se confirmado, move o cursor real, clica, digita a consulta e pressiona Enter; verifica a navegação esperada.
 - Inspirado na técnica Win32 do GesTIX, sem copiar serviços remotos, captura de tela ou privilégios elevados. Sem acesso ao perfil, outras abas ou credenciais. Esc ou alteração de foco/cursor interrompem; não força entrada se não reconhecer a aba/campo.

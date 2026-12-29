@@ -39,3 +39,14 @@ class NativeVisualTests(unittest.TestCase):
         with self.assertRaises(OperatorError):
             run_native_visual_search("teste",threading.Event(),lambda:(_ for _ in ()).throw(OperatorError("cancelado")),lambda e:None,process_factory=factory)
         factory.assert_not_called()
+
+    def test_address_bar_confirmation_is_accepted_and_missing_marker_is_reported(self):
+        p=MagicMock();p.communicate.return_value=(b"PATY_VISUAL_OK_ADDRESS\n",None);p.returncode=0;p.poll.return_value=0
+        event=MagicMock();factory=MagicMock(return_value=p)
+        env=SimpleNamespace(name="nt",environ={"SystemRoot":r"C:\Windows"},path=__import__('ntpath'))
+        with patch("patyhub.native_visual_search.os",env):
+            self.assertTrue(run_native_visual_search("teste",threading.Event(),lambda:None,event,marker="0123456789abcdef",process_factory=factory))
+            self.assertIn("barra de pesquisa",event.call_args.args[0])
+            p.communicate.return_value=(b"PATY_VISUAL_STOP NO_ADDRESS\n",None);p.returncode=2
+            self.assertFalse(run_native_visual_search("teste",threading.Event(),lambda:None,event,marker="0123456789abcdef",process_factory=factory))
+            self.assertIn("endereço marcado",event.call_args.args[0])
