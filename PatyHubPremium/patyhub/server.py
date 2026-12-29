@@ -1,6 +1,8 @@
 """Loopback-only application API. Every API request needs a per-process CSRF token."""
 from __future__ import annotations
 import hmac
+import os
+import socket
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 import json
 from pathlib import Path
@@ -19,7 +21,14 @@ from .realtime_voice import RealtimeError,MODEL,VOICE,MAX_SESSION_SECONDS
 MAX_BODY=2_000_000
 class HubServer(ThreadingHTTPServer):
     daemon_threads=True
-    allow_reuse_address=False
+    allow_reuse_address=os.name!="nt"
+    def server_bind(self):
+        # POSIX reuse permits immediate rebind after TIME_WAIT, not a second
+        # listener. On Windows do not enable SO_REUSEADDR (unsafe shared bind).
+        if os.name=="nt" and hasattr(socket,"SO_EXCLUSIVEADDRUSE"):
+            self.socket.setsockopt(socket.SOL_SOCKET,socket.SO_EXCLUSIVEADDRUSE,1)
+        super().server_bind()
+
     def __init__(self,engine,web_dir,port=0):
         self.engine=engine
         self.web_dir=Path(web_dir)

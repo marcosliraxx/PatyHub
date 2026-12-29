@@ -1,5 +1,5 @@
 """Actual entry point starts local server and stops by authenticated local nonce."""
-import json, subprocess, sys, tempfile, time, unittest
+import json, socket, subprocess, sys, tempfile, time, unittest
 from pathlib import Path
 from urllib.request import urlopen
 class BackgroundTest(unittest.TestCase):
@@ -24,4 +24,44 @@ class BackgroundTest(unittest.TestCase):
                 self.assertFalse(marker.exists())
             finally:
                 if proc.poll() is None:proc.terminate();proc.wait(timeout=5)
+    def test_default_fixed_port_survives_two_restarts_and_duplicate_start(self):
+        from app import DEFAULT_PORT
+        root=Path(__file__).resolve().parents[1]
+        expected=f"http://127.0.0.1:{DEFAULT_PORT}"
+        with tempfile.TemporaryDirectory() as tmp:
+            marker=Path(tmp)/"running.json"
+            command=[sys.executable,str(root/"app.py"),"--no-browser","--data-dir",tmp]
+            nonces=[];tokens=[]
+            for _ in range(2):
+                proc=subprocess.Popen(command,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+                try:
+                    deadline=time.monotonic()+12
+                    while time.monotonic()<deadline and not marker.exists():
+                        if proc.poll() is not None:self.fail("Server exited before fixed-port readiness.")
+                        time.sleep(.05)
+                    record=json.loads(marker.read_text());nonces.append(record["nonce"])
+                    self.assertEqual(record["url"],expected)
+                    with urlopen(expected+"/",timeout=3) as response:
+                        import re
+                        tokens.append(re.search(rb'name="paty-token" content="([^"]+)"',response.read()).group(1))
+                    duplicate=subprocess.run(command,capture_output=True,timeout=12)
+                    self.assertEqual(duplicate.returncode,0,duplicate.stderr)
+                    self.assertEqual(json.loads(marker.read_text()),record)
+                    result=subprocess.run([sys.executable,str(root/"app.py"),"--stop","--data-dir",tmp],capture_output=True,timeout=20)
+                    self.assertEqual(result.returncode,0,result.stderr)
+                    self.assertEqual(proc.wait(timeout=5),0)
+                finally:
+                    if proc.poll() is None:proc.terminate();proc.wait(timeout=5)
+            self.assertNotEqual(nonces[0],nonces[1])
+            self.assertNotEqual(tokens[0],tokens[1])
+    def test_port_collision_never_chooses_another_port(self):
+        root=Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as tmp,socket.socket() as existing:
+            existing.bind(("127.0.0.1",0));existing.listen(1)
+            port=existing.getsockname()[1]
+            result=subprocess.run([sys.executable,str(root/"app.py"),"--no-browser","--data-dir",tmp,"--port",str(port)],capture_output=True,timeout=20)
+            self.assertEqual(result.returncode,6,result.stdout+result.stderr)
+            self.assertIn(b"PORTA_LOCAL_OCUPADA",result.stdout)
+            self.assertFalse((Path(tmp)/"running.json").exists())
+            self.assertEqual(existing.getsockname()[1],port)
 if __name__=="__main__":unittest.main()

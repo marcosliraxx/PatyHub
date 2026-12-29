@@ -58,6 +58,19 @@
           }
         }catch(e){
           show(status,"Central reiniciando. Aguarda a abertura automática; se não abrir, inicia novamente pelo atalho do PatyHub.");
+          // The fixed address can return after restart with a fresh per-process
+          // session token. Verify the actual new app shell before refreshing.
+          try{
+            const response=await fetch("/",{cache:"no-store"});
+            if(response.ok){
+              const doc=new DOMParser().parseFromString(await response.text(),"text/html");
+              const token=doc.querySelector('meta[name="paty-token"]')?.content;
+              const version=doc.querySelector('meta[name="paty-version"]')?.content;
+              if(version===result.target&&token&&token!==document.querySelector('meta[name="paty-token"]')?.content){
+                location.reload();return;
+              }
+            }
+          }catch(_){}
         }
         setTimeout(poll,1200);
       }

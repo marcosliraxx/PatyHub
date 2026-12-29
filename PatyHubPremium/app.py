@@ -2,6 +2,7 @@
 """Local server bootstrap with readiness checks and redacted startup diagnostics."""
 from __future__ import annotations
 import argparse
+import errno
 import json
 import os
 import secrets
@@ -15,7 +16,8 @@ import urllib.request
 import webbrowser
 
 ROOT=Path(__file__).resolve().parent
-VERSION="3.1.3"
+VERSION="3.1.4"
+DEFAULT_PORT=8766
 def log(code, exc=None):
     # Deliberately no exception message, paths, URLs, API keys, prompts or tracebacks.
     line=f"{time.strftime('%Y-%m-%d %H:%M:%S')} | {VERSION} | {code}"
@@ -68,14 +70,14 @@ def run_record(directory):
         return rec
     except (OSError,ValueError,TypeError):return None
 
-def reopen(directory):
+def reopen(directory,show_browser=True):
     rec=run_record(directory)
     if not rec:return False
     try:
         client=urllib.request.build_opener(urllib.request.ProxyHandler({}))
         with client.open(rec["url"],timeout=2) as response:
             if response.status!=200 or b"paty-token" not in response.read(200000):return False
-        open_browser(rec["url"])
+        if show_browser:open_browser(rec["url"])
         return True
     except Exception:return False
 
@@ -134,10 +136,12 @@ def main():
     parser.add_argument("--no-browser",action="store_true")
     parser.add_argument("--stop",action="store_true",help="Encerra a Central local quando não há trabalho ativo")
     parser.add_argument("--data-dir",type=Path)
-    parser.add_argument("--port",type=int,default=0)
+    parser.add_argument("--port",type=int,default=None,help="Porta local (8766 por padrão; 0 somente para porta dinâmica)")
     parser.add_argument("--check-browser",action="store_true",help="Verifica Chromium instalado sem internet")
     parser.add_argument("--check",action="store_true",help="Teste isolado de inicializacao, sem alterar missoes")
     args=parser.parse_args()
+    port=args.port if args.port is not None else (0 if args.check else DEFAULT_PORT)
+    if not 0<=port<=65535:parser.error("Porta deve estar entre 0 e 65535.")
     log("PYTHON_OK_"+ ".".join(map(str,sys.version_info[:3])))
     required=["patyhub/store.py","patyhub/engine.py","patyhub/chat.py","patyhub/providers.py","patyhub/actions.py","patyhub/server.py","web/index.html","web/app.js","web/style.css","web/favicon.svg","patyhub/autonomy.py","patyhub/github_update.py","patyhub/github_apply.py","patyhub/ollama_inapp.py","patyhub/remote_dashboard.py","web/autonomy.js","web/update.js","web/ollama_inapp.js","web/remote-settings.js","web/remote.html","web/remote.css","web/remote.js"]
     required.extend(["web/memory.html","web/manifest.json","web/hub.js","web/hub.css","web/avatar_stage.js",
@@ -171,7 +175,7 @@ def main():
         try:
             lock=InstanceLock(directory)
         except StoreError:
-            if not args.check and reopen(directory):return 0
+            if not args.check and reopen(directory,show_browser=not args.no_browser):return 0
             raise
         service=os.getenv("PATY_PG_SERVICE")
         if service and not args.check:
@@ -181,9 +185,27 @@ def main():
         else:
             engine=Engine(Store(directory))
         from patyhub.autonomy import AutonomyService
-        engine.autonomy=AutonomyService(engine,autostart=not args.check)
+        engine.autonomy=AutonomyService(engine,autostart=False)
         from patyhub.core_harness.goals_daemon import Goals
         engine.goals=Goals(engine)
+        phase="SERVIDOR"
+        # Never choose another port silently. Retry only transient address-in-use
+        # during restart; do not launch or stop any other process.
+        until=time.monotonic()+8
+        while True:
+            try:
+                server=HubServer(engine,ROOT/"web",port)
+                break
+            except OSError as exc:
+                if not port or (getattr(exc,"winerror",None)!=10048 and exc.errno not in (errno.EADDRINUSE,10048)):
+                    raise
+                if time.monotonic()>=until:
+                    message=f"A porta local {port} está em uso por outro processo. O PatyHub não mudou de endereço nem encerrou outro programa."
+                    log("PORTA_LOCAL_OCUPADA",exc)
+                    print(message,flush=True)
+                    if sys.stdout is None:dialog(message)
+                    return 6
+                time.sleep(.25)
         if not args.check:
             from patyhub.core_harness.watchers import Watchers
             engine.watchers=Watchers(engine)
@@ -192,13 +214,12 @@ def main():
             from patyhub.remote_dashboard import RemoteDashboard
             remote=RemoteDashboard(engine,ROOT/"web")
             engine.remote_dashboard=remote
-        phase="SERVIDOR"
-        server=HubServer(engine,ROOT/"web",args.port)
         thread=threading.Thread(target=server.serve_forever,daemon=True)
         thread.start()
         phase="RESPOSTA_LOCAL"
         readiness(server)
         log("CENTRAL_PRONTA")
+        if not args.check:engine.autonomy.start()
         if args.check:
             if os.name=="nt":
                 phase="DPAPI"

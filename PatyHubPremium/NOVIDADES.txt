@@ -1,3 +1,9 @@
+PATYHUB PREMIUM 3.1.4 — Endereço local fixo
+- A Central abre sempre em http://127.0.0.1:8766 (loopback), inclusive após reiniciar ou atualizar. O painel remoto mantém sua própria porta.
+- Se já estiver aberta, o atalho reaproveita a sessão existente. Uma porta ocupada não é trocada silenciosamente nem libera o serviço para a rede; informe o conflito.
+- Diagnóstico do instalador usa porta dinâmica isolada. Atualização mantém a proteção de sessão e recarrega o endereço fixo após a troca de versão.
+- Validação real do Windows permanece necessária.
+
 PATYHUB PREMIUM 3.1.3 — Pesquisa visível
 - Pedidos simples de pesquisa no Google ou na internet abrem uma sessão Chromium dedicada visível, clicam no campo reconhecido, digitam o texto e carregam resultados por GET, sem inferência externa.
 - A janela fica visível por 12 segundos depois dos resultados; o cartão oferece o link para continuar. O cursor físico do Windows não é movido pelo navegador dedicado.
