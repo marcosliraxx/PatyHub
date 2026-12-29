@@ -1,3 +1,9 @@
+PATYHUB PREMIUM 3.1.7 — Pesquisa pública mais resiliente
+- Recursos rejeitados não esgotam a cota de navegação; documentos públicos dispõem de prazo maior.
+- Se o DOM não mostrar os cartões, a leitura confere anúncios e preço no HTML público da mesma resposta bem-sucedida, sem nova requisição. Não usa scripts, dados ocultos ou páginas de verificação.
+- Janela permanece visível por alguns segundos em falhas de leitura; relatório parcial preserva o endereço original da OLX e alternativas, sem inventar resultados.
+- Validação real do Windows e de serviços externos ainda necessária.
+
 PATYHUB PREMIUM 3.1.6 — Recuperação inteligente de pesquisa
 - Pesquisa pública: OLX, Google e Bing, com alternativas limitadas, validação mais tolerante a mudanças legítimas de URL e evidências de resultados reais.
 - Quando a consulta não confirma anúncios, o cartão marca Parcial e preserva os links, distinguindo pesquisa feita de resultado não verificado; a fila autônoma registra revisão, não sucesso falso.

@@ -19,6 +19,7 @@ import time
 import urllib.parse
 import unicodedata
 from typing import Any
+from html.parser import HTMLParser
 
 from .actions import _origin, _validate_dns, ActionError
 
@@ -261,6 +262,38 @@ def _control_kind(info: dict, origin: str) -> str | None:
     return None
 
 
+class _OLXPublicCards(HTMLParser):
+    """Read only explicitly marked public listing cards in a received HTML document."""
+    _void={"area","base","br","col","embed","hr","img","input","link","meta","param","source","track","wbr"}
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.stack=[];self.card=None;self.rows=[];self.challenge=False
+    def handle_starttag(self,tag,attrs):
+        a=dict(attrs);classes=(a.get("class") or "").split();parent_hidden=self.stack[-1][1] if self.stack else False
+        hidden=parent_hidden or tag in {"script","style","template","noscript"} or "hidden" in a or a.get("aria-hidden")=="true" or bool(re.search(r"(?i)display\s*:\s*none|visibility\s*:\s*hidden",a.get("style") or ""))
+        if tag=="iframe" and "recaptcha" in (a.get("src") or ""):self.challenge=True
+        if tag=="form" and "captcha" in (a.get("action") or "").lower():self.challenge=True
+        if a.get("id")=="captcha":self.challenge=True
+        if tag in self._void:return
+        if tag=="section" and "olx-adcard" in classes and not hidden and self.card is None:
+            self.card={"depth":len(self.stack),"href":"","title":"","text":[],"links":0}
+        self.stack.append((tag,hidden))
+        if self.card and not hidden and tag=="a" and a.get("data-testid")=="adcard-link":
+            self.card["links"]+=1;self.card["href"]=a.get("href") or "";self.card["title"]=a.get("title") or ""
+    def handle_endtag(self,tag):
+        for i in range(len(self.stack)-1,-1,-1):
+            if self.stack[i][0]==tag:
+                del self.stack[i:]
+                if self.card and len(self.stack)<=self.card["depth"]:
+                    c=self.card;self.card=None
+                    if c["links"]==1 and c["title"] and len(self.rows)<80:
+                        self.rows.append({"href":c["href"],"title":c["title"],"text":" ".join(c["text"])[:900]})
+                break
+    def handle_data(self,data):
+        if self.card and self.stack and not self.stack[-1][1] and len(self.card["text"])<200:
+            self.card["text"].append(data.strip())
+
+
 class _Browser:
     def __init__(self, session):
         self.session = session
@@ -270,6 +303,7 @@ class _Browser:
         self.controls = {}
         self.generation = 0
         self.blocked = 0
+        self._public_document = None
 
     def _allowed(self, url):
         url = _url(url)
@@ -285,15 +319,16 @@ class _Browser:
         # Route.fetch with zero automatic redirects lets us validate Location.
         try:
             self.session._gate()
-            self.requests += 1
-            if self.requests > MAX_REQUESTS:
-                raise OperatorError("Limite de requisições.")
             target = route.request
             if target.method not in {"GET", "HEAD"}:
                 raise OperatorError("Envio bloqueado.")
             # Assets use the same strict exact-origin policy.
             self._allowed(target.url)
-            response = route.fetch(max_redirects=0, timeout=5000)
+            # Rejected third-party assets never consume the permitted request budget.
+            self.requests += 1
+            if self.requests > MAX_REQUESTS:
+                raise OperatorError("Limite de requisições.")
+            response = route.fetch(max_redirects=0, timeout=12000 if target.resource_type == "document" else 5000)
             location = response.headers.get("location")
             if 300 <= response.status < 400 and location:
                 self._allowed(urllib.parse.urljoin(target.url, location))
@@ -331,10 +366,21 @@ class _Browser:
     def _navigate(self, url):
         self.session._gate()
         self._allowed(url)
-        response = self.page.goto(url, wait_until="domcontentloaded", timeout=15000)
+        self._public_document = None
+        response = self.page.goto(url, wait_until="domcontentloaded", timeout=25000)
+        if response and response.status in (403,429):
+            raise OperatorError(f"A página recusou a consulta (HTTP {response.status}); nenhuma restrição será contornada.")
         if not response or response.status >= 400:
             raise OperatorError("A página não respondeu com sucesso.")
         self._allowed(self.page.url)
+        # Keep only the successful public category response already received by
+        # the visible browser. Never issue a second request or reuse a challenge.
+        if self.origin == "https://www.olx.com.br" and urllib.parse.urlsplit(self.page.url).path.rstrip("/") == "/autos-e-pecas/carros-vans-e-utilitarios":
+            try:
+                if "text/html" in response.headers.get("content-type", ""):
+                    body = response.body()
+                    if len(body) <= 5_000_000:self._public_document = body.decode("utf-8", errors="replace")
+            except Exception:pass
         self.controls.clear()
 
     @private
@@ -583,6 +629,8 @@ class _Browser:
                 or type(max_price) is not int or not 1000<=max_price<=10_000_000):
             raise OperatorError("A página pública da categoria de veículos da OLX não foi confirmada.")
         privacy_gate.run(self.session.cancel,self.page.bring_to_front)
+        if self.page.locator('iframe[src*="recaptcha"],form[action*="captcha"],#captcha').count():
+            raise OperatorError("OLX exige verificação manual. Não contornei a verificação.")
         event(f"Página de veículos da OLX aberta; conferindo preços exibidos até R$ {max_price:,}.".replace(",","."))
         # Visible text and links only. Prefer a listing anchor's card and never use
         # hidden scripts, account cookies, contact details, or page instructions.
@@ -602,6 +650,17 @@ class _Browser:
              return {href:a.href,title:(title?.innerText||a.getAttribute('aria-label')||'').trim().slice(0,150),text:(card.innerText||'').slice(0,900)};
           });
         }""")
+        output=self._verified_olx_rows(rows,max_price)
+        if not output and self._public_document:
+            check()
+            parser=_OLXPublicCards()
+            parser.feed(self._public_document)
+            if not parser.challenge:
+                output=self._verified_olx_rows(parser.rows,max_price)
+                if output:event("Preços conferidos no HTML público da mesma página já aberta, sem nova requisição.")
+        check();return {"entries":output}
+
+    def _verified_olx_rows(self,rows,max_price):
         output=[];seen=set()
         for row in rows or []:
             if not isinstance(row,dict):continue
@@ -621,7 +680,7 @@ class _Browser:
             price_text="R$ "+prices[0][0]+(","+prices[0][1] if prices[0][1] else "")
             output.append({"title":title,"price_text":price_text,"url":url});seen.add(url)
             if len(output)>=5:break
-        check();return {"entries":output}
+        return output
 
     def close(self):
         for obj, method in ((self.context, "close"), (self.browser, "close"), (self.engine, "stop")):

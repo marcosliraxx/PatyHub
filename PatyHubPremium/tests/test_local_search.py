@@ -76,6 +76,7 @@ class LocalSearchTests(unittest.TestCase):
         b._allowed=lambda url:url
         b.page=MagicMock()
         b.page.url="https://www.olx.com.br/autos-e-pecas/carros-vans-e-utilitarios?pe=30000"
+        b.page.locator.return_value.count.return_value=0
         b.page.locator.return_value.evaluate_all.return_value=[
             {"href":"https://pa.olx.com.br/autos/carro-a-111111111","title":"Carro A","text":"Carro A\nR$ 29.500"},
             {"href":"https://pa.olx.com.br/autos/carro-b-222222222","title":"Carro B","text":"Carro B\nR$ 32.000"},
@@ -166,3 +167,48 @@ class LocalSearchTests(unittest.TestCase):
         with self.assertRaisesRegex(OperatorError,"Pesquisa cancelada"):
             run_search_task(parse_search_task("encontre na olx algum veiculo ate 30 mil"),cancelled,lambda e:None,lambda:None,factory,0)
         self.assertEqual(factory.call_count,1)
+
+    def test_public_markup_keeps_only_real_card_price(self):
+        from types import SimpleNamespace
+        from patyhub.operator_tools import _OLXPublicCards,_Browser
+        p=_OLXPublicCards()
+        p.feed('''<section class="olx-adcard"><a data-testid="adcard-link" href="https://pa.olx.com.br/autos/carro-123456789" title="Carro público"><h2>Carro público</h2></a><div>R$ 29.500</div><script>R$ 3.000</script><span hidden>R$ 9.000</span></section><section class="olx-adcard"><a data-testid="adcard-link" href="https://pa.olx.com.br/autos/carro-223456789" title="Fora do orçamento">Carro</a><div>R$ 32.000</div></section>''')
+        b=_Browser(SimpleNamespace(scope={"origins":["https://www.olx.com.br"]}))
+        self.assertEqual(len(p.rows),2)
+        self.assertEqual(len(b._verified_olx_rows(p.rows,30000)),1)
+        self.assertFalse(p.challenge)
+        p.feed('<iframe src="https://example.com/recaptcha"></iframe>')
+        self.assertTrue(p.challenge)
+
+    def test_public_search_uses_same_successful_document_if_dom_empty(self):
+        import threading
+        from types import SimpleNamespace
+        from unittest.mock import MagicMock
+        from patyhub.operator_tools import _Browser
+        b=_Browser(SimpleNamespace(scope={"origins":["https://www.olx.com.br"]},cancel=threading.Event(),_gate=lambda:None))
+        b._allowed=lambda x:x
+        b.page=MagicMock();b.page.url="https://www.olx.com.br/autos-e-pecas/carros-vans-e-utilitarios?pe=30000"
+        b.page.locator.return_value.count.return_value=0
+        b.page.locator.return_value.evaluate_all.return_value=[]
+        b._public_document='''<section class="olx-adcard"><a data-testid="adcard-link" href="https://pa.olx.com.br/autos/carro-123456789" title="Carro público"><h2>Carro público</h2></a><div>R$ 29.500</div></section>'''
+        events=[]
+        self.assertEqual(b.search_public_olx(30000,lambda:None,events.append)["entries"][0]["price_text"],"R$ 29.500")
+        self.assertIn("sem nova requisição",str(events));b.page.goto.assert_not_called()
+        b.page.locator.return_value.count.return_value=1
+        from patyhub.operator_tools import OperatorError
+        with self.assertRaisesRegex(OperatorError,"verificação manual"):b.search_public_olx(30000,lambda:None,events.append)
+
+    def test_blocked_resource_does_not_consume_allowed_request_budget(self):
+        from types import SimpleNamespace
+        from unittest.mock import MagicMock
+        from patyhub.operator_tools import _Browser,OperatorError
+        b=_Browser(SimpleNamespace(scope={"origins":["https://www.olx.com.br"]},_gate=lambda:None))
+        def allowed(url):
+            if not url.startswith("https://www.olx.com.br/"):raise OperatorError("fora da origem")
+        b._allowed=allowed
+        route=MagicMock();route.request.method="GET";route.request.url="https://example.com/script.js";route.request.resource_type="script"
+        for _ in range(200):b._route(route)
+        self.assertEqual(b.requests,0);route.fetch.assert_not_called()
+        route.request.url="https://www.olx.com.br/autos-e-pecas/carros-vans-e-utilitarios";route.request.resource_type="document"
+        route.fetch.return_value.status=200;route.fetch.return_value.headers={}
+        b._route(route);route.fetch.assert_called_once_with(max_redirects=0,timeout=12000);self.assertEqual(b.requests,1)

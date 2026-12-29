@@ -73,13 +73,20 @@ def run_search_task(parsed,cancel,event,gate,session_factory=OperatorSession,dis
         if browser_gate.blind or generation!=browser_gate.generation:
             raise OperatorError("Controle manual ativo; pesquisa interrompida.")
     site=parsed.get("site")
+    olx_url=None
     if site=="olx.com.br" and parsed.get("vehicle_price"):
         price=parsed["vehicle_price"]
-        url=_PUBLIC_OLX+"autos-e-pecas/carros-vans-e-utilitarios?"+urllib.parse.urlencode({"pe":price})
+        url=olx_url=_PUBLIC_OLX+"autos-e-pecas/carros-vans-e-utilitarios?"+urllib.parse.urlencode({"pe":price})
         try:
             checked()
             with session_factory({"mode":"browser","start_url":url,"allow_search":True},cancel=cancel) as session:
-                observed=session.search_public_olx(price,checked,event)
+                try:
+                    observed=session.search_public_olx(price,checked,event)
+                except OperatorError as exc:
+                    checked();event(f"OLX: {str(exc)[:250]} Janela mantida por alguns segundos para inspeção.")
+                    _display(cancel,checked,display_seconds)
+                    raise
+                if not observed.get("entries"):event("Nenhum preço confirmado ainda; mantendo a página visível para inspeção.")
                 checked();_display(cancel,checked,display_seconds)
             entries=observed.get("entries",[])
             if entries:
@@ -88,9 +95,9 @@ def run_search_task(parsed,cancel,event,gate,session_factory=OperatorSession,dis
                     rows.append(f"• {entry['title']} — {entry['price_text']}\n{entry['url']}")
                 return "\n".join(rows)+f"\nPesquisa: {url}"
             event("Página da OLX aberta, mas nenhum anúncio com preço verificável foi identificado. Buscando links públicos indexados.")
-        except OperatorError:
+        except OperatorError as exc:
             checked()
-            event("Não pude confirmar anúncios na OLX. Vou consultar apenas resultados públicos indexados; nenhuma verificação será contornada.")
+            event(f"OLX: {str(exc)[:250]} Vou consultar apenas resultados públicos indexados; nenhuma verificação será contornada.")
     query=_typed(_site_query(term,site) if site else term,240)
     google_url=_PUBLIC_GOOGLE+"search?"+urllib.parse.urlencode({"q":query})
     bing_url="https://www.bing.com/search?"+urllib.parse.urlencode({"q":query})
@@ -105,7 +112,14 @@ def run_search_task(parsed,cancel,event,gate,session_factory=OperatorSession,dis
         event(f"Tentando pesquisa pública: {name}.")
         try:
             with session_factory({"mode":"browser","start_url":start_url,"allow_search":True},cancel=cancel) as session:
-                url=getattr(session,method)(query,checked,event)
+                try:
+                    url=getattr(session,method)(query,checked,event)
+                except OperatorError as exc:
+                    checked()
+                    event(f"{name}: {str(exc)[:250]} Mantendo a janela visível para inspeção, sem contornar verificações.")
+                    # Keep the last successful navigation visible while the user can observe.
+                    _display(cancel,checked,display_seconds if name=="Google" else min(30,display_seconds*2))
+                    raise
                 checked()
                 found=session.observed_site_links(site,checked) if site else []
                 checked()
@@ -128,7 +142,7 @@ def run_search_task(parsed,cancel,event,gate,session_factory=OperatorSession,dis
             event(f"{name}: não foi possível concluir a leitura da página. Tentando alternativa pública.")
     checked()
     if not confirmed:
-        return "Pesquisa parcial: não consegui confirmar nenhuma página de resultados automaticamente. Nenhum anúncio ou preço foi verificado. Links de pesquisa preparados para continuar manualmente: "+google_url+" ou "+bing_url
+        return "Pesquisa parcial: não consegui confirmar nenhuma página de resultados automaticamente. Nenhum anúncio ou preço foi verificado. Links de pesquisa preparados para continuar manualmente: "+((olx_url+" ou ") if olx_url else "")+google_url+" ou "+bing_url
     first_name,first_url=confirmed[0]
     if site:
         result=f"Pesquisa parcial: consultei {', '.join(n for n,_ in confirmed)} no navegador visível por “{term}”, restringindo ao site {site}. Resultados: {first_url}"
