@@ -15,8 +15,11 @@ class InstallerReuseTests(unittest.TestCase):
   self.assertIn("if(!$package){",text)
   self.assertIn("if(!$chromium){",text)
   self.assertIn("if(!$automation){",text)
-  self.assertIn("Stop-Process -Id $process.Id",text)
-  self.assertIn("if($process.ExitCode -ne 0)",text)
+  self.assertIn("$process.Kill()",text)
+  self.assertIn("$exitCode=[int]$process.ExitCode",text)
+  self.assertIn("$info.UseShellExecute=$false",text)
+  self.assertIn("$python=Find-Python",text[text.index("$installResult=Invoke-Native"):])
+  self.assertIn("HKCU:\\Software\\Python\\PythonCore",text)
   self.assertIn("PrependPath=0",text)
  def test_exact_probe_program_with_space_and_unicode_path(self):
   text=SCRIPT.read_text(encoding="utf-8-sig")

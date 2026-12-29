@@ -1,6 +1,6 @@
 # PatyHub Premium · Empresa Digital
 
-Central de agentes e operações locais para Windows. Versão estável: **2.2.0**.
+Central de agentes e operações locais para Windows. Versão estável: **2.2.1**.
 
 ## Instalar ou migrar
 Na primeira instalação desta versão, extraia o pacote completo e clique somente em `INSTALAR.vbs`. A Central mantém as conversas, credenciais, preferências e histórico de missões no perfil Windows existente.

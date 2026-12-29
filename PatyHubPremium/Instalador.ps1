@@ -54,35 +54,55 @@ function Status([string]$Message,[int]$Percent=0) {
     Add-Content -LiteralPath $script:log -Value ((Get-Date -Format 'yyyy-MM-dd HH:mm:ss')+' | '+$Message) -Encoding UTF8
     [Windows.Forms.Application]::DoEvents()
 }
-# Windows PowerShell native argument parsing can remove embedded double
-# quotes. Run isolated probes using fixed arguments, output files and a real
-# process timeout. No private paths or stdout are written into the install log.
-function Invoke-PythonProbe([string]$Exe,[string]$Code,[string[]]$Prefix=@(),[int]$Seconds=10) {
-    if(!$Exe -or !(Test-Path -LiteralPath $Exe -PathType Leaf) -or $Exe -match '\\WindowsApps\\'){return $null}
-    $stdout=Join-Path $script:data ('probe-'+[Guid]::NewGuid().ToString('N')+'.out')
-    $stderr=$stdout+'.err';$process=$null
-    try {
-        $arguments=@($Prefix)+@('-I','-X','utf8','-c',$Code)
-        $quoted=@($arguments | ForEach-Object {'"'+($_ -replace '"','\"')+'"'})
-        $process=Start-Process -FilePath $Exe -ArgumentList ($quoted -join ' ') -RedirectStandardOutput $stdout -RedirectStandardError $stderr -WindowStyle Hidden -PassThru
-        $watch=[Diagnostics.Stopwatch]::StartNew()
-        while(!$process.HasExited){
-            if($watch.Elapsed.TotalSeconds -ge $Seconds){
-                Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue
-                return $null
-            }
-            Start-Sleep -Milliseconds 100;[Windows.Forms.Application]::DoEvents();$process.Refresh()
-        }
-        $process.WaitForExit();$process.Refresh()
-        if($process.ExitCode -ne 0){return $null}
-        $lines=@()
-        if(Test-Path -LiteralPath $stdout){$lines=@([IO.File]::ReadAllLines($stdout,[Text.Encoding]::UTF8))}
-        return [pscustomobject]@{Lines=$lines}
-    }catch{return $null}
-    finally{
-        if($process -and !$process.HasExited){Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue}
-        foreach($file in @($stdout,$stderr)){Remove-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue}
+# Use .NET directly: preserve process handle and exit code without Refresh.
+function Quote-Native([string]$Value) {
+    $escaped=[regex]::Replace($Value,'(\\*)"', '$1$1\"')
+    $escaped=[regex]::Replace($escaped,'(\\+)$','$1$1')
+    return ('"'+$escaped+'"')
+}
+function Invoke-Native([string]$Exe,[string[]]$Arguments,[int]$Seconds=120,[switch]$Capture) {
+    $info=New-Object Diagnostics.ProcessStartInfo
+    $info.FileName=$Exe
+    $info.Arguments=(@($Arguments | ForEach-Object {Quote-Native $_}) -join ' ')
+    $info.UseShellExecute=$false
+    $info.CreateNoWindow=$true
+    $info.RedirectStandardOutput=[bool]$Capture
+    $info.RedirectStandardError=[bool]$Capture
+    if($Capture){
+        $info.StandardOutputEncoding=[Text.Encoding]::UTF8
+        $info.StandardErrorEncoding=[Text.Encoding]::UTF8
     }
+    $process=New-Object Diagnostics.Process
+    $process.StartInfo=$info
+    try{
+        if(!$process.Start()){throw 'Não foi possível iniciar o processo local.'}
+        if($Capture){$outTask=$process.StandardOutput.ReadToEndAsync();$errTask=$process.StandardError.ReadToEndAsync()}
+        $watch=[Diagnostics.Stopwatch]::StartNew()
+        while(!$process.WaitForExit(150)){
+            [Windows.Forms.Application]::DoEvents()
+            if($watch.Elapsed.TotalSeconds -ge $Seconds){
+                try{$process.Kill();$process.WaitForExit()}catch{}
+                throw 'Tempo limite do processo local.'
+            }
+        }
+        $process.WaitForExit()
+        $exitCode=[int]$process.ExitCode
+        $lines=@()
+        if($Capture){
+            $stdout=$outTask.GetAwaiter().GetResult()
+            [void]$errTask.GetAwaiter().GetResult()
+            $lines=@($stdout -split '\r?\n' | Where-Object {$_ -ne ''})
+        }
+        return [pscustomobject]@{ExitCode=$exitCode;Lines=$lines}
+    }finally{$process.Dispose()}
+}
+function Invoke-PythonProbe([string]$Exe,[string]$Code,[string[]]$Prefix=@(),[int]$Seconds=12) {
+    if(!$Exe -or !(Test-Path -LiteralPath $Exe -PathType Leaf) -or $Exe -match '\\WindowsApps\\'){return $null}
+    try{
+        $result=Invoke-Native $Exe (@($Prefix)+@('-I','-X','utf8','-c',$Code)) $Seconds -Capture
+        if($result.ExitCode -eq 0){return $result}
+    }catch{}
+    return $null
 }
 function Get-RuntimeCandidates {
     $result=@()
@@ -147,6 +167,20 @@ function Find-Python {
             $candidates+=@([pscustomobject]@{Exe=(Join-Path $base "Python$v\python.exe");Prefix=@()})
         }
     }
+    # Recover Python registered by official installers (PEP 514).
+    foreach($key in @('HKCU:\Software\Python\PythonCore','HKLM:\Software\Python\PythonCore','HKLM:\Software\WOW6432Node\Python\PythonCore')){
+        foreach($versionKey in @(Get-ChildItem -LiteralPath $key -ErrorAction SilentlyContinue)){
+            $installKey=Join-Path $versionKey.PSPath 'InstallPath'
+            try{
+                $registered=Get-Item -LiteralPath $installKey -ErrorAction Stop
+                $exe=$registered.GetValue('ExecutablePath')
+                if(!$exe){$folder=$registered.GetValue('');if($folder){$exe=Join-Path $folder 'python.exe'}}
+                if($exe -and [IO.Path]::IsPathRooted([string]$exe) -and [IO.Path]::GetFileName([string]$exe) -ieq 'python.exe'){
+                    $candidates+=@([pscustomobject]@{Exe=[string]$exe;Prefix=@()})
+                }
+            }catch{}
+        }
+    }
     $py=Get-Command py.exe -ErrorAction SilentlyContinue
     if($py){$candidates+=@([pscustomobject]@{Exe=$py.Source;Prefix=@('-3')})}
     $p=Get-Command python.exe -ErrorAction SilentlyContinue
@@ -165,12 +199,13 @@ function Find-Python {
     }
     return $null
 }
-function Run-Step([string]$Exe,[string[]]$Arguments,[string]$Name) {
-    # Arguments here are fixed flags or absolute local paths, never AI-generated.
-    $quoted=@($Arguments | ForEach-Object {'"'+($_ -replace '"','\"')+'"'})
-    $p=Start-Process -FilePath $Exe -ArgumentList ($quoted -join ' ') -PassThru -WindowStyle Hidden
-    while(!$p.HasExited){Start-Sleep -Milliseconds 150;[Windows.Forms.Application]::DoEvents();$p.Refresh()}
-    if($p.ExitCode -ne 0){Add-Content -LiteralPath $script:log -Value ('PROCESSO_EXIT='+$p.ExitCode) -Encoding UTF8;throw "$Name falhou (código $($p.ExitCode))."}
+function Run-Step([string]$Exe,[string[]]$Arguments,[string]$Name,[int]$Seconds=1800) {
+    $result=Invoke-Native $Exe $Arguments $Seconds
+    if($result.ExitCode -ne 0){
+        $code=$result.ExitCode
+        Add-Content -LiteralPath $script:log -Value ('PROCESSO_EXIT='+$code) -Encoding UTF8
+        throw "$Name falhou (código $code)."
+    }
 }
 # Optional Ollama setup. Official docs: https://docs.ollama.com/windows
 # The official signed installer is not a PowerShell script and runs in this user's profile.
@@ -399,9 +434,17 @@ $install.Add_Click({
                 $sig=Get-AuthenticodeSignature -LiteralPath $download
                 if($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'Python Software Foundation'){throw 'Assinatura digital do instalador Python não verificada.'}
                 Status 'Integridade e assinatura do Python verificadas. Instalando no perfil atual...' 20
-                Run-Step $download @('/quiet','InstallAllUsers=0','Include_launcher=0','Include_pip=1','Include_test=0','PrependPath=0',('TargetDir='+$pythonHome)) 'Instalação Python'
-                $python=Join-Path $pythonHome 'python.exe'
-                if(!(Invoke-PythonProbe $python 'import sys,sqlite3,venv,ensurepip; sys.exit(0 if sys.version_info >= (3,11) else 1)')){throw 'Python instalado, mas não respondeu ao teste local.'}
+                $installResult=Invoke-Native $download @('/quiet','InstallAllUsers=0','Include_launcher=0','Include_pip=1','Include_test=0','PrependPath=0',('TargetDir='+$pythonHome)) 900
+                $python=Find-Python
+                if(!$python){
+                    $candidate=Join-Path $pythonHome 'python.exe'
+                    if(Invoke-PythonProbe $candidate 'import sys,sqlite3,venv,ensurepip; sys.exit(0 if sys.version_info >= (3,11) else 1)'){$python=$candidate}
+                }
+                if(!$python){
+                    Add-Content -LiteralPath $script:log -Value ('PYTHON_INSTALL_EXIT='+$installResult.ExitCode) -Encoding UTF8
+                    throw ('Não foi possível localizar Python utilizável após o instalador (código '+$installResult.ExitCode+'). Os dados permanecem intactos.')
+                }
+                if($installResult.ExitCode -ne 0){Status ('Python existente recuperado; instalador retornou '+$installResult.ExitCode+'.') 25}
             } finally {if(Test-Path -LiteralPath $download){Remove-Item -LiteralPath $download -Force -ErrorAction SilentlyContinue}}
         }
         if(!$venv){
@@ -443,7 +486,7 @@ $install.Add_Click({
         $parent=[IO.Path]::GetDirectoryName($script:app);[void][IO.Directory]::CreateDirectory($parent)
         $stage=Join-Path $parent ('PatyHub-stage-'+[Guid]::NewGuid().ToString('N'))
         [void][IO.Directory]::CreateDirectory($stage)
-        foreach($item in @('app.py','patyhub','web','tests','LEIA-ME.txt','COMECE_AQUI.txt','VALIDACAO.txt','Iniciar.cmd','Iniciar.ps1','Diagnostico.cmd','Testar.cmd','Instalar_Navegador_IA.cmd','Instalador.ps1','INSTALAR.cmd')){
+        foreach($item in @('app.py','patyhub','web','tests','LEIA-ME.txt','COMECE_AQUI.txt','VALIDACAO.txt','NOVIDADES.txt','Iniciar.cmd','Iniciar.ps1','Diagnostico.cmd','Testar.cmd','Instalar_Navegador_IA.cmd','Instalador.ps1','INSTALAR.cmd')){
             Copy-Item -LiteralPath (Join-Path $PSScriptRoot $item) -Destination $stage -Recurse -Force
         }
         # Runtime is deliberately separate from staged app; no venv relocation.
@@ -485,6 +528,7 @@ $install.Add_Click({
         }
         # Only sanitized error class in persistent log; show detail in this local GUI.
         Status ('Instalação incompleta: '+$_.Exception.GetType().Name) $progress.Value
+        $box.AppendText($_.Exception.Message+[Environment]::NewLine)
         [void][Windows.Forms.MessageBox]::Show($_.Exception.Message+"`r`nDados existentes preservados. Consulte instalacao.log na pasta de dados.",'PatyHub Premium')
     }finally{
         if($stage -and (Test-Path -LiteralPath $stage)){Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue}

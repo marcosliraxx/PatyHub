@@ -1,3 +1,6 @@
+PatyHub 2.2.1 — correção de instalação
+Reconhecimento de Python existente melhorado; execução dos processos Windows sem shell com código de saída preservado; tentativa de recuperação do Python após instalador. Dados e versão anterior preservados se a preparação falhar. Teste nativo no Windows pendente.
+
 PatyHub Premium 2.2.0 — Empresa Digital
 - Trabalho autônomo: fila persistente com execução em sequência, agendamento, permissões lembradas, parada e verificação de resultados.
 - Acesso pelo celular: painel HTTPS privado via Tailscale, com configuração única e pareamento. Permite consultar tarefas e resultados, enviar e cancelar trabalhos autorizados mesmo em outra rede. Permite prévia opcional de páginas públicas do navegador isolado, não transmissão da tela completa do Windows.

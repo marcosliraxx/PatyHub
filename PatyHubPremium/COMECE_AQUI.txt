@@ -1,3 +1,6 @@
+PatyHub 2.2.1 — correção de instalação
+Reconhecimento de Python existente melhorado; execução dos processos Windows sem shell com código de saída preservado; tentativa de recuperação do Python após instalador. Dados e versão anterior preservados se a preparação falhar. Teste nativo no Windows pendente.
+
 PATYHUB PREMIUM 2.2.0 — COMECE AQUI
 
 1. Fecha a Central antiga, extrai o ZIP inteiro e clica somente em INSTALAR.vbs.

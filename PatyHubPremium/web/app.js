@@ -456,7 +456,7 @@ function chatMessage(m){
 const operatorStatuses={prepared:"Preparado",running:"Em execução",success:"Concluído",failed:"Falhou",cancelled:"Cancelado",interrompida:"Interrompido",timeout:"Tempo encerrado"};
 async function copyOperatorDiagnostic(id){
  const o=safeData(chat?.operators).find(x=>String(x.id)===String(id));if(!o)throw Error("Operação não encontrada.");
- const lines=["PatyHub Premium 2.2.0","Status: "+String(o.status||""),"Modo: "+String(o.scope?.mode||""),"Erro: "+String(o.error||"Sem erro registrado"),"Eventos:"];
+ const lines=["PatyHub Premium 2.2.1","Status: "+String(o.status||""),"Modo: "+String(o.scope?.mode||""),"Erro: "+String(o.error||"Sem erro registrado"),"Eventos:"];
  for(const e of safeData(o.events).slice(-16))lines.push(String(e.time||"")+" | "+String(e.text||"").slice(0,1000));
  const diagnostic=lines.join("\n");
  try{await navigator.clipboard.writeText(diagnostic);toast("Diagnóstico copiado. Você pode colar e enviar.");}

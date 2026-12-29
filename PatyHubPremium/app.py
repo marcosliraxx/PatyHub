@@ -15,7 +15,7 @@ import urllib.request
 import webbrowser
 
 ROOT=Path(__file__).resolve().parent
-VERSION="2.2.0"
+VERSION="2.2.1"
 def log(code, exc=None):
     # Deliberately no exception message, paths, URLs, API keys, prompts or tracebacks.
     line=f"{time.strftime('%Y-%m-%d %H:%M:%S')} | {VERSION} | {code}"
