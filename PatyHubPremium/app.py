@@ -1,0 +1,251 @@
+#!/usr/bin/env python3
+"""Local server bootstrap with readiness checks and redacted startup diagnostics."""
+from __future__ import annotations
+import argparse
+import json
+import os
+import secrets
+import re
+from pathlib import Path
+import sys
+import tempfile
+import threading
+import time
+import urllib.request
+import webbrowser
+
+ROOT=Path(__file__).resolve().parent
+VERSION="2.1.0"
+def log(code, exc=None):
+    # Deliberately no exception message, paths, URLs, API keys, prompts or tracebacks.
+    line=f"{time.strftime('%Y-%m-%d %H:%M:%S')} | {VERSION} | {code}"
+    if exc:
+        line+=" | "+type(exc).__name__
+        number=getattr(exc,"winerror",None) or getattr(exc,"errno",None)
+        if isinstance(number,int):line+=f" | OS={number}"
+    print(line,flush=True)
+    try:
+        base=Path(os.environ.get("LOCALAPPDATA",Path.home()/".local"/"share"))/"PatyHubPremium"
+        base.mkdir(parents=True,exist_ok=True)
+        path=base/"startup.log"
+        if path.exists() and path.stat().st_size>16384:path.write_text("",encoding="utf-8")
+        with path.open("a",encoding="utf-8") as f:f.write(line+"\n")
+    except OSError:
+        pass
+
+def readiness(server):
+    # Bypass proxies; verify actual protected API and all three UI assets.
+    client=urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    deadline=time.monotonic()+5
+    while time.monotonic()<deadline:
+        try:
+            for path in ("/","/app.js","/style.css","/favicon.svg","/api/state"):
+                req=urllib.request.Request(server.origin+path,headers={"X-Paty-Token":server.token})
+                with client.open(req,timeout=2) as f:
+                    body=f.read()
+                    if f.status!=200 or not body:raise RuntimeError("response")
+                    if path=="/api/state" and "providers" not in json.loads(body):raise RuntimeError("api")
+            return
+        except Exception:
+            time.sleep(.15)
+    raise RuntimeError("readiness")
+
+def dialog(message,title="PatyHub Premium"):
+    if os.name=="nt":
+        try:
+            import ctypes
+            ctypes.windll.user32.MessageBoxW(None,str(message),title,0x40)
+        except Exception:pass
+
+def run_record(directory):
+    try:
+        p=Path(directory)/"running.json"
+        rec=json.loads(p.read_text(encoding="utf-8"))
+        if not re.fullmatch(r"http://127\.0\.0\.1:[0-9]{1,5}",rec.get("url","")) or not re.fullmatch(r"[a-f0-9]{32}",rec.get("nonce","")):return None
+        return rec
+    except (OSError,ValueError,TypeError):return None
+
+def reopen(directory):
+    rec=run_record(directory)
+    if not rec:return False
+    try:
+        client=urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        with client.open(rec["url"],timeout=2) as response:
+            if response.status!=200 or b"paty-token" not in response.read(200000):return False
+        open_browser(rec["url"])
+        return True
+    except Exception:return False
+
+def stop_existing(directory,InstanceLock,StoreError):
+    directory=Path(directory)
+    try:
+        lock=InstanceLock(directory)
+        lock.close()
+        return 0
+    except StoreError:pass
+    rec=run_record(directory)
+    if not rec:
+        dialog("A Central antiga ainda está aberta. Feche a janela do servidor anterior e execute o instalador novamente.")
+        return 4
+    request=directory/"stop.request"
+    try:(directory/"stop.denied").unlink()
+    except OSError:pass
+    request.write_text(rec["nonce"],encoding="utf-8")
+    deadline=time.monotonic()+15
+    while time.monotonic()<deadline:
+        if not (directory/"running.json").exists():
+            try:
+                finished=InstanceLock(directory)
+                finished.close()
+                return 0
+            except StoreError:
+                pass
+        try:
+            if (directory/"stop.denied").read_text(encoding="utf-8")==rec["nonce"]:
+                dialog("Há uma missão ou ação em execução. Encerre ou cancele-a antes de atualizar.")
+                return 4
+        except OSError:pass
+        time.sleep(.25)
+    dialog("A Central não encerrou no prazo. Feche ou finalize as atividades em andamento, depois tente novamente.")
+    return 4
+
+def open_browser(url):
+    try:
+        if webbrowser.open(url,new=2):return
+        if os.name=="nt":
+            os.startfile(url)
+            return
+    except Exception as exc:
+        log("BROWSER_AUTO_FALHOU",exc)
+    print("Nao foi possivel abrir automaticamente. Copie o endereco local mostrado acima.",flush=True)
+    if sys.stdout is None:dialog("Não foi possível abrir o navegador. Copie este endereço: "+url)
+
+def main():
+    if hasattr(sys.stdout,"reconfigure"):
+        sys.stdout.reconfigure(errors="replace")
+    if sys.version_info < (3,11):
+        log("PYTHON_INCOMPATIVEL")
+        print("PATY HUB requer Python 3.11 ou superior.",flush=True)
+        return 1
+    parser=argparse.ArgumentParser(description="PATY HUB Premium")
+    parser.add_argument("--no-browser",action="store_true")
+    parser.add_argument("--stop",action="store_true",help="Encerra a Central local quando não há trabalho ativo")
+    parser.add_argument("--data-dir",type=Path)
+    parser.add_argument("--port",type=int,default=0)
+    parser.add_argument("--check-browser",action="store_true",help="Verifica Chromium instalado sem internet")
+    parser.add_argument("--check",action="store_true",help="Teste isolado de inicializacao, sem alterar missoes")
+    args=parser.parse_args()
+    log("PYTHON_OK_"+ ".".join(map(str,sys.version_info[:3])))
+    required=["patyhub/store.py","patyhub/engine.py","patyhub/chat.py","patyhub/providers.py","patyhub/actions.py","patyhub/server.py","web/index.html","web/app.js","web/style.css","web/favicon.svg"]
+    missing=[x for x in required if not (ROOT/x).is_file()]
+    if missing:
+        log("ARQUIVOS_INCOMPLETOS")
+        message="Pacote incompleto. Extraia todo o ZIP antes de iniciar."
+        print(message)
+        if sys.stdout is None:dialog(message)
+        return 2
+    try:
+        from patyhub.store import Store,InstanceLock,StoreError,default_dir,protect,unprotect
+        from patyhub.engine import Engine
+        from patyhub.server import HubServer
+    except Exception as exc:
+        log("IMPORTACAO_FALHOU",exc)
+        message="Runtime incompleto. Execute o instalador novamente."
+        print(message)
+        if sys.stdout is None:dialog(message)
+        return 3
+    directory=args.data_dir or default_dir()
+    if args.stop:return stop_existing(directory,InstanceLock,StoreError)
+    if os.name=="nt":
+        os.environ.setdefault("PLAYWRIGHT_BROWSERS_PATH",str(default_dir()/"browsers"))
+    temp=None; lock=None; server=None; engine=None; thread=None; phase="DADOS";nonce=None
+    try:
+        if args.check and not args.data_dir:
+            temp=tempfile.TemporaryDirectory(prefix="PatyHub Check ")
+        directory=args.data_dir or (Path(temp.name) if temp else default_dir())
+        try:
+            lock=InstanceLock(directory)
+        except StoreError:
+            if not args.check and reopen(directory):return 0
+            raise
+        engine=Engine(Store(directory))
+        phase="SERVIDOR"
+        server=HubServer(engine,ROOT/"web",args.port)
+        thread=threading.Thread(target=server.serve_forever,daemon=True)
+        thread.start()
+        phase="RESPOSTA_LOCAL"
+        readiness(server)
+        log("CENTRAL_PRONTA")
+        if args.check:
+            if os.name=="nt":
+                phase="DPAPI"
+                if unprotect(protect("teste-local"))!="teste-local":
+                    raise RuntimeError("dpapi")
+                log("DPAPI_OK")
+            if args.check_browser:
+                phase="CHROMIUM"
+                from playwright.sync_api import sync_playwright
+                with sync_playwright() as browser_api:
+                    browser=browser_api.chromium.launch(headless=True,timeout=15000)
+                    try:
+                        page=browser.new_page()
+                        page.set_content("<title>PatyHub</title>")
+                        if page.title()!="PatyHub":raise RuntimeError("browser")
+                    finally:browser.close()
+                log("CHROMIUM_OK")
+            print("DIAGNOSTICO OK: servidor, banco, API e interface responderam; nenhuma chamada paga.",flush=True)
+            return 0
+        nonce=secrets.token_hex(16)
+        directory=Path(directory);record=directory/"running.json"
+        record.write_text(json.dumps({"nonce":nonce,"url":server.origin}),encoding="utf-8")
+        for marker in ("stop.request","stop.denied"):
+            try:(directory/marker).unlink()
+            except OSError:pass
+        print("\nPATY HUB Premium - Central local\nAbra este endereco: "+server.origin+"\n",flush=True)
+        if not args.no_browser:
+            threading.Thread(target=open_browser,args=(server.origin,),daemon=True).start()
+        while thread.is_alive():
+            thread.join(.25)
+            if nonce:
+                req=directory/"stop.request"
+                try:
+                    received=req.read_text(encoding="utf-8")
+                    req.unlink()
+                except OSError:continue
+                if received==nonce:
+                    with engine.lock:
+                        busy=bool(engine.active or engine.action_busy or engine.chat.active or engine.operator.active)
+                        if not busy:engine.closing=True
+                    if busy:(directory/"stop.denied").write_text(nonce,encoding="utf-8")
+                    else:break
+    except StoreError as exc:
+        log(phase+"_BLOQUEADA",exc)
+        print("Pasta de dados indisponivel ou outra Central ja aberta.")
+        if sys.stdout is None:dialog("Outra Central está aberta ou pasta indisponível. Feche a versão antiga e tente novamente.")
+        return 4
+    except KeyboardInterrupt:
+        print("\nEncerrando...",flush=True)
+    except Exception as exc:
+        log(phase+"_FALHOU",exc)
+        message="Falha na etapa "+phase+". Consulte startup.log na pasta local PatyHubPremium."
+        print(message,flush=True)
+        if sys.stdout is None:dialog(message)
+        return 5
+    finally:
+        if server:
+            if thread and thread.is_alive():
+                server.shutdown()
+                thread.join(timeout=2)
+            server.server_close()
+        if engine:engine.shutdown()
+        if nonce:
+            rec=run_record(directory)
+            if rec and rec.get("nonce")==nonce:
+                try:(directory/"running.json").unlink()
+                except OSError:pass
+        if lock:lock.close()
+        if temp:temp.cleanup()
+    return 0
+
+if __name__=="__main__":
+    raise SystemExit(main())

@@ -1,0 +1,360 @@
+PATYHUB PREMIUM 1.1.2 — TUA EMPRESA DIGITAL LOCAL
+================================================
+
+Uma central de missões, direção, especialistas de IA, permissões e execução de
+ferramentas locais. Roda no teu computador Windows, não no cPanel e não dentro
+da conta ChatGPT.
+
+1. COMEÇAR
+----------
+RECOMENDADO: extraia tudo, abra INSTALAR.cmd e clique Instalar agora.
+Ele instala dependências, configura ambiente e cria atalhos. Consulte COMECE_AQUI.txt.
+Os passos manuais abaixo são alternativa.
+- Extraia TODA a pasta PatyHubPremium no computador Windows.
+- Instale Python 3.11 ou superior se ainda não existir. Use o instalador oficial
+  https://www.python.org/downloads/windows/ e habilite a opção de adicionar
+  Python ao PATH. Não é necessário administrador.
+- Abra Iniciar.cmd (ou execute Iniciar.ps1, se a política do computador permitir).
+  O terminal mostra http://127.0.0.1:<porta> e abre o navegador padrão. A Central
+  fica ativa enquanto o terminal estiver aberto.
+- Abra Provedores, cadastre o nome exato do modelo e uma chave API autorizada.
+- Abra Equipe, configure especialistas, escolha o provedor de cada um ou herde o
+  coordenador. Depois crie uma missão na Central.
+
+A interface e o servidor local usam a biblioteca padrão do Python. NÃO é
+necessário pip para a Central principal. A navegação automatizada é opcional:
+execute Instalar_Navegador_IA.cmd e confirme a instalação do Playwright +
+Chromium. A instalação acessa a internet, usa espaço em disco e cria um
+navegador dedicado separado do teu perfil pessoal.
+
+Se o navegador não abrir, copie o endereço mostrado no terminal. Para encerrar,
+use Ctrl+C. Apenas uma instância pode usar a mesma pasta de dados.
+Não abra o serviço em IP público nem use um túnel externo.
+
+2. PROVEDORES E MODELOS
+-----------------------
+A Central tem três adaptadores reais de API:
+• OpenAI e APIs compatíveis: https://api.openai.com/v1
+• OpenRouter no formato OpenAI: https://openrouter.ai/api/v1
+• Ollama no formato OpenAI: http://localhost:11434/v1
+• Anthropic: https://api.anthropic.com/v1
+• Google Gemini: https://generativelanguage.googleapis.com/v1beta
+
+Os endereços são configuráveis e os modelos vêm em branco de propósito. Informe
+o identificador realmente disponibilizado no teu painel/API. Também podes
+cadastrar provedores OpenAI compatíveis adicionais. O endpoint completo conhecido
+é aceito. HTTP sem TLS só é aceito em loopback para servidor local; URLs com
+credenciais, redirects e endpoints inseguros não são aceitos.
+
+As chaves ficam no servidor local e nunca são retornadas ao navegador. Em Windows
+são criptografadas com DPAPI do usuário atual; em outros sistemas ficam somente
+em memória durante a sessão. Uma assinatura ChatGPT Plus não inclui automaticamente
+créditos de API. Cada provedor pode cobrar separadamente. Nenhuma chave é incluída.
+
+3. EMPRESA DIGITAL: FLUXO VERIFICÁVEL
+-------------------------------------
+a) Crie a missão, dê um nome, escolha seu coordenador e, opcionalmente, defina uma
+   pasta existente de projeto no Windows. Use um caminho absoluto.
+b) Clique Executar, descreva o resultado pretendido e confira os provedores que
+   receberão objetivo, histórico recente e contexto local que autorizaste.
+   Só então confirme. Esse envio pode gerar custos.
+c) O coordenador faz chamada de planejamento estruturado. Os especialistas
+   recebem recortes concretos, cada um no provedor selecionado. Até seis tarefas
+   são realmente executadas em paralelo (até três missões simultâneas). Se o plano precisar, pode gerar um
+   especialista temporário para a missão, usando o provedor coordenador autorizado.
+d) A integração faz nova chamada para consolidar relatórios. A Central exibe
+   plano, situação dos agentes, retornos e síntese. O modelo propõe ações, mas
+   não pode sozinho inventar execução.
+e) A aba Ações permite revisar, aprovar, recusar e criar uma proposta manual.
+   Conforme as permissões, algumas operações locais de baixo risco podem
+   acontecer automaticamente. A auditoria identifica a autorização.
+f) Pausar impede novas fases/ações enquanto a pausa persistir. Retomar libera a
+   fila. Cancelar sinaliza fim da execução; uma chamada API já em trânsito pode
+   terminar e ter custo. Reiniciar não dispara chamadas antigas invisivelmente.
+
+Se a IA precisar analisar arquivos existentes, proponha leitura/listagem. O
+resultado fica local. Escolha Autorizar contexto após revisar o conteúdo e execute
+nova rodada para a equipe utilizar esse retorno. A próxima rodada consome a
+autorização de conteúdo uma vez.
+
+4. PERMISSÕES E FERRAMENTAS
+---------------------------
+As permissões começam desligadas por missão. Trocar o workspace reseta permissões,
+arquivos alterados/exportáveis e contexto pendente e bloqueia propostas antigas.
+Podes revogar permissões de leitura/criação durante uma missão. Não há privilégios
+administrativos irrestritos.
+
+• Listar pasta / ler texto: dentro da pasta selecionada, com leitura pré-autorizada
+  ou revisão individual. Resultados somente locais.
+• Criar arquivo / criar pasta: só destinos novos dentro da pasta, sem substituir
+  arquivo existente. Pré-autorização opcional.
+• Editar arquivo: prévia antes/depois, aprovação individual e hash para detectar
+  alteração após a revisão. Nunca automático.
+• Validar sintaxe: Python, JSON, XML; PHP e JavaScript se validadores instalados.
+  Não executa código do projeto; teste funcional do projeto é manual.
+• Abrir site/cPanel: URL pública HTTPS aprovada individualmente. Abre no navegador
+  padrão; login e cliques são do usuário. Não controla esse navegador.
+• Navegar: Playwright opcional, contexto Chromium novo/isolado; leitura da página
+  sem carregar perfil/cookies pessoais. HTTPS e origem previamente aprovada.
+• Interagir: Playwright opcional, sequência curta de clicar/preencher seletores
+  revisados. Bloqueia campos de senha/arquivo/segredo, formulários de envio,
+  downloads, métodos de escrita, mudança de origem e WebSockets. Não usar para
+  transações, login ou deploy. Sites complexos podem não funcionar nesse modo.
+• Abrir aplicativo: Bloco de Notas, Calculadora, Paint e Explorer via executável
+  padrão Windows, com argumento de arquivo autorizado quando aplicável. Não
+  automatiza teclado, mouse ou janelas nativas.
+• Exportar ZIP: só arquivos efetivamente criados/editados pela missão, caminhos
+  relativos originais. Destino ZIP RELATIVO ao workspace, novo, sem sobrescrita.
+  Revisão e confirmação individual.
+
+Navegador, edição existente e exportação não podem ser automaticamente autorizados
+por um domínio genérico. Não há shell livre, execução arbitrária do PowerShell,
+exclusão, login automático, captura de credencial, upload automático, pagamento,
+mensagens externas ou implantação em produção.
+
+O executor rejeita caminhos fora do workspace, nomes perigosos, arquivos de
+credenciais conhecidos, junctions/symlinks e hardlinks de arquivos. Ainda assim
+não é um sandbox de sistema operacional. Use uma pasta própria de projeto, não
+uma compartilhada com processos desconhecidos. Arquivos de texto podem conter
+dados sensíveis cujo nome não indica isso; revise antes de enviar a qualquer IA.
+
+5. CPANEL E ENTREGA DE SISTEMAS
+-------------------------------
+1) Abra missão com a pasta do código-fonte.
+2) Solicite arquitetura, evolução e revisão; use leitura, edição e validação de
+   sintaxe conforme propostas.
+3) Após revisar alterações, escolha exportar o ZIP e informe atualizacao.zip
+   (ou nome relativo não existente dentro de subpasta já criada).
+4) Abra o cPanel por ação abrir com teu endereço oficial HTTPS, e confirme.
+   Entre com tua sessão pessoal. Para instalar a atualização, revise o backup,
+   os arquivos, a integridade e faça a operação manualmente.
+
+A Central não autentica em cPanel, não movimenta credenciais, não envia o ZIP para
+o servidor e não muda produção. O ZIP preserva os caminhos dos arquivos realmente
+modificados; não inclui automaticamente o backup inteiro.
+
+6. HISTÓRICO, PRIVACIDADE E CONTINUIDADE
+----------------------------------------
+No Windows, dados ficam por padrão em:
+%LOCALAPPDATA%\PatyHubPremium\patyhub.sqlite3
+
+SQLite conserva missões, histórico, configurações, respostas, ações, auditoria
+e alterações. As CHAVES são protegidas por DPAPI; histórico e resultados não são
+criptografados integralmente. Mantenha perfil Windows e pasta de dados privados.
+Nunca cole senhas nos prompts. A Central usa loopback, token por processo,
+validação de Host/Origin e não escuta a internet.
+
+A versão anterior em PowerShell não é substituída nem removida; a Premium possui
+pasta de dados separada. Migração automática não foi realizada, para evitar
+transportar chaves/dados de outro formato. Cadastre provedores novamente. Não há
+acesso direto à Paty/Dot ou login na assinatura ChatGPT. A Central não trabalha
+quando desligada.
+
+7. VALIDAR
+-----------
+Abra Testar.cmd. A suíte local usa HTTP simulado em loopback e não exige chaves
+reais ou chamadas pagas. Testes de provedor, ações, autorização, coordenador,
+paralelismo, SQLite, exportação e isolamento de credenciais. Consulte
+VALIDACAO.txt para saber o que foi realmente executado.
+
+Nenhuma instalação, conta, cPanel ou produção foi modificada em teu nome. Esta
+é uma versão premium local funcional dentro do escopo acima, não uma solução
+de automação irrestrita pronta para produção sem teste no teu Windows.
+
+NOVIDADES 1.1.0
+----------------
+Catálogo de serviços com links oficiais, descoberta dinâmica de modelos,
+recomendação baseada nos modelos retornados e teste explícito de conexão.
+Não há garantia de disponibilidade, custo zero ou qualidade do modelo;
+o teste pode consumir créditos. Contas múltiplas e endpoints compatíveis
+personalizados podem ser cadastrados sem limite de quantidade.
+
+Cada missão permite definir um coordenador principal e até sete alternativas
+ordenadas. A autorização de envio e possíveis custos identifica todos os
+provedores do plano e especialistas, incluindo alternativas. O roteamento
+automático só repete inferência, nunca operações locais ou efeitos externos,
+e conserva o prompt e contexto aprovados. Até oito contas distintas por
+inferência, sem repetir o mesmo provedor no mesmo envio; limite de conexão
+por provedor configurável (5 a 90 segundos). Erros transitórios, autenticação,
+quota, rate limit e resposta truncada podem acionar a próxima conta; um erro
+permanente de requisição ou cancelamento não é repetido. As trocas ficam na
+auditoria e cada conta utiliza somente a própria chave. Timeout pode implicar
+custo de uma chamada anterior; o consentimento inclui esse risco.
+
+A atualização usa o mesmo banco SQLite existente e as mesmas credenciais
+DPAPI do perfil. Missões antigas começam sem alternativas configuradas.
+Encerre o servidor anterior antes de executar INSTALAR.cmd.
+
+NOVO 1.1.1: MODELO AUTOMÁTICO
+-----------------------------
+O modo Automático seleciona e salva um modelo real retornado pela API de
+descoberta autenticada, sem chamada de inferência. A política padrão prioriza
+preço de texto zero confirmado pelos metadados do provedor; Somente grátis
+exige metadados de preço zero; Valor prefere modelos de texto/instrução
+com preço informado. Preço desconhecido não significa grátis. A seleção
+não garante disponibilidade, gratuidade, acesso ou capacidade de execução.
+O teste de inferência continua opcional e exige confirmação de custo.
+Os modelos manuais existentes são preservados. Para trocar, escolha Automático
+e salve; atualize a seleção quando quiser. Missões com modelos ainda vazios
+resolvem a descoberta antes da confirmação dos destinos. O modelo exato
+selecionado deve estar na autorização da missão; nenhuma inferência automática
+é feita antes da autorização.
+
+ATUALIZAÇÃO 1.1.2: use somente INSTALAR.vbs na raiz extraída. A instalação
+começa automaticamente e o atalho usa pythonw.exe, sem CMD. A pasta interna
+contém recuperação, diagnóstico e logs. Veja COMECE_AQUI.txt para encerramento.
+Teste de conexão tenta até três modelos elegíveis na mesma conta, preservando
+a política de custo; cota confirmada, chave rejeitada e erro permanente não
+são repetidos no mesmo provedor. OK exige resposta real do modelo.
+
+ATUALIZAÇÃO 1.2.0: a missão é criada com uma única instrução e gera título e
+pasta exclusiva em %LOCALAPPDATA%\PatyHubPremium\Workspaces. Contas prontas
+são priorizadas por teste confirmado, preço conhecido e ordem de cadastro;
+modelos/configuração antigos podem ser reaproveitados, mas não são garantidos
+como conectados. Até oito contas são mostradas no consentimento; os especialistas
+usam esse mesmo conjunto, sem destinos adicionados no meio da execução.
+A pasta nova permite leitura/criação de novos arquivos apenas dentro dela;
+controle avançado para escolher pasta e provedores manualmente. Trocar a pasta
+revoga permissões anteriores. Alterações de arquivo existente, ações externas
+e envio de arquivo seguem exigindo revisão.
+O teste de provedor possui status assíncrono, cancelamento e prazo de 60 segundos.
+A API Gemini foi testada somente com servidor local simulado, não serviço pago.
+Ollama local usa API compatível em loopback, sem chave, lista modelos instalados;
+não escolhe variantes cloud identificadas e não baixa modelo durante uma missão.
+
+ATUALIZAÇÃO 1.3.0 — PATY CONVERSACIONAL
+--------------------------------------
+Chat local de histórico persistente no SQLite do próprio perfil Windows.
+A Central usa os provedores configurados em inferências explicitamente
+autorizadas por conversa. O consentimento mostra todos os possíveis destinos
+e custos; muda ao alterar perfil, modelos, credenciais ou preços. Cada envio
+é uma ação do usuário; falhas transitórias podem usar alternativas já aprovadas
+por até 60 segundos. Cancelar descarta resposta tardia, mas pode haver cobrança
+da chamada já enviada. A memória configurável é exclusivamente preenchida
+pelo usuário, ativada somente por opção; não importa histórico de outros chats,
+Dot ou instruções privadas. O histórico local não é criptografado integralmente.
+A assistente sugere missões, sem executar ações em seu nome por texto. O botão
+Executar missão cria uma proposta local e exige consentimento separado.
+A Central pode criar pasta personalizada explicitamente selecionada quando o
+pai já existe; sem permissão automática para essa pasta, fora dos dados e
+instalação da Central. Resultados da missão aparecem no cartão de chat via
+registros reais, não são automaticamente enviados à IA no chat.
+Ditado e leitura de voz são opcionais, pelo navegador, com consentimento;
+podem não estar disponíveis ou envolver processamento externo do navegador.
+Não se trata de migração da Paty/Dot nem ligação em tempo real.
+
+ATUALIZAÇÃO 1.4.0 — OPERADOR VISÍVEL
+O operador é um ciclo real observar -> escolher ação -> executar -> observar.
+Uma operação por vez, até 12 decisões e 180 segundos. A autorização explícita
+vincula objetivo, escopo e conjunto de provedor/modelo/credencial/custo.
+O histórico apresenta confirmação de ações de interface e relato da IA
+(não prova de que o objetivo inteiro foi alcançado). Cancelamento não
+desfaz ações realizadas e chamadas em trânsito podem consumir créditos.
+O navegador Playwright/Chromium abre uma sessão dedicada visível, restrita
+a uma origem pública HTTPS, links observados e controles permitidos; bloqueia
+POST, WebSocket, redirecionamentos externos, login, cadastro, campos sensíveis,
+submissão, downloads e upload. Digitação de busca exige opção separada.
+Páginas podem conter instruções enganosas; elas são dados não confiáveis.
+Não há captura de tela ou visão. O Bloco de Notas nativo usa uma janela
+nova e vazia cuja identidade do processo/controle é verificada antes de
+agir. Pode falhar em versões incompatíveis do Windows; nenhuma janela
+preexistente é aberta, lida ou editada. Não há shell genérico, automação
+da sessão Windows inteira, login ou publicação. O operador não salva notas.
+O fluxo existente de missões e arquivos continua disponível.
+A personalização reúne instruções, tom, preferências e memória previamente
+habilitada; memória desativada não é enviada. Texto armazenado até dois
+milhões de caracteres (limite técnico), trecho contextual limitado a cerca
+de 12 mil caracteres; sem criptografia no SQLite. Uma alteração invalida
+a autorização anterior. O navegador pode usar seu serviço de voz externo;
+o modo por voz é turn-based, com botão explícito de início/parada e sem
+envio de áudio para a Central. Não é a Dot original.
+
+ATUALIZAÇÃO 1.5.0
+Autorizações permanentes de inferência textual são armazenadas localmente
+por conta/modelo/destino/política/custo/credencial; alteração invalida a
+autorização. A revogação impede novos envios, não cancela chamadas já em
+trânsito. Missões usando contexto de arquivos exigem consentimento próprio.
+Envios em modo permanente omitem histórico anterior de missão para evitar
+reenvio indireto de arquivos. O operador sempre exige escopo e autorização.
+A IA coordenadora tenta corrigir uma resposta estruturada inválida uma
+vez (pode consumir créditos); consulta outra conta já autorizada se
+disponível. Sem plano válido, usa especialistas cadastrados; sem síntese
+válida ou com todos os especialistas falhos, não aplica ações novas.
+A voz Realtime utiliza WebRTC com segredo efêmero e acesso direto OpenAI,
+modelo gpt-realtime-2.1 conforme documentação consultada. Cada ligação
+exige confirmação e pode durar no máximo 15 minutos pela Central. A chave
+permanente permanece local; voz não envia perfil/histórico ou arquivos
+automaticamente e não executa comandos. A chamada pode coexistir com o
+operador. A voz real e o Windows nativo não foram validados neste ambiente.
+
+ATUALIZAÇÃO 1.6.0 — GENERALIZAÇÃO DE ESCOPO
+O Modo Computador é opt-in separado das autorizações de conversa. Define
+aplicativos compatíveis, navegação pública e raízes locais explicitamente
+escolhidas, e vincula as contas/modelos/credenciais/custos que podem receber
+observações. Pode cancelar/revogar. Ao alterar escopo/conta, uma tarefa
+em andamento para; uma chamada já expedida pode gerar custos.
+A Central não autoriza operações sensíveis, comandos arbitrários ou
+conteúdo de janelas particulares. Não há captura de tela ou visão.
+O modelo recebe apenas observações limitadas; páginas e textos de interface
+são tratados como dados não confiáveis. A interface e os limites do operador
+não substituem as permissões do Windows, e aplicações incompatíveis param
+com aviso. Valide no Windows real antes de usar em trabalhos importantes.
+Aplicativos reconhecidos nesta versão: Bloco de Notas (apenas notas vazias
+e texto próprio da sessão), Calculadora (botões aritméticos), Explorador
+(abrir pasta aprovada e listar nomes de pastas/arquivos sem ler conteúdo),
+Paint e Word/Excel/PowerPoint compatíveis se instalados (somente navegação/
+controles visuais permitidos, sem editar documentos existentes). Caminhos
+dos aplicativos são fixos e verificados por APIs do Windows. Navegação web
+abre páginas iniciais HTTPS públicas e links observados, sem sessão de login.
+
+ATUALIZAÇÃO 1.6.1 — RESILIÊNCIA DO OPERADOR
+Por padrão sem alternativas autorizadas, o operador usa seu modelo
+configurado. Em conta com autorização de alternativas gratuitas, o modelo
+principal é tentado e, após falha transitória, o catálogo autenticado da
+mesma conta é consultado para confirmar IDs e preços atuais. Pode usar
+até duas alternativas previamente autorizadas, sem trocar chave/endereço,
+sem custo pago implícito e sem enviar dados a novo provedor. Até três
+tentativas de inferência por decisão, cada uma com tempo configurável
+entre 5 e 20 s; padrão 15 s. A alternativa bem-sucedida é preferida nas
+decisões da mesma tarefa. Alterar credencial/modelo/custo invalida a
+autorização. Não repete ações de interface apenas porque falhou a IA.
+Erros de autenticação ou cobrança da própria conta não são corrigidos
+trocando modelos. Preço zero de catálogo não garante disponibilidade,
+limite ou resposta; eventuais chamadas já enviadas podem consumir quota.
+O fluxo local da Calculadora é restrito a comando completo com dois
+inteiros e uma operação, sem avaliação de código. O número retornado
+é o exibido pela janela e verificado contra o cálculo; qualquer diferença
+ou ausência de resultado faz a tarefa falhar. Não é um fallback de IA
+nem substitui trabalho geral; segue a autorização local do Modo Computador.
+
+ATUALIZAÇÃO 1.6.2
+O foco inicial da janela nativa usa uma espera limitada com identidade
+do processo/janela e raiz verificadas, sem injeção global de teclas. O
+controle nativo da Calculadora aceita acionamento UIA exato quando a
+ativação inicial não é concedida, somente sob condições restritas e
+sem movimentar o mouse; se houver mudança inesperada de foco, para.
+A Central não garante compatibilidade com cada versão UWP/Windows.
+O cartão de erro permite copiar diagnóstico de operação, sem objetivo
+ou resultado. Examine antes de compartilhar; inclui eventos e metadados
+técnicos de identificação da janela, sem título privado nem chaves.
+Configurações pendentes de provedor podem ser salvas sem chamadas pagas
+e não entram no roteamento ou na autorização permanente até teste
+real aprovado. Erros externos de chave, cota ou disponibilidade devem
+ser resolvidos com o provedor; não são apresentados como sucesso.
+Correções adicionais de conectores 1.6.2: Groq usa max_completion_tokens
+documentado e exclui modelos de áudio, moderação e sistemas compostos
+da escolha de conversa. Gemini exclui imagem, TTS e modelos especializados
+da seleção automática, considera o limite de saída e usa configuração
+de raciocínio reduzida nos testes quando o modelo documentado permite.
+Modelos atuais devolvidos pelo catálogo são priorizados em relação a
+modelos legados. Erros documentados de modelo indisponível/sem permissão
+específica permitem tentar outro modelo já descoberto e elegível; erro
+HTTP400 genérico ou credencial/cota não é declarado sucesso. O teste
+distribui o prazo entre descoberta e alternativas.
+Referências oficiais consultadas:
+https://console.groq.com/docs/api-reference
+https://console.groq.com/docs/models
+https://console.groq.com/docs/model-permissions
+https://ai.google.dev/api/models
+https://ai.google.dev/api/generate-content
+https://ai.google.dev/gemini-api/docs/changelog

@@ -1,0 +1,156 @@
+PATYHUB PREMIUM | ATUALIZAÇÃO 1.6.2
+====================================
+Extraia o ZIP inteiro. Na raiz, clique duas vezes apenas em INSTALAR.vbs.
+O assistente gráfico começa automaticamente, instala/atualiza e abre a Central
+no navegador ao terminar. Os arquivos internos ficam na pasta PatyHubPremium.
+
+IMPORTANTE PARA A PRIMEIRA ATUALIZAÇÃO DE 1.1.1 OU ANTERIOR:
+Feche a janela CMD da Central antiga antes de instalar. As próximas versões
+encerram a Central anterior automaticamente quando não há missão em execução.
+
+O atalho da Área de Trabalho e do Menu Iniciar usa pythonw.exe: a Central
+abre sem janela CMD. Se abrir o atalho novamente, a sessão local existente
+é reaberta. Para encerrar, use o atalho Encerrar PatyHub Premium no Menu Iniciar.
+Não será encerrada enquanto uma missão/ação estiver ativa; encerre-a primeiro.
+
+Conectar IA: escolha Serviço, abra o link oficial da chave, cole a chave e
+clique Testar conexão. O modelo automático é escolhido pela Central.
+Se um modelo falhar por limite temporário ou indisponibilidade, são tentados
+até três modelos elegíveis do mesmo provedor, com a mesma chave. A política
+Somente grátis nunca tenta modelo com preço pago/desconhecido; Priorizar grátis
+não troca para pago na mesma rodada se havia modelo gratuito confirmado.
+Uma chamada de teste pode consumir créditos. Somente resposta real permite OK.
+Após testar com sucesso, Salvar provedor conserva exatamente o modelo aprovado.
+Se a cota da conta estiver esgotada, aguarde a renovação ou use outra conta.
+Nome da conta e outras configurações ficam em Avançado.
+
+Dados/chaves continuam em %LOCALAPPDATA%\PatyHubPremium, sem perda.
+O instalador utiliza PowerShell em processo isolado com política temporária,
+sem alteração de configuração global. Se Windows Script Host estiver
+bloqueado, abra a pasta PatyHubPremium e use INSTALAR.cmd (alternativa).
+Logs locais: instalacao.log e startup.log, sem chaves, prompts ou senhas.
+Nenhuma validação nativa no Windows ou chamada paga foi feita nesta entrega.
+
+1.1.3: janela de instalação explicitamente exibida antes de iniciar o
+progresso; launcher aguarda o encerramento e mostra falha se houver.
+Se a janela não abrir, consulte também launcher.log em %LOCALAPPDATA%\PatyHubPremium.
+
+NOVO 1.2.0 — MISSÃO EM UMA FRASE
+Digite o que quer que a Central faça. Ela gera o título e uma pasta exclusiva
+Workspaces da missão, escolhe contas configuradas e apresenta o consentimento
+antes de enviar a instrução aos provedores. A pasta nova permite leitura e
+criação de arquivos novos; alterações existentes, navegação e envio de arquivos
+exigem aprovação. Para escolher manualmente uma pasta ou provedores, abra
+Configurações avançadas. Testes de conexão têm prazo de 60 segundos e Cancelar.
+Ollama local normalmente não utiliza chave; se o setup opcional não estiver
+completo, abra o Ollama e baixe um modelo local pelo guia na tela do provedor.
+Ollama durante instalação: se já estiver instalado e tiver modelo local, será
+reaproveitado. Se for necessário baixar programa/modelo, o instalador mostra
+estimativa e pede confirmação separada (modelo exemplo ~1,3 GB + programa).
+A recusa ou falha não impede a instalação da Central. O modelo só é cadastrado
+após resposta de teste local real. O programa não envia chave para Ollama.
+
+NOVO 1.3.0 — CONVERSE COM PATY
+A tela inicial agora é o chat. Digite naturalmente para conversar, esclarecer
+dúvidas ou pedir um plano. A primeira mensagem solicita consentimento dos
+provedores/modelos e possíveis custos. O mesmo consentimento pode ser reutilizado
+na conversa enquanto as contas, preços, modelo e perfil não mudarem.
+A assistente não executa missões pelo texto: quando houver uma proposta,
+clique Executar missão e revise a autorização separada. O cartão mostra status
+e síntese reais da missão. Podes indicar uma pasta de projeto personalizada;
+se não existir, o pai precisa existir, e a criação é feita só após tua escolha.
+Permissões automáticas começam desligadas para pasta personalizada.
+Personalize nome, tom, instruções, preferências e memória manual opcional.
+Não há importação de conversa, memória ou instrução privada do ChatGPT/Dot.
+O histórico SQLite fica no perfil local Windows, não criptografado integralmente.
+Mensagens, histórico recente e perfil/memória ativada podem ser enviados
+aos provedores autorizados. Não inclua senhas. Ditado e leitura são opcionais
+via recursos do navegador; o fornecedor do navegador pode processar áudio/texto.
+Não é ligação em tempo real; digitar sempre funciona como alternativa.
+
+NOVO 1.4.0 — OPERADOR INTERATIVO
+No Chat, escolha Operador (ou pela proposta da Paty). Descreva a tarefa,
+selecione navegador dedicado/site HTTPS público ou novo Bloco de Notas,
+confira o escopo e os provedores e clique Autorizar e trabalhar.
+Veja a janela aberta e as etapas reais; clique Parar se precisar.
+O navegador usa sessão separada sem seu login; uma única origem autorizada.
+A busca digitada é opcional. Não opera contas, compras, envio, uploads,
+downloads, cPanel autenticado, outros aplicativos ou toda a máquina.
+No Bloco de Notas, uma janela nova compatível e vazia é necessária.
+A nota fica aberta para revisão; nenhum arquivo é salvo automaticamente.
+A personalização agora é um texto único com preservação da configuração
+anterior; trechos limitados podem ser enviados a provedores autorizados.
+O ditado e a conversa por voz dependem do navegador, não são ligação
+em tempo real. O microfone só é usado após autorização.
+
+NOVO 1.5.0
+Em Provedores, a autorização permanente é individual por conta/modelo
+e custo. Pode ser revogada. Trocar credenciais, modelo, política ou
+destino exige nova autorização; arquivos locais e ações de interface
+não estão cobertos. A missão mostra erros da IA e tenta corrigir JSON
+inválido antes de distribuir a equipe. Não inventa resultados.
+A ligação ao vivo exige conta OpenAI direta com acesso ao modelo
+Realtime; pode consumir créditos, e áudio sai para a OpenAI mediante
+autorização por chamada. OpenRouter não fornece esta ligação direta;
+o ditado anterior permanece disponível como alternativa.
+Operador permite selecionar janelas compatíveis: Bloco de Notas vazio
+e Calculadora (se dependência UIA instalada). Nenhuma janela arbitrária
+ou aplicação sensível é controlada. O teste no Windows real está pendente.
+
+PRIMEIRO TESTE NO WINDOWS
+1. Extraia o pacote e execute INSTALAR.vbs. A atualização preserva dados.
+2. No Chat, clique Operador. Escolha Novo Bloco de Notas; deixe a janela
+   aberta e visível. Solicite: "Escreva somente: Teste da Paty concluído."
+3. Confirme o escopo e os provedores. Observe a janela e o cursor; não
+   mude de janela durante o teste. Confira o texto realmente digitado.
+4. Se falhar, envie a mensagem exata exibida no cartão da operação.
+   A nota não é salva, não há acesso externo além dos provedores de IA.
+
+NOVO 1.6.0 — COMPUTADOR COMPLETO (MODO LIMITADO)
+O botão Trabalhar no computador começa agora no Modo Computador: configure
+uma única vez as categorias de aplicativos, navegação pública, pastas/
+unidades permitidas e contas de IA. Depois descreva o trabalho normalmente.
+A Central pode escolher e mudar de ferramenta dentro desse escopo sem nova
+confirmação por site; cada nova tarefa ainda começa por um comando seu.
+As autorizações podem ser revogadas e qualquer mudança de conta exige revisão.
+A operação é limitada a controles e aplicativos compatíveis, sem shell,
+senhas, instalação arbitrária, administração, compras, mensagens externas,
+operações financeiras ou produção. Não é acesso irrestrito à sessão Windows.
+Até 30 decisões ou cinco minutos por tarefa. Acompanhe as etapas e use Parar.
+
+TESTE DO MODO COMPUTADOR
+Clique Trabalhar no computador; mantenha Computador, informe "Abra a
+Calculadora, calcule 12 + 8 e diga o resultado", confirme a autonomia inicial
+e acompanhe a janela. A Central deve escolher um aplicativo compatível e
+acionar os controles aritméticos. Se a Calculadora desta versão do Windows
+não estiver compatível, experimente "Abra o Bloco de Notas e escreva teste"
+ou "Liste as pastas de Documentos", conforme o escopo autorizado.
+Não confunda relato da IA com efeito confirmado. O cartão mostra ações
+confirmadas e resultado narrado; se falhar, envie a mensagem exata.
+
+CORREÇÃO 1.6.1 — TEMPO LIMITE DO PROVEDOR
+Quando a IA não responde antes da primeira ação, a Central agora registra
+modelo e tentativa. Em Provedores/Permissões, ative Alternativas automáticas
+na conta desejada. A Central consulta modelos realmente disponíveis e
+mostra somente alternativas com preços de entrada e saída zero confirmados.
+Autorize até duas; nenhum modelo pago será escolhido como alternativa.
+A conta principal e sua chave permanecem as mesmas; se todas falharem,
+o erro é real e nenhuma ação não confirmada é fingida.
+Teste local independente da IA: com Modo Computador e aplicativos
+autorizados, solicite exatamente "Abra a Calculadora, calcule 12 + 8 e diga
+o resultado". A Central usa botões observados da Calculadora, confirma
+o visor e não envia pedido para uma IA. Se a janela não for compatível,
+mostra o erro; não apresenta um número apenas calculado em software.
+
+CORREÇÃO 1.6.2 — FOCO E CREDENCIAIS
+A versão anterior já abriu a Calculadora no Windows do usuário, mas parou
+porque o foco ainda não tinha sido confirmado. Esta versão espera a
+ativação por um período curto, revalida a identidade da mesma janela
+e continua apenas com controles aprovados. Se Windows recusar o foco
+inicial, a Calculadora pode usar os controles exatos de acessibilidade
+sem movimentar o cursor global; o evento informa esta diferença.
+Se o usuário mudar para outra janela, a operação para. Em caso de falha,
+o cartão oferece Copiar diagnóstico (sem objetivo ou resultado).
+Para novos provedores, é possível salvar uma configuração pendente mesmo
+sem geração bem-sucedida. Ela permanece desativada para conversas/missões
+e só será utilizada depois de um teste de geração real aprovado.

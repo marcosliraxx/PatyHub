@@ -1,0 +1,142 @@
+VALIDAÇÃO DA ENTREGA — PREMIUM 1.0
+=================================
+Ambiente de desenvolvimento: Linux, Python 3.12, sem Windows.
+Testes locais automatizados: 39 aprovados (unittest discover -s tests -v).
+- 15 casos de adaptadores OpenAI/compatível, Anthropic e Gemini: transporte,
+  formatos, erros sanitizados, redirects, cancelamento e validações.
+- 14 casos de ações locais: escopo, links, hash/edit, ZIP, sintaxe sem executar
+  código, URL e política de navegador isolado simulada.
+- 8 casos integrados: servidor HTTP local real, mock provider real em loopback,
+  coordenador e 3 especialistas simultâneos (incluindo temporário), síntese,
+  ações, permissões, reset de pasta, contexto, ZIP de alterações, secret
+  não exposto, hash obsoleto, pausa/retomada/cancelamento, Host/Origin/token,
+  instância única e SQLite persistente.
+- 2 casos de revisão independente: roteamento real entre dois gateways HTTP
+  simulados no loopback com modelos/chaves separados; falha simulada de
+  proteção DPAPI sem vinculação da credencial antiga ao endpoint novo.
+
+Interface: syntax check JavaScript e smoke de HTTP/HTML/CSP/token/CSS/JS; 
+cinco páginas de navegação e cinco abas de missão renderizadas utilizando
+DOM de teste, com dados reais do servidor local. Não equivale a teste
+visual em navegador nativo: Chromium disponível apenas como wrapper
+inutilizável no ambiente; não foi feita captura visual nem teste ao vivo.
+
+Pendências no computador Windows: DPAPI real, Win32/NTFS/launchers e
+interface no navegador local; chamadas reais com chaves válidas;
+Playwright/Chromium real (instalação opcional); autenticação, cPanel,
+deploy e teste funcional dos projetos que o usuário futuramente editar.
+Nenhuma chamada paga, credencial real ou acesso a servidor externo foi usado.
+
+ATUALIZAÇÃO 1.1.0 — PROVEDORES / CONTINGÊNCIA
+=============================================
+56 testes automatizados aprovados, incluindo os 39 anteriores, 12 de catálogo,
+descoberta, recomendação, autenticação e classificação de erros, e 5 novos
+de roteamento: mesmos prompts com credenciais distintas, alternativa autorizada,
+bloqueio de autorização ausente/desatualizada, erro permanente sem repetição
+e compatibilidade com missões legadas. Revisão independente confirmou 56/56.
+O app.py --check --no-browser verificou HTTP, API, interface e banco temporário.
+node --check web/app.js passou. Não houve chamadas externas pagas.
+Não foi executado instalador nativo do Windows nesta atualização.
+
+ATUALIZAÇÃO 1.1.1 — MODELO AUTOMÁTICO
+======================================
+61 testes automatizados aprovados: inclui simulação de catálogo OpenRouter
+com 45 modelos, descoberta GET autenticada, recomendação com preço real
+retornado no mock, gravação automática, resolução de conta antiga sem modelo
+usando chave existente, manual sem descoberta e remoção de chave.
+Entrada local app.py --check --no-browser e syntax check JavaScript aprovados.
+UI testada por DOM simulado: modo automático sem exigir nome, política de preço,
+conta antiga, confirmação de provedores/modelos exatos. Sem chamadas reais pagas;
+Windows nativo e browser visual não executados neste ambiente.
+
+ATUALIZAÇÃO 1.1.2 — CONEXÃO SIMPLES / INSTALAÇÃO SEM CMD
+========================================================
+67 testes automatizados aprovados, incluindo cinco novos testes de contingência
+de modelo na própria conta (429, alternativas, limite de três, política de
+gratuidade, cota confirmada, recibo de teste e chave/modelo preservados) e um
+teste real do entrypoint iniciando servidor local e encerrando via mecanismo
+de parada, com resposta do favicon SVG HTTP e MIME correto.
+UI compacta testada em DOM simulado; revisão independente também simulou
+457 modelos, 429 no primeiro e resposta no segundo; modelo testado preservado.
+Node syntax check, teste de inicialização e integridade ZIP verificados.
+O instalador VBS/PowerShell e os atalhos pythonw foram revisados em código:
+não havia Windows nativo para executar esta atualização. Nenhuma API paga real.
+
+ATUALIZAÇÃO 1.2.0 — MISSÃO SIMPLES / TESTE ASSÍNCRONO / OLLAMA
+=============================================================
+86 testes automatizados aprovados. Inclui toda a suíte anterior, criação
+de pasta exclusiva por missão com UUID, rota HTTP quick_prepare, seleção
+automática de contas, consentimento exato (inclusive alteração de chave/custo
+invalidando aprovação), distribuição de especialistas e resultado real em
+arquivo local; permissões legadas preservadas e revogadas ao trocar pasta.
+Gemini testado contra servidor HTTP local mock em /v1beta/models e
+generateContent (chave/JSON nativos), incluindo resultado, timeout forçado,
+cancelamento e descarte de recibo tardio. Nenhum teste remoto pago.
+Ollama: cinco grupos de casos de descoberta, modelo local, sem Authorization,
+cloud identificado bloqueado, setup opcional, reutilização, recibo de teste
+e confirmação de modelo via mocks. Não houve instalação externa real.
+Interface JS testada em VM mock: campo único, consentimento, estado, cancelamento.
+Entry point app.py --check --no-browser e node --check passaram.
+Instalador VBS/PowerShell revisado em código: janela explicitamente exibida
+antes do início, erros/log; opção Ollama com consentimento e assinatura verificada
+quando instalado no Windows, falha opcional sem impedir base. Não havia Windows
+nativo para validar a instalação nem aparência real da janela de progresso.
+
+ATUALIZAÇÃO 1.3.0 — CONVERSA COM PATY
+=====================================
+95 testes automatizados aprovados, 86 anteriores e nove novos de chat:
+servidor HTTP local com gateways simulados, perfil e conversa persistentes,
+memória opt-in, isolamento de outra conversa, consentimento e rascunho exatos,
+mudança de chave/perfil rejeitada, contingência de conta sem misturar chaves,
+proposta inerte e clique explícito para rascunho de missão, pasta de projeto
+personalizada sem permissão automática, timeout/cancelamento e resposta tardia
+descartada. API exige token local. Nenhuma chamada remota paga.
+Interface Node syntax check e VM mock: Chat padrão, texto escapado, consentimento
+e reuso apenas com mesmo conjunto, plano/preparação sem execução, microfone
+com autorização explícita e sem envio automático, edição de perfil/memória.
+Entry point app.py --check --no-browser passou. Histórico SQLite local,
+não criptografado integralmente; não se importa conta ou memória OpenAI Dot.
+Não houve Windows nativo, browser visual ou captura/voz real neste ambiente.
+
+ATUALIZAÇÃO 1.4.0 — OPERADOR, PERFIL E VOZ
+Testes HTTP reais no loopback com interface simulada: autorização,
+credencial alterada, observação/ação/observação, cancelamento de ação tardia,
+perfil de 1 milhão de caracteres unicode persistido e JSON incompleto.
+Testes de unidade do operador: escopo de origem, navegação restrita,
+controles obsoletos, busca opt-in, rede bloqueada e ausência de Windows.
+A interface foi verificada por Node e testes de DOM/voz simulados.
+O uso de Notepad/Chromium visível, microfone e instalador no Windows real
+não foi validado neste ambiente Linux. Nenhuma chamada paga foi efetuada.
+
+ATUALIZAÇÃO 1.5.0
+Testes novos: consentimento durável e revogável, alteração de credencial
+e token antigo recusado, recuperação de planejamento inválido e síntese;
+WebRTC: concessão efêmera simulada sem chamadas pagas, exata OpenAI;
+janelas: descoberta e validação de identidade, segurança de controles
+e acesso nativo simulado. Sem teste real de microfone/Windows/API paga.
+
+ATUALIZAÇÃO 1.6.0
+Testes locais incluem APIs reais de autorização/prepare/start/revoke,
+execução com fixture de múltiplas operações, conta alterada e descarte
+de ação tardia após revogação. Automação nativa Windows e Chromium visível
+não foram exercitados no ambiente Linux; nenhum crédito foi consumido.
+
+ATUALIZAÇÃO 1.6.1
+Testes de seleção/revogação de modelos gratuitos, preços alterados, timeout
+e cancelamento, erros de quota/autenticação e uso de alternativa autorizada.
+A rota Calc usa fixture de controles e visor observados; teste real da
+Calculadora no Windows permanece pendente. Sem chamadas pagas ou alegação
+de que o erro remoto de OpenRouter foi definitivamente resolvido.
+
+ATUALIZAÇÃO 1.6.2
+O usuário confirmou abertura real da Calculadora no Windows 1.6.1,
+seguida de erro de foco. Testes nativos simulados verificam ativação
+inicial retardada, identidade raiz/filho segura, interrupção após mudança
+de foco e UIA exato em caso de ativação inicial negada. Não houve nova
+execução real em Windows neste ambiente. Testes de provedor pendente
+verificam que não há inferência no salvamento nem ativação sem recibo.
+Usuário também reportou Groq HTTP400; os contratos de API oficiais foram
+verificados em fixtures HTTP locais de Gemini e Groq, incluindo descoberta
+de texto, parâmetros de geração e erros estruturados sem vazamento do corpo.
+Não houve teste com as chaves reais, nem afirmação de que todas as contas
+externas agora funcionarão independentemente de permissões/cota.

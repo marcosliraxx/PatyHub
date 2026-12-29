@@ -1,0 +1,249 @@
+"""Loopback-only application API. Every API request needs a per-process CSRF token."""
+from __future__ import annotations
+import hmac
+from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
+import json
+from pathlib import Path
+import secrets
+from urllib.parse import urlsplit
+from .engine import EngineError
+from .store import StoreError
+from .providers import ProviderError
+from .actions import ActionError
+from .chat import ChatError
+from .operator_tools import OperatorError
+from .realtime_voice import RealtimeError,MODEL,VOICE,MAX_SESSION_SECONDS
+
+MAX_BODY=2_000_000
+class HubServer(ThreadingHTTPServer):
+    daemon_threads=True
+    allow_reuse_address=False
+    def __init__(self,engine,web_dir,port=0):
+        self.engine=engine
+        self.web_dir=Path(web_dir)
+        self.token=secrets.token_urlsafe(40)
+        super().__init__(("127.0.0.1",port),Handler)
+        self.origin=f"http://127.0.0.1:{self.server_port}"
+        self.host=f"127.0.0.1:{self.server_port}"
+
+class Handler(BaseHTTPRequestHandler):
+    server:HubServer
+    protocol_version="HTTP/1.0"
+    def log_message(self,format,*args):
+        # No access logs containing credential data, URLs or tokens.
+        pass
+    def _headers(self,status,size,ctype):
+        self.send_response(status)
+        self.send_header("Content-Type",ctype)
+        self.send_header("Content-Length",str(size))
+        self.send_header("Cache-Control","no-store")
+        self.send_header("Referrer-Policy","no-referrer")
+        self.send_header("X-Content-Type-Options","nosniff")
+        self.send_header("X-Frame-Options","DENY")
+        self.send_header("Permissions-Policy","microphone=(self), camera=(), geolocation=()")
+        self.send_header("Cross-Origin-Resource-Policy","same-origin")
+        self.send_header("Content-Security-Policy","default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' https://api.openai.com; media-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
+        self.end_headers()
+    def _json(self,status,data):
+        body=json.dumps(data,ensure_ascii=False,separators=(",",":")).encode("utf-8")
+        self._headers(status,len(body),"application/json; charset=utf-8")
+        self.wfile.write(body)
+    def _guard(self,api=False):
+        hosts=self.headers.get_all("Host") or []
+        if hosts!=[self.server.host]:
+            self._json(403,{"ok":False,"error":"Host inválido. Use o endereço local mostrado pelo inicializador."})
+            return False
+        origin=self.headers.get("Origin")
+        if origin and origin!=self.server.origin:
+            self._json(403,{"ok":False,"error":"Origem não autorizada."})
+            return False
+        if api:
+            token=self.headers.get("X-Paty-Token","")
+            if not hmac.compare_digest(token.encode("utf-8"),self.server.token.encode("utf-8")):
+                self._json(403,{"ok":False,"error":"Sessão local inválida. Recarregue a Central."})
+                return False
+        return True
+    def do_OPTIONS(self):
+        self._json(405,{"ok":False,"error":"Método não permitido."})
+    def do_GET(self):
+        path=urlsplit(self.path).path
+        api=path.startswith("/api/")
+        if not self._guard(api):
+            return
+        try:
+            if path=="/api/realtime/accounts":
+                accounts=self.server.engine.realtime.available()
+                self._json(200,{"available":bool(accounts),"accounts":accounts,"model":MODEL,"voice":VOICE,"max_session_seconds":MAX_SESSION_SECONDS});return
+            if path=="/api/consent/providers":
+                self._json(200,{"providers":self.server.engine.consent.list()});return
+            if path=="/api/state":
+                self._json(200,self.server.engine.public_state());return
+            if path.startswith("/api/missions/"):
+                id=path.rsplit("/",1)[-1]
+                self._json(200,self.server.engine.mission_detail(id));return
+            if path=="/api/operator/model-fallback":
+                self._json(200,self.server.engine.model_pool.public());return
+            if path=="/api/operator/computer/settings":
+                self._json(200,self.server.engine.computer_consent.current());return
+            if path=="/api/operator/windows":
+                from .operator_tools import list_desktop_windows
+                self._json(200,{"windows":list_desktop_windows()});return
+            if path.startswith("/api/operator/"):
+                self._json(200,self.server.engine.operator.detail(path.rsplit("/",1)[-1]));return
+            if path=="/api/chat/profile":
+                self._json(200,self.server.engine.chat.profile());return
+            if path.startswith("/api/chat/"):
+                id=path.rsplit("/",1)[-1]
+                self._json(200,self.server.engine.chat.detail(id));return
+            static={"/":("index.html","text/html; charset=utf-8"),
+                    "/index.html":("index.html","text/html; charset=utf-8"),
+                    "/style.css":("style.css","text/css; charset=utf-8"),
+                    "/favicon.svg":("favicon.svg","image/svg+xml"),
+                    "/app.js":("app.js","text/javascript; charset=utf-8")}
+            if path in static:
+                file,ctype=static[path]
+                text=(self.server.web_dir/file).read_text(encoding="utf-8")
+                if file=="index.html":
+                    if "__PATY_TOKEN__" not in text:
+                        raise RuntimeError("Missing token marker")
+                    text=text.replace("__PATY_TOKEN__",self.server.token)
+                body=text.encode("utf-8")
+                self._headers(200,len(body),ctype)
+                self.wfile.write(body);return
+            self._json(404,{"ok":False,"error":"Página não encontrada."})
+        except (EngineError,StoreError,ProviderError,ActionError,ChatError,OperatorError,RealtimeError) as e:
+            self._json(400,{"ok":False,"error":str(e)})
+        except (BrokenPipeError,ConnectionResetError):
+            pass
+        except Exception:
+            self._json(500,{"ok":False,"error":"Falha local ao carregar a Central."})
+    def _body(self):
+        if self.headers.get("Content-Type","").split(";",1)[0].strip().lower()!="application/json":
+            raise EngineError("Use application/json.")
+        try:
+            if self.headers.get("Transfer-Encoding") or len(self.headers.get_all("Content-Length") or [])!=1:
+                raise ValueError()
+            length=int(self.headers["Content-Length"])
+            if not 0<length<=(16_000_000 if urlsplit(self.path).path=="/api/chat/profile" else MAX_BODY):
+                raise ValueError()
+        except (KeyError,ValueError,TypeError):
+            raise EngineError("Tamanho da solicitação inválido.") from None
+        try:
+            data=json.loads(self.rfile.read(length))
+            if not isinstance(data,dict):
+                raise ValueError()
+            return data
+        except (ValueError,UnicodeError,RecursionError):
+            raise EngineError("JSON inválido.") from None
+    def do_POST(self):
+        path=urlsplit(self.path).path
+        if not self._guard(True):
+            return
+        try:
+            d=self._body()
+            e=self.server.engine
+            value={"ok":True}
+            if path=="/api/realtime/prepare":
+                value.update(e.realtime.prepare(d["provider_id"]))
+            elif path=="/api/realtime/start":
+                value.update(e.realtime.start(d["provider_id"],d["consent_key"],d.get("approve")))
+            elif path=="/api/realtime/stop":
+                value.update(e.realtime.stop(d["session_id"]))
+            elif path=="/api/consent/providers":
+                value["providers"]=e.consent.save(d)
+            elif path=="/api/operator/model-fallback/discover":
+                value.update(e.model_pool.discover(d["provider_id"]))
+            elif path=="/api/operator/model-fallback":
+                value.update(e.model_pool.save(d))
+            elif path=="/api/operator/computer/settings":
+                value.update(e.computer_consent.save(d))
+            elif path=="/api/operator/prepare":
+                value.update(e.operator.prepare(d))
+            elif path=="/api/operator/start":
+                e.operator.start(d)
+            elif path=="/api/operator/status":
+                value.update(e.operator.detail(d["id"]))
+            elif path=="/api/operator/cancel":
+                value.update(e.operator.cancel(d["id"]))
+            elif path=="/api/chat/create":
+                value["id"]=e.chat.create(d.get("title",""))
+            elif path=="/api/chat/profile":
+                value["profile"]=e.chat.profile_save(d)
+            elif path=="/api/chat/prepare":
+                value.update(e.chat.prepare(d["id"],d.get("text")))
+            elif path=="/api/chat/send":
+                value["job_id"]=e.chat.send(d)
+            elif path=="/api/chat/status":
+                value.update(e.chat.status(d["id"],d["job_id"]))
+            elif path=="/api/chat/cancel":
+                value.update(e.chat.status(d["id"],d["job_id"],cancel=True))
+            elif path=="/api/chat/mission/prepare":
+                value.update(e.chat.mission_prepare(d))
+            elif path=="/api/provider/save":
+                value["id"]=e.provider_save(d)
+            elif path=="/api/provider/discover":
+                value.update(e.provider_discover(d))
+            elif path=="/api/provider/test":
+                value.update(e.provider_test(d))
+            elif path=="/api/provider/test/start":
+                value["job_id"]=e.provider_test_start(d)
+            elif path=="/api/provider/test/status":
+                value.update(e.provider_test_status(d["job_id"]))
+            elif path=="/api/provider/test/cancel":
+                value.update(e.provider_test_status(d["job_id"],cancel=True))
+            elif path=="/api/provider/resolve":
+                value["provider"]=e.provider_resolve(d["id"],refresh=True)
+            elif path=="/api/mission/prepare":
+                value.update(e.mission_prepare(d["id"]))
+            elif path=="/api/agent/save":
+                value["id"]=e.agent_save(d)
+            elif path=="/api/agent/delete":
+                e.agent_delete(d["id"])
+            elif path=="/api/mission/create":
+                value["id"]=e.mission_create(d)
+            elif path=="/api/mission/quick_prepare":
+                value.update(e.mission_quick_prepare(d.get("objective")))
+            elif path=="/api/mission/settings":
+                e.mission_settings(d)
+            elif path=="/api/mission/start":
+                e.start(d["id"],d["objective"],d.get("approve_egress"),d.get("approved_providers"),d.get("standing"))
+            elif path=="/api/mission/pause":
+                e.pause(d["id"])
+            elif path=="/api/mission/resume":
+                e.resume(d["id"])
+            elif path=="/api/mission/cancel":
+                e.cancel(d["id"])
+            elif path=="/api/action/preview":
+                value["preview"]=e.preview(d["mission_id"],d["action_id"])
+            elif path=="/api/action/execute":
+                value["result"]=e.execute(d["mission_id"],d["action_id"],d.get("approved"),d.get("expected_hash"))
+            elif path=="/api/action/reject":
+                e.reject(d["mission_id"],d["action_id"])
+            elif path=="/api/action/context":
+                e.add_context(d["mission_id"],d["action_id"],d.get("approved"))
+            elif path=="/api/context/clear":
+                e.clear_context(d["mission_id"])
+            elif path=="/api/action/manual":
+                value["id"]=e.add_manual(d["mission_id"],d)
+            elif path=="/api/command/check":
+                from .local_commands import parse_command
+                from .local_calculator import parse_calculator_task
+                from .local_search import parse_search_task
+                from .documents import parse_document
+                text=d.get("text")
+                value["local"]=any(f(text) is not None for f in (parse_command,parse_calculator_task,parse_search_task,parse_document))
+            elif path=="/api/mission/open_folder":
+                value["path"]=e.mission_open_folder(d["id"])
+            elif path=="/api/mission/export":
+                value["path"]=e.export(d["id"],d["output"],d.get("approved"))
+            else:
+                self._json(404,{"ok":False,"error":"Operação não encontrada."});return
+            self._json(200,value)
+        except (EngineError,StoreError,ProviderError,ActionError,ChatError,OperatorError,RealtimeError) as exc:
+            self._json(400,{"ok":False,"error":str(exc)})
+        except (KeyError,ValueError,TypeError):
+            self._json(400,{"ok":False,"error":"Dados incompletos ou inválidos."})
+        except (BrokenPipeError,ConnectionResetError):
+            pass
+        except Exception:
+            self._json(500,{"ok":False,"error":"Falha local. Não repita uma ação com efeito externo sem verificar seu resultado."})

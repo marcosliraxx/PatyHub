@@ -1,0 +1,30 @@
+PatyHub Premium 1.6.3
+- Se a janela da tarefa perder o foco, o PatyHub pausa e espera até 30 s você voltar (não rouba o foco).
+- Janela fechada ou trocada continua parando na hora.
+Atualizar: feche o PatyHub, extraia o ZIP inteiro e dê duplo clique em INSTALAR.vbs.
+Teste (T01): "abra a Calculadora e calcule 7 + 5". Se pausar, clique na Calculadora.
+Validado somente por testes automatizados; falta confirmar no seu Windows.
+
+PatyHub Premium 1.7.0
+- Missão: botões "Abrir pasta" e "Baixar evidências".
+- Inclui a correção de foco da 1.6.3.
+
+1.7.1 - Calculadora: ignora a janela provisória da abertura e espera a janela definitiva.
+
+1.7.2 - Instalador reaproveita o Python existente (corrige novo download a cada atualização). Caixa marcada instala e configura o Ollama.
+
+1.7.3 - Reconhece a Calculadora do Windows 11 dentro da janela do sistema (ApplicationFrameHost). Instalador lê corretamente o resultado da verificação do Ollama.
+
+1.7.4 - Ollama local editável; cartões em ordem; aviso de crédito Anthropic; diagnóstico das janelas da Calculadora.
+
+1.7.5 - Instalador instala e confere o pywinauto, necessário para clicar na Calculadora.
+
+1.7.6 - Aceita a janela interna da Calculadora como foco válido (Windows 11).
+
+1.7.7 - "Pesquise no Google por ..." abre no navegador padrão sem IA.
+
+1.8.0 - Comandos instantâneos sem IA (apps, pastas, sites, criar pasta) e atalhos na janela Trabalhar no computador.
+
+2.0.0 - Comandos direto na conversa, tarefas encadeadas, rotinas, organizar/desfazer, buscar e criar arquivos.
+
+2.1.0 - Trabalhos e TCC em Word: as IAs autorizadas escrevem por seções, com troca quando uma falha.
