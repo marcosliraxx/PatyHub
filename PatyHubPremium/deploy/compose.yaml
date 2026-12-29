@@ -1,0 +1,21 @@
+services:
+  cell:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.cell
+    runtime: runsc
+    user: "10001:10001"
+    cap_drop: [ALL]
+    network_mode: none
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+      - apparmor=paty-cell
+    pids_limit: 256
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,size=512m
+    volumes:
+      - ./workspace:/workspace
+      - ./edge:/run/edge:ro
+      - ./ui:/run/ui
+    restart: unless-stopped

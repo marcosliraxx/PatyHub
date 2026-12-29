@@ -121,13 +121,15 @@ class Store:
         self.lock = threading.RLock()
         self.volatile = {}
         with self._conn() as c:
-            c.execute("PRAGMA journal_mode=WAL")
+            if isinstance(c,sqlite3.Connection):c.execute("PRAGMA journal_mode=WAL")
             c.execute("""CREATE TABLE IF NOT EXISTS records(
                 kind TEXT NOT NULL,id TEXT NOT NULL,doc TEXT NOT NULL,
                 created_at TEXT NOT NULL,updated_at TEXT NOT NULL,
                 PRIMARY KEY(kind,id))""")
             c.execute("CREATE INDEX IF NOT EXISTS records_by_kind ON records(kind,updated_at DESC)")
             c.execute("CREATE TABLE IF NOT EXISTS metadata(key TEXT PRIMARY KEY,value TEXT NOT NULL)")
+            from .storage.audit_trail import install
+            if isinstance(c,sqlite3.Connection):install(c)
             seeded=c.execute("SELECT value FROM metadata WHERE key='seeded'").fetchone()
             if not seeded:
                 for name,url,adapter in DEFAULT_PROVIDERS:
@@ -136,7 +138,7 @@ class Store:
                     self._insert(c,"agent", {"id":uid(),"name":name,"role":role,"provider_id":None,"enabled":True})
                 c.execute("INSERT INTO metadata VALUES('seeded','1')")
         try:
-            if os.name!="nt":
+            if os.name!="nt" and not hasattr(self,"pool"):
                 self.path.chmod(0o600)
         except OSError:
             pass
@@ -205,11 +207,19 @@ class Store:
         with self.lock:
             if p["id"] in self.volatile:
                 return self.volatile[p["id"]]
+            if os.getenv("PATY_EGRESS_SOCKET") and p.get("surrogate"):
+                return p["surrogate"]
             if p.get("secret_enc"):
                 return unprotect(p["secret_enc"])
             return ""
     def set_secret(self,id,value):
         with self.lock:
+            if os.getenv("PATY_EGRESS_SOCKET"):
+                import re
+                if value and not re.fullmatch(r"surrogate_[0-9a-f]{48}",value):
+                    raise StoreError("Use apenas uma referência do cofre.")
+                self.modify("provider",id,lambda p:p.update(surrogate=value,secret_enc="",consent_revision=uid()))
+                return
             if value and os.name!="nt":
                 self.volatile[str(id)]=value
                 self.modify("provider",id,lambda p:p.update(secret_enc="",consent_revision=uid()))
@@ -218,17 +228,19 @@ class Store:
                 self.volatile.pop(str(id),None)
                 self.modify("provider",id,lambda p:p.update(secret_enc=encrypted,consent_revision=uid()))
     def public_provider(self,p):
-        d={k:v for k,v in p.items() if k!="secret_enc"}
+        d={k:v for k,v in p.items() if k not in ("secret_enc","surrogate")}
         d.setdefault("model_mode","manual" if d.get("model") else "auto")
         d.setdefault("model_policy","free_first")
         d.setdefault("model_cost","unknown")
         d["connection_status"]="pending" if d.get("generation_pending") is True else ("tested" if d.get("connection_tested_at") and d.get("connection_tested_model")==d.get("model") else "configured")
-        d["has_secret"]=bool(p.get("secret_enc") or self.volatile.get(p["id"]))
+        d["has_secret"]=bool(p.get("secret_enc") or p.get("surrogate") or self.volatile.get(p["id"]))
         return d
     def mission_new(self,title,workspace,provider_id,fallback_provider_ids=None):
         return self.create("mission",{"title":title,"workspace":workspace,"provider_id":provider_id,
             "fallback_provider_ids":list(fallback_provider_ids or []),"status":"rascunho","objective":"","permissions":copy.deepcopy(DEFAULT_PERMISSIONS),
             "events":[],"runs":[],"actions":[],"changed":[],"context":[]})
     def event(self,id,kind,text):
+        from .storage.audit_trail import log
+        log(self,id,kind,"EVENT")
         text=str(text)[:120000]
         return self.modify("mission",id,lambda m:m["events"].append({"time":now(),"kind":kind,"text":text}))

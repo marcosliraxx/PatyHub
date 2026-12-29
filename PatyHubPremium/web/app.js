@@ -456,7 +456,7 @@ function chatMessage(m){
 const operatorStatuses={prepared:"Preparado",running:"Em execução",success:"Concluído",failed:"Falhou",cancelled:"Cancelado",interrompida:"Interrompido",timeout:"Tempo encerrado"};
 async function copyOperatorDiagnostic(id){
  const o=safeData(chat?.operators).find(x=>String(x.id)===String(id));if(!o)throw Error("Operação não encontrada.");
- const lines=["PatyHub Premium 2.2.1","Status: "+String(o.status||""),"Modo: "+String(o.scope?.mode||""),"Erro: "+String(o.error||"Sem erro registrado"),"Eventos:"];
+ const lines=["PatyHub Premium 3.0.1","Status: "+String(o.status||""),"Modo: "+String(o.scope?.mode||""),"Erro: "+String(o.error||"Sem erro registrado"),"Eventos:"];
  for(const e of safeData(o.events).slice(-16))lines.push(String(e.time||"")+" | "+String(e.text||"").slice(0,1000));
  const diagnostic=lines.join("\n");
  try{await navigator.clipboard.writeText(diagnostic);toast("Diagnóstico copiado. Você pode colar e enviar.");}
@@ -695,13 +695,13 @@ function speakVoiceReply(v,text){if(voiceSession!==v)return;v.state="speaking";s
   try{chatSpeaking=true;window.speechSynthesis.speak(utterance);v.timer=setTimeout(()=>{if(voiceSession===v){toast("A leitura por voz excedeu o tempo de espera.");stopVoiceConversation();}},120000);}catch(e){stopVoiceConversation();}
 }
 function realtimeCapable(){return Boolean(window.RTCPeerConnection&&navigator.mediaDevices?.getUserMedia);}
-function realtimeUpdate(v,state){if(realtimeSession!==v)return;v.state=state;syncRealtimeUi();}
+function realtimeUpdate(v,state){if(realtimeSession!==v)return;v.state=state;syncRealtimeUi();window.stage?.update(v);}
 function syncRealtimeUi(){
  const host=$("#realtimeStatus");if(!host)return;const v=realtimeSession;
  host.hidden=!v;host.innerHTML=v?'<span class="voice-status listening" role="status">'+ico(v.state==="speaking"?"speaker":v.state==="connecting"?"activity":"mic")+'<span class="voice-wave" aria-hidden="true"><i></i><i></i><i></i><i></i></span>'+esc({connecting:"Conectando a ligação…",listening:"Ligação · ouvindo",speaking:"Ligação · Paty falando",processing:"Ligação · preparando resposta",connected:"Ligação ativa",error:"Ligação interrompida"}[v.state]||"Ligação ativa")+'</span>'+button("Encerrar","stop","realtime-stop","dangerbutton compact")+(v.audioBlocked?button("Ativar áudio","speaker","realtime-audio","secondary compact"):""):"";
 }
 async function realtimeStop(message="",error=false){
- const v=realtimeSession;realtimeSession=null;if(!v)return;
+ const v=realtimeSession;realtimeSession=null;window.stage?.stop();if(!v)return;
  clearTimeout(v.timer);clearTimeout(v.connectTimer);v.abort?.abort();try{v.dc?.close()}catch(e){}try{v.peer?.close()}catch(e){}for(const t of v.stream?.getTracks?.()||[])try{t.stop()}catch(e){}
  const audio=$("#realtimeAudio");if(audio){try{audio.pause();audio.srcObject=null;}catch(e){}}
  syncRealtimeUi();

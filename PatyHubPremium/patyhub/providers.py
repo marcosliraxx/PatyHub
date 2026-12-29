@@ -213,6 +213,11 @@ def _request_for(config, secret, system, prompt):
 
 def _read_response(req: Request, timeout: int, cancel: threading.Event | None):
     _cancelled(cancel)
+    import os
+    path=os.getenv("PATY_EGRESS_SOCKET")
+    if path:
+        from .sentinel_security.egress_proxy import forward
+        return forward(path,req,timeout)
     # Disable redirects and implicit proxy credential forwarding. HTTPS certificate and hostname
     # checks are Python defaults; plain HTTP is limited by _parse_url.
     opener = build_opener(ProxyHandler({}), _NoRedirect())

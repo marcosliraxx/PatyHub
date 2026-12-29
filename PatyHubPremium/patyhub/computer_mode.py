@@ -6,6 +6,7 @@ limited to recognizable, non-destructive controls. Unsupported controls fail
 closed rather than pretending a result.
 """
 from __future__ import annotations
+from .sandbox_runtime.browser_stream import private
 
 import os
 import pathlib
@@ -403,6 +404,7 @@ class _SafeNativeView:
         except Exception:
             raise OperatorError("Não foi possível verificar a área com segurança.") from None
 
+    @private
     def observe(self):
         self._check_content()
         self.controls = {}
@@ -420,6 +422,7 @@ class _SafeNativeView:
         self._gate()
         return {"mode":"window","app":self.scope["app"],"controls":rows,"note":"Somente guias e controles de visualização reconhecidos. Nenhum conteúdo de documento ou campo editável é lido."}
 
+    @private
     def act(self, action):
         self._check_content()
         if action.get("action") != "click":
@@ -559,6 +562,7 @@ class ComputerSession:
             else:
                 self._desktop.check(self._active_scope,foreground=True)
 
+    @private
     def observe(self):
         self._gate()
         if not self._entered:
@@ -761,6 +765,7 @@ class ComputerSession:
         self._active_kind = "browser"
         self._active.open()
 
+    @private
     def act(self,action):
         self._gate()
         if not self._entered:

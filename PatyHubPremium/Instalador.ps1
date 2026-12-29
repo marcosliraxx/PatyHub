@@ -39,7 +39,7 @@ $menu=Check 'Criar atalho no Menu Iniciar' 25 167
 $playwright=Check 'Instalar navegador IA (Playwright + Chromium; download maior)' 25 199
 $launch=Check 'Abrir Central assim que terminar' 25 231
 $ollama=Check 'Preparar IA local (Ollama: modelo ~1,3 GB + programa até 4 GB)' 25 263
-$ollama.Checked=$false
+$ollama.Checked=$true
 $progress=New-Object Windows.Forms.ProgressBar;$progress.Location=New-Object Drawing.Point(25,297);$progress.Size=New-Object Drawing.Size(600,20)
 $box=New-Object Windows.Forms.TextBox;$box.Multiline=$true;$box.ReadOnly=$true;$box.ScrollBars='Vertical';$box.Location=New-Object Drawing.Point(25,328);$box.Size=New-Object Drawing.Size(600,137)
 $install=New-Object Windows.Forms.Button;$install.Text='Instalar agora';$install.Location=New-Object Drawing.Point(25,480);$install.Size=New-Object Drawing.Size(170,38)
@@ -480,8 +480,22 @@ $install.Add_Click({
         } catch {Status 'Controle extra de janelas indisponível; a Central seguirá instalada.' 62}
         $pythonw=Join-Path $script:runtime 'Scripts\pythonw.exe'
         if(!(Test-Path -LiteralPath $pythonw -PathType Leaf)){throw 'Python sem suporte a inicialização gráfica. Reinstale Python oficial.'}
+        Status 'Conferindo componentes do Estúdio...' 64
+        if(!(Invoke-PythonProbe $venv 'import reportlab,openpyxl,pptx')){
+            try {Run-Step $venv @('-m','pip','--isolated','install','--index-url','https://pypi.org/simple','reportlab>=4.2,<5','openpyxl>=3.1,<4','python-pptx>=1,<2') 'Estúdio de documentos'}
+            catch {Status 'Documentos avançados pendentes: a Central será instalada; consulte o guia.' 64}
+        }
+        if(!(Invoke-PythonProbe $venv 'import imageio_ffmpeg')){
+            try {Run-Step $venv @('-m','pip','--isolated','install','--index-url','https://pypi.org/simple','imageio-ffmpeg>=0.5,<1') 'Vídeo local'}
+            catch {Status 'Criação de vídeo pendente; demais recursos continuam disponíveis.' 64}
+        }
+        if(!(Invoke-PythonProbe $venv 'import aiortc,cryptography')){
+            try {Run-Step $venv @('-m','pip','--isolated','install','--index-url','https://pypi.org/simple','aiortc>=1.10,<2','pyee>=13,<14','cryptography>=42') 'Vídeo privado e cofre'}
+            catch {Status 'WebRTC/cofre opcional pendente; painel privado de tarefas continua disponível.' 64}
+        }
         Status 'Encerrando a Central anterior, se estiver aberta...' 66
         Run-Step $venv @((Join-Path $PSScriptRoot 'app.py'),'--stop') 'Encerramento da Central anterior'
+        Run-Step $venv @((Join-Path $PSScriptRoot 'patyhub\storage\backup.py'),$script:data) 'Backup SQLite verificado'
         Status 'Copiando componentes da Central...' 70
         $parent=[IO.Path]::GetDirectoryName($script:app);[void][IO.Directory]::CreateDirectory($parent)
         $stage=Join-Path $parent ('PatyHub-stage-'+[Guid]::NewGuid().ToString('N'))

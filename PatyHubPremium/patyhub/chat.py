@@ -138,6 +138,9 @@ class ChatService:
         p["instructions"]=full if len(full)<=12000 else full[:10000]+"\n[trecho final]\n"+full[-2000:]
         # Full local profile changes invalidate a cached destination consent even outside excerpts.
         p["local_profile_hash"]=hashlib.sha256(full.encode("utf-8")).hexdigest()
+        from .storage.memory_dashboard import active
+        facts=active(self.store)
+        if facts:p["memorias_autorizadas"]=facts
         return p
     def _consent_key(self,id,pairs,profile):
         payload=json.dumps([id,self.engine._route_signature(pairs),profile],ensure_ascii=False,sort_keys=True)

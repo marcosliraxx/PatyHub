@@ -6,6 +6,7 @@ A lista de ferramentas não constitui um sandbox de SO; use projetos controlados
 pelo usuário, não diretórios compartilhados com processos locais não confiáveis.
 """
 from __future__ import annotations
+from .sandbox_runtime.browser_stream import private
 
 import ast
 import hashlib
@@ -554,6 +555,7 @@ def _run_app(workspace: str, data: dict) -> dict:
             "mensagem": "Aplicativo iniciado. Edição e fechamento da janela permanecem manuais."}
 
 
+@private
 def _run_browser(data: dict) -> dict:
     url = data["url"]
     _validate_dns(url)

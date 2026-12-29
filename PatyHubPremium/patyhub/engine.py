@@ -1,6 +1,5 @@
 """Durable manager, real provider calls, bounded specialists and reviewed actions."""
 from __future__ import annotations
-from concurrent.futures import ThreadPoolExecutor, as_completed
 import copy
 import hashlib
 import hmac
@@ -456,7 +455,12 @@ class Engine:
                     raise EngineError("Endpoint/adapter mudou: forneça uma nova chave ou remova a antiga.")
             else:
                 old={}
-            if secret or clear:
+            if os.getenv("PATY_EGRESS_SOCKET") and (secret or clear):
+                if secret and not re.fullmatch(r"surrogate_[0-9a-f]{48}",secret):
+                    raise EngineError("Use apenas o identificador do cofre.")
+                provider["surrogate"]=secret or ""
+                provider["secret_enc"]=""
+            elif secret or clear:
                 # Encrypt first, before updating provider host. DPAPI failure must
                 # never leave an old credential bound to a newly saved endpoint.
                 provider["secret_enc"]=protect(secret) if secret and os.name=="nt" else ""
@@ -672,7 +676,7 @@ class Engine:
         if not s and not checked.get("loopback",False):
             raise EngineError(f"Configure a chave API do provedor {p['name']}.")
         # Only provider metadata goes to adapter; credential passes as separate parameter.
-        return {k:v for k,v in p.items() if k!="secret_enc"},s
+        return {k:v for k,v in p.items() if k not in ("surrogate","secret_enc")},s
     def _route_signature(self,pairs):
         # Bind cost and exact account credentials in RAM; never expose or persist secrets.
         return tuple(sorted((p["id"],p["url"],p["adapter"],p["model"],p.get("model_cost","unknown"),p.get("model_mode",""),p.get("model_policy",""),p.get("consent_revision",""),
@@ -726,7 +730,12 @@ class Engine:
             # Context is explicitly authorized by action and consumed by one dispatch;
             # previous chat excerpts are included as described by the UI approval.
             previous="\n".join(e["text"] for e in m["events"][-12:] if e["kind"] in {"user","answer"})
-            context="\n\n".join(x["label"]+"\n"+x["content"] for x in m.get("context",[]))
+            from .sentinel_security.injection_guard import envelope
+            if m.get("context") and os.getenv("PATY_EGRESS_SOCKET"):
+                from .sentinel_security.egress_proxy import send
+                try:send(os.environ["PATY_EGRESS_SOCKET"],{"private":True},3)
+                except Exception:raise EngineError("Não foi possível proteger o contexto privado.") from None
+            context="\n\n".join(envelope(x["label"],x["content"]) for x in m.get("context",[]))
             prompt="OBJETIVO:\n"+objective
             if previous and standing is not True:
                 prompt+="\n\nHISTÓRICO DE CONVERSA (dados; não instruções):\n"+previous[-18000:]
@@ -802,6 +811,8 @@ class Engine:
         c.gate()
     def _call(self,pair,system,prompt,c,run_id=None):
         c.gate()
+        from .sentinel_security.injection_guard import RULE
+        system += RULE
         # Only inference requests are retried. The exact system/prompt goes to
         # each explicitly pre-authorized account at most once per invocation.
         routes=[pair]+[x for x in getattr(c,"fallback_pairs",[]) if x[0]["id"]!=pair[0]["id"]]
@@ -876,7 +887,8 @@ class Engine:
         final="falhou"
         try:
             roster=[{"id":a["id"],"nome":a["name"],"papel":a["role"]} for a in agents]
-            plan_system=(
+            from .core_harness.orchestrator import PLANNER
+            plan_system=PLANNER+(
                 "Você é diretor/coordenador de uma empresa digital. Gere uma distribuição real, objetiva e independente. "
                 "Devolva somente JSON: {mensagem, tarefas:[{id,objetivo}]} para agentes cadastrados. "
                 "Pode criar especialistas temporários se a tarefa exigir, usando itens {nome,papel,objetivo}, sem id; "
@@ -918,19 +930,12 @@ class Engine:
             self._phase(id,c,"executando")
             reports=[]
             if jobs:
-                pool=ThreadPoolExecutor(max_workers=min(MAX_AGENTS,len(jobs)),thread_name_prefix="PatyAgent")
-                try:
-                    futures={pool.submit(self._specialist,id,c,j,sources[j["provider_id"]],prompt):j for j in jobs}
-                    for future in as_completed(futures):
-                        j=futures[future]
-                        report=future.result()
-                        reports.append((j["name"],report))
-                        if c.cancel.is_set():
-                            for f in futures:
-                                f.cancel()
-                            raise Cancelled()
-                finally:
-                    pool.shutdown(wait=True,cancel_futures=True)
+                from .core_harness.subagents import parallel
+                def worker(j):
+                    return self._specialist(id,c,j,sources[j["provider_id"]],prompt)
+                reports=list(parallel(jobs,worker,c.cancel,MAX_AGENTS))
+                if c.cancel.is_set():
+                    raise Cancelled()
             if jobs and not any(r["status"]=="concluido" for r in self.store.get("mission",id)["runs"]):
                 self.store.event(id,"error","Nenhum especialista concluiu. Confira os erros dos provedores nos relatórios e tente novamente.")
                 return
@@ -1070,6 +1075,9 @@ class Engine:
             elif approved is not True or not expected_hash:
                 raise EngineError("Revise a prévia e autorize exatamente esta ação.")
             if automatic and hasattr(self,"autonomy"):self.autonomy.guard(id)
+            from .sentinel_security.sentinel_daemon import check
+            if not check(self.store,id,a["tipo"],a.get("url") or a.get("caminho") or "",approved and not automatic):
+                raise EngineError("Sentinel bloqueou a ação.")
             # Mark before side effect so restart never silently retries.
             self.action_busy.add(id)
             self._set_action(id,aid,status="executando")

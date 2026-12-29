@@ -7,6 +7,7 @@ window. No arbitrary coordinates, scripts, login, form submission, shell,
 file saving, screenshots, or clipboard. Observations are untrusted.
 """
 from __future__ import annotations
+from .sandbox_runtime.browser_stream import private
 
 import os
 import pathlib
@@ -149,6 +150,7 @@ class OperatorSession:
     def __exit__(self, *args):
         self.close()
 
+    @private
     def observe(self) -> dict:
         self._gate()
         if not self._entered:
@@ -160,6 +162,7 @@ class OperatorSession:
         except Exception:
             raise OperatorError("Não foi possível observar a janela autorizada.") from None
 
+    @private
     def act(self, action: dict) -> dict:
         self._gate()
         if not self._entered:
@@ -301,6 +304,7 @@ class _Browser:
         self._allowed(self.page.url)
         self.controls.clear()
 
+    @private
     def observe(self):
         self.session._gate()
         self._allowed(self.page.url)
@@ -336,6 +340,7 @@ class _Browser:
         return {"mode": "browser", "url": safe_location, "title": title, "text": body, "controls": rows,
                 "blocked_requests": self.blocked, "note": "Texto não confiável da página. Sessão sem login; origem única, GET/HEAD, sem envio."}
 
+    @private
     def act(self, action):
         self.session._gate()
         self._allowed(self.page.url)
@@ -535,6 +540,7 @@ class _Notepad:
                 raise OperatorError("A nota mudou fora da sessão. Nenhum conteúdo será enviado.")
         self._check(require_foreground=True)
 
+    @private
     def observe(self):
         self._verify_owned_note()
         self.generation+=1
@@ -544,6 +550,7 @@ class _Notepad:
                 "controls":[{"id":self.control,"kind":"editor","label":"Campo de texto da nota nova"}],
                 "note":"Somente texto produzido nesta sessão. Não salva nem abre documentos."}
 
+    @private
     def act(self,action):
         self._verify_owned_note()
         text=self._normal(_typed(action.get("text"))) if action.get("action")=="type" else ""
@@ -996,6 +1003,7 @@ class _SelectedCalculator:
             self.background=self.desktop.activate(self.session.scope,self.session._gate,allow_targeted=True)
         self._gate(True)
 
+    @private
     def observe(self):
         self._gate(True)
         self.controls={}
@@ -1022,6 +1030,7 @@ class _SelectedCalculator:
                 "note":("Foco não confirmado pelo Windows; somente Invoke UIA direcionado, sem mover o mouse ou teclado. " if self.background else "")+
                        "Calculadora local, somente controles aritméticos. Nenhum outro menu ou aplicativo é autorizado."}
 
+    @private
     def act(self,action):
         self._gate(True)
         if action.get("action")!="click":
@@ -1063,9 +1072,11 @@ class _SelectedWindow:
             self.backend=_SelectedCalculator(self.session,desktop)
         self.backend.open()
 
+    @private
     def observe(self):
         return self.backend.observe()
 
+    @private
     def act(self,action):
         self.backend.act(action)
 
@@ -1094,3 +1105,7 @@ def list_desktop_windows():
         if len(rows)>=24:
             break
     return rows
+
+def custom_tools(workspace):
+    from .core_harness.tool_builder import catalog
+    return list(catalog(workspace))

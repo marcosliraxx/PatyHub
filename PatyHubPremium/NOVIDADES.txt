@@ -1,5 +1,10 @@
-PatyHub 2.2.1 — correção de instalação
-Reconhecimento de Python existente melhorado; execução dos processos Windows sem shell com código de saída preservado; tentativa de recuperação do Python após instalador. Dados e versão anterior preservados se a preparação falhar. Teste nativo no Windows pendente.
+PATYHUB PREMIUM 3.0.1 — Homologação
+Instalador reparado: reaproveita o Python local, preserva o backup SQLite do Codex, prepara Ollama por padrão conforme solicitado e separa componentes opcionais. Acesso móvel inclui atalho de HTTPS. A versão usa o canal privado homologacao-3 no GitHub, sem substituir o canal anterior. Validação Windows e celular ainda necessária.
+
+PatyHub Premium 3.0.0 · Homologação
+Painel 3.0, memórias, metas e vigias, pesquisa, auditoria, espaços, Estúdio, voz e novos serviços opcionais. Veja GUIA_3.0.md para a cobertura e as limitações.
+
+Histórico
 
 PatyHub Premium 2.2.0 — Empresa Digital
 - Trabalho autônomo: fila persistente com execução em sequência, agendamento, permissões lembradas, parada e verificação de resultados.

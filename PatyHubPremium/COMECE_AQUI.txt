@@ -1,7 +1,9 @@
-PatyHub 2.2.1 — correção de instalação
-Reconhecimento de Python existente melhorado; execução dos processos Windows sem shell com código de saída preservado; tentativa de recuperação do Python após instalador. Dados e versão anterior preservados se a preparação falhar. Teste nativo no Windows pendente.
+PATYHUB PREMIUM 3.0.1 — Homologação
+Instalador reparado: reaproveita o Python local, preserva o backup SQLite do Codex, prepara Ollama por padrão conforme solicitado e separa componentes opcionais. Acesso móvel inclui atalho de HTTPS. A versão usa o canal privado homologacao-3 no GitHub, sem substituir o canal anterior. Validação Windows e celular ainda necessária.
 
-PATYHUB PREMIUM 2.2.0 — COMECE AQUI
+Antes de atualizar, leia GUIA_3.0.md na raiz do ZIP. Esta edição para homologação implementa parte do PDF Full Muse. Faça backup dos dados antes da instalação.
+
+PATYHUB PREMIUM 3.0.0 — COMECE AQUI
 
 1. Fecha a Central antiga, extrai o ZIP inteiro e clica somente em INSTALAR.vbs.
 2. Em Trabalho autônomo, autoriza uma vez as contas disponíveis e as opções de execução. Envia tarefas para a fila. A Central trabalha em segundo plano, mesmo com o navegador fechado, desde que o computador continue ligado.

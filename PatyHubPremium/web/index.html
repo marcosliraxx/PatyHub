@@ -6,6 +6,8 @@
   <meta name="paty-token" content="__PATY_TOKEN__">
   <meta name="color-scheme" content="dark">
   <title>PatyHub Premium · Empresa Digital</title>
+  <link rel="manifest" href="/manifest.json">
+  <script src="/avatar_stage.js" defer></script>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
   <link rel="stylesheet" href="/style.css">
   <script src="/ollama_inapp.js" defer></script>
@@ -37,6 +39,7 @@
           <div class="crumb"><span>Central</span><span class="crumb-sep">/</span><strong id="breadcrumb">Visão geral</strong></div>
         </div>
         <div class="topbar-actions">
+          <a class="hubLink" href="/memory.html" target="_blank" rel="noopener">Painel 3.0</a>
           <span id="realtimeStatus" class="realtime-status" hidden></span><span class="health-pill" id="health"><span class="pulse"></span> Sincronizando</span>
           <button class="iconbutton" id="refreshButton" title="Atualizar sistema" aria-label="Atualizar sistema"></button>
           <button class="primary compact" data-action="mission-new" id="quickMission"></button>
@@ -45,7 +48,7 @@
       <main id="content" tabindex="-1" aria-live="off">
         <div class="loading"><span class="spinner"></span> Carregando tua empresa digital...</div>
       </main>
-      <footer class="footer"><span>PatyHub Premium · v2.2.1</span><span>Empresa digital · Controle por missão</span></footer>
+      <footer class="footer"><span>PatyHub Premium · v3.0.1</span><span>Empresa digital · Controle por missão</span></footer>
     </div>
   </div>
   <audio id="realtimeAudio" autoplay playsinline hidden></audio>

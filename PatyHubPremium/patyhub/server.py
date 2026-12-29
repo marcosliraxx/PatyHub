@@ -80,6 +80,12 @@ class Handler(BaseHTTPRequestHandler):
         if not self._guard(api):
             return
         try:
+            if path=="/api/v3/privacy":
+                from .sandbox_runtime.browser_stream import gate
+                self._json(200,{"blind":gate.blind});return
+            if path=="/api/v3":
+                from .workbench import summary
+                self._json(200,summary(self.server.engine));return
             if path=="/api/remote/settings":
                 remote=getattr(self.server.engine,"remote_dashboard",None)
                 self._json(200,remote.settings() if remote else {"enabled":False,"available":False});return
@@ -124,10 +130,15 @@ class Handler(BaseHTTPRequestHandler):
                     "/autonomy.js":("autonomy.js","text/javascript; charset=utf-8"),
                     "/update.js":("update.js","text/javascript; charset=utf-8"),
                     "/remote-settings.js":("remote-settings.js","text/javascript; charset=utf-8")}
+            static.update({"/memory.html":("memory.html","text/html; charset=utf-8"),
+                "/hub.js":("hub.js","text/javascript; charset=utf-8"),
+                "/avatar_stage.js":("avatar_stage.js","text/javascript; charset=utf-8"),
+                "/hub.css":("hub.css","text/css; charset=utf-8"),
+                "/manifest.json":("manifest.json","application/manifest+json")})
             if path in static:
                 file,ctype=static[path]
                 text=(self.server.web_dir/file).read_text(encoding="utf-8")
-                if file=="index.html":
+                if file in ("index.html","memory.html"):
                     if "__PATY_TOKEN__" not in text:
                         raise RuntimeError("Missing token marker")
                     text=text.replace("__PATY_TOKEN__",self.server.token)
@@ -168,7 +179,10 @@ class Handler(BaseHTTPRequestHandler):
             e=self.server.engine
             value={"ok":True}
             if e.closing:raise EngineError("A Central está encerrando para atualizar; aguarde sua reabertura.")
-            if path=="/api/remote/settings":
+            if path=="/api/v3":
+                from .workbench import handle
+                value.update(handle(e,d))
+            elif path=="/api/remote/settings":
                 remote=getattr(e,"remote_dashboard",None)
                 if not remote:raise EngineError("O painel móvel não está disponível.")
                 value.update(remote.configure(d))

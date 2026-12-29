@@ -1,0 +1,16 @@
+FROM python:3.12-slim AS core
+ENV PYTHONDONTWRITEBYTECODE=1 HOME=/workspace PLAYWRIGHT_BROWSERS_PATH=/opt/browsers
+RUN --mount=type=secret,id=ca if [ -f /run/secrets/ca ]; then export PIP_CERT=/run/secrets/ca; fi; pip install --no-cache-dir playwright "reportlab>=4.2,<5" "openpyxl>=3.1,<4" "python-pptx>=1,<2" uv
+RUN useradd -m -u 10001 paty-agent
+WORKDIR /app
+COPY --chown=10001:10001 app.py .
+COPY --chown=10001:10001 patyhub patyhub
+COPY --chown=10001:10001 web web
+USER 10001
+ENV PATY_EGRESS_SOCKET=/run/edge/egress.sock PATY_SENTINEL_SOCKET=/run/edge/sentinel.sock
+CMD ["python","app.py","--port","8787","--no-browser","--data-dir","/workspace/data"]
+FROM core AS browser
+USER root
+RUN --mount=type=secret,id=ca,mode=0444 if [ -f /run/secrets/ca ]; then export NODE_EXTRA_CA_CERTS=/run/secrets/ca; echo 'Acquire::https::CAInfo "/run/secrets/ca";' >/etc/apt/apt.conf.d/90proxyca; fi; sed -i 's|http://deb.debian.org|https://deb.debian.org|g' /etc/apt/sources.list.d/debian.sources && apt-get update && apt-get install -y libatomic1 socat xvfb xauth && playwright install --with-deps chromium
+USER 10001
+CMD ["sh","-ec","socat UNIX-LISTEN:/run/ui/central.sock,unlink-early,fork,mode=0660 TCP:127.0.0.1:8787 & exec xvfb-run -a python app.py --port 8787 --no-browser --data-dir /workspace/data"]

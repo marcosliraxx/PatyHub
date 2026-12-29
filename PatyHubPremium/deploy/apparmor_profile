@@ -1,0 +1,16 @@
+#include <tunables/global>
+profile paty-cell flags=(attach_disconnected,mediate_deleted) {
+  #include <abstractions/base>
+  file,
+  network unix,
+  network inet stream,
+  network inet6 stream,
+  signal (send,receive) peer=paty-cell,
+  deny /proc/sys/** wklx,
+  deny /sys/** wklx,
+  deny /run/edge/** wklx,
+  deny /app/** wkl,
+  deny /workspace/** x,
+  deny capability sys_admin,
+  deny mount,
+}

@@ -41,3 +41,4 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-vis
 footer{max-width:720px;margin:0 auto;padding:16px 4px;text-align:center}
 
 #previewImage{display:block;max-width:100%;width:auto;height:auto;margin:12px auto;border:1px solid #39435b;border-radius:8px}
+#live{width:100%;background:#101b2c;border-radius:12px}

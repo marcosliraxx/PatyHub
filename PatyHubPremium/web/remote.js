@@ -23,7 +23,26 @@ async function req(path,data){
   }finally{clearTimeout(timer)}
 }
 function hidePreview(){previewVersion="";const img=$("previewImage");img.removeAttribute("src");img.hidden=true;$("previewHint").hidden=false;$("previewTime").textContent="Sem imagem";}
+let peer=null;
+function endStream(){
+ peer?.close();peer=null;$("live").hidden=true;$("live").srcObject=null;$("stream").textContent="Assistir via WebRTC"
+}
+$("stream").onclick=async()=>{
+ if(peer)return endStream();
+ try{
+  let pc=new RTCPeerConnection({iceServers:[]});peer=pc;
+  pc.addTransceiver("video",{direction:"recvonly"});
+  pc.ontrack=e=>{if(peer!==pc)return;$("live").srcObject=new MediaStream([e.track]);$("live").hidden=false;hidePreview()};
+  pc.onconnectionstatechange=()=>{if(peer===pc&&["failed","disconnected"].includes(pc.connectionState))endStream()};
+  await pc.setLocalDescription(await pc.createOffer());
+  if(pc.iceGatheringState!=="complete")await new Promise(resolve=>{pc.onicegatheringstatechange=()=>{if(pc.iceGatheringState==="complete")resolve()};setTimeout(resolve,2500)});
+  const answer=await req("/api/mobile/live",{sdp:pc.localDescription.sdp});
+  await pc.setRemoteDescription(answer);$("stream").textContent="Encerrar WebRTC"
+ }catch(e){endStream();message(e.message,true)}
+};
 function renderPreview(data){
+ if(data.blind||!data.browser_preview_enabled)endStream();
+ if(peer)return;
   $("previewPanel").hidden=!data.browser_preview_enabled;
   const frame=data.browser_preview;
   if(!data.browser_preview_enabled||!frame||!frame.version){hidePreview();return;}
@@ -63,7 +82,15 @@ function showJobs(list){
 function stat(num,label){const s=el("div",undefined,"stat");s.append(el("strong",String(num)),el("span",label));return s}
 function syncSend(){$("send").disabled=!paired||submitting||!( $("mode").value==="computer"?lastPolicy.can_submit_computer:lastPolicy.can_submit_mission)}
 $("mode").addEventListener("change",syncSend);
+let manual=false;
+$("privacy").onclick=async()=>{
+  endStream();hidePreview();
+  try{await req("/api/mobile/control",{source:"privacy",id:"operator",action:manual?"return":"blind"});await refresh()}
+  catch(e){message(e.message)}
+};
 function render(data){
+  manual=!!data.blind;
+  $("privacy").textContent=manual?"Visão pausada · Devolver controle":"Pausar visão do operador";
   csrf=data.csrf;showDash();renderPreview(data);
   const policy=data.policy||{},mode=$("mode");
   lastPolicy=policy;
@@ -96,5 +123,5 @@ $("missionForm").addEventListener("submit",async e=>{
   try{await req("/api/mobile/submit",submission);$("objective").value="";submission=null;message("Missão registrada na fila.");await refresh()}catch(err){message(err.message+" Se repetir o mesmo pedido, o identificador será mantido para evitar duplicação.",true)}finally{submitting=false;syncSend()}
 });
 $("refresh").addEventListener("click",refresh);
-$("logout").addEventListener("click",async()=>{try{await req("/api/mobile/logout",{});showPair();message("Sessão encerrada. Gere um novo código para conectar novamente.")}catch(err){message(err.message,true)}});
+$("logout").addEventListener("click",async()=>{endStream();try{await req("/api/mobile/logout",{});showPair();message("Sessão encerrada. Gere um novo código para conectar novamente.")}catch(err){message(err.message,true)}});
 refresh();poll=setInterval(()=>{if(paired&&!document.hidden)refresh()},6000);

@@ -184,7 +184,7 @@ class TailscaleBridge:
         try:
             result=self.runner(["serve","--bg",f"--https={HTTPS_PORT}",self.target],12)
         except (OSError,subprocess.SubprocessError):
-            raise RemoteError("Não foi possível configurar o Serve. Confira a conta e a autorização do Windows.") from None
+            raise RemoteError("Não foi possível configurar o Serve. Ative HTTPS em DNS no painel Tailscale; se persistir, use o comando privado indicado em Terminal como administrador.") from None
         # Do not log/return CLI output; it may contain a private login URL.
         current=self.inspect()
         if result.returncode or not current["private"]:
@@ -219,7 +219,13 @@ input,textarea,select,button,[contenteditable],img,svg,canvas,video,audio,iframe
 }
 """
 
+from .sandbox_runtime.browser_stream import gate
 def _capture_browser(session):
+    with gate.cv:
+        if gate.blind:return None
+        return _capture_visible(session)
+
+def _capture_visible(session):
     # Called by the same sync Playwright worker, never from the HTTP thread.
     from .operator_tools import _Browser
     backend=getattr(session,"_backend",None) or getattr(session,"_active",None)
@@ -277,6 +283,7 @@ class RemoteDashboard:
         self._net_checked=-1e20
         self.preview=None
         self.preview_generation=0
+        self.live=None
         self.server=None
         self.thread=None
         self.bridge=bridge
@@ -500,6 +507,7 @@ class RemoteDashboard:
             pass
 
     def _preview_metadata(self, rec):
+        if gate.blind:return None
         if (not rec.get("browser_preview") or not self.preview or
             self.clock()-self.preview[2]>=PREVIEW_TTL):
             return None
@@ -511,6 +519,17 @@ class RemoteDashboard:
         except StoreError:
             return None
         return {"id":operator_id,"version":version,"timestamp":t}
+
+    def stream(self,handler,body):
+        with self.lock:
+            rec,session=self.session(handler,True)
+            if not rec.get("browser_preview") or gate.blind or not isinstance(body.get("sdp"),str):
+                raise RemoteError("Ative a prévia e devolva o controle primeiro.")
+            if not self.live:
+                from .sandbox_runtime.live import Live
+                self.live=Live(self)
+        try:return self.live.offer(body["sdp"],session["digest"])
+        except Exception:raise RemoteError("WebRTC indisponível. Confira aiortc ou use a prévia.") from None
 
     def preview_image(self, handler):
         with self.lock:
@@ -549,7 +568,7 @@ class RemoteDashboard:
                           "can_submit_computer":_submit_allowed(policy,"computer")},
                 "jobs":jobs,"missions":missions,"operators":operators,"raw_screen":False,
                 "browser_preview_enabled":bool(rec.get("browser_preview")),
-                "browser_preview":self._preview_metadata(rec),"checked_at":now(),
+                "blind":gate.blind,"browser_preview":self._preview_metadata(rec),"checked_at":now(),
             }
 
     def submit(self, data, handler):
@@ -582,6 +601,10 @@ class RemoteDashboard:
             if set(data)!={"id","source","action"} or not isinstance(data.get("id"),str) or len(data["id"])>128:
                 raise RemoteError("Solicitação inválida.")
             source,id,action=data["source"],data["id"],data["action"]
+            if source=="privacy" and action in ("blind","return"):
+                gate.set(action=="blind")
+                self.clear_operator_preview()
+                return {"blind":gate.blind}
             if source=="queue" and action in _ALLOWED_QUEUE_ACTIONS:
                 auto=getattr(self.engine,"autonomy",None)
                 if auto is None:
@@ -597,6 +620,9 @@ class RemoteDashboard:
 
     def close(self):
         self.clear_operator_preview()
+        if self.live:
+            self.live.close()
+            self.live=None
         if self.server:
             self.server.shutdown()
             self.server.server_close()
@@ -730,6 +756,8 @@ class _Handler(BaseHTTPRequestHandler):
                 self._json(200,{"ok":True},f"{COOKIE_NAME}=; Max-Age=0; Path=/; Secure; HttpOnly; SameSite=Strict")
             elif path=="/api/mobile/submit":
                 self._json(200,{"ok":True,"job":self.dashboard.submit(body,self)})
+            elif path=="/api/mobile/live":
+                self._json(200,{"ok":True,**self.dashboard.stream(self,body)})
             elif path=="/api/mobile/control":
                 self._json(200,{"ok":True,"job":self.dashboard.control(body,self)})
             else:

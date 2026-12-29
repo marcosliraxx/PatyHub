@@ -22,7 +22,7 @@ import urllib.request
 from .store import protect, unprotect, StoreError
 
 REPOSITORY = "marcosliraxx/PatyHub"
-BRANCH = "ArcMod"
+BRANCH = "homologacao-3"
 API = "https://api.github.com/repos/" + REPOSITORY
 MANIFEST = "patyhub-release.json"
 APP_DIR = "PatyHubPremium"
@@ -84,7 +84,7 @@ def checked_path(path):
     if len(raw) >= 2 and raw[0] in {"patyhub", "web", "tests"}:
         # Constrain executable types to the source tree and static asset types.
         suffixes = {"patyhub": {".py"}, "tests": {".py"},
-                    "web": {".js", ".html", ".css", ".svg", ".png", ".jpg", ".jpeg", ".webp", ".ico", ".woff2"}}
+                    "web": {".js", ".html", ".css", ".svg", ".png", ".jpg", ".jpeg", ".webp", ".ico", ".woff2", ".json"}}
         if rel.suffix.lower() in suffixes[raw[0]]:
             return rel
     raise UpdateError("O manifesto contém arquivos fora da aplicação permitida.")

@@ -1,0 +1,12 @@
+# Windows instala as dependências do Estúdio e da chamada pelo assistente.
+reportlab>=4.2,<5
+openpyxl>=3.1,<4
+python-pptx>=1,<2
+imageio-ffmpeg>=0.5,<1
+aiortc>=1.10,<2
+playwright>=1.48
+pyee>=13,<14
+cryptography>=42
+websockets>=15,<17
+psycopg[binary,pool]>=3.2,<4
+sqlite-vec>=0.1.6

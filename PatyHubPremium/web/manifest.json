@@ -1,0 +1,1 @@
+{"id":"/","name":"PatyHub Premium","short_name":"PatyHub","display":"standalone","start_url":"/","theme_color":"#102032","background_color":"#0d1725","icons":[{"src":"/favicon.svg","sizes":"any","type":"image/svg+xml"}],"share_target":{"action":"/memory.html","method":"GET","params":{"text":"text","title":"title","url":"url"}}}

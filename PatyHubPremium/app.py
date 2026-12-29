@@ -15,7 +15,7 @@ import urllib.request
 import webbrowser
 
 ROOT=Path(__file__).resolve().parent
-VERSION="2.2.1"
+VERSION="3.0.1"
 def log(code, exc=None):
     # Deliberately no exception message, paths, URLs, API keys, prompts or tracebacks.
     line=f"{time.strftime('%Y-%m-%d %H:%M:%S')} | {VERSION} | {code}"
@@ -139,6 +139,8 @@ def main():
     args=parser.parse_args()
     log("PYTHON_OK_"+ ".".join(map(str,sys.version_info[:3])))
     required=["patyhub/store.py","patyhub/engine.py","patyhub/chat.py","patyhub/providers.py","patyhub/actions.py","patyhub/server.py","web/index.html","web/app.js","web/style.css","web/favicon.svg","patyhub/autonomy.py","patyhub/github_update.py","patyhub/github_apply.py","patyhub/ollama_inapp.py","patyhub/remote_dashboard.py","web/autonomy.js","web/update.js","web/ollama_inapp.js","web/remote-settings.js","web/remote.html","web/remote.css","web/remote.js"]
+    required.extend(["web/memory.html","web/manifest.json","web/hub.js","web/hub.css","web/avatar_stage.js",
+                     "patyhub/workbench.py","patyhub/core_harness/goals_daemon.py","patyhub/sentinel_security/sentinel_daemon.py"])
     missing=[x for x in required if not (ROOT/x).is_file()]
     if missing:
         log("ARQUIVOS_INCOMPLETOS")
@@ -170,10 +172,22 @@ def main():
         except StoreError:
             if not args.check and reopen(directory):return 0
             raise
-        engine=Engine(Store(directory))
+        service=os.getenv("PATY_PG_SERVICE")
+        if service and not args.check:
+            if not re.fullmatch(r"[a-zA-Z0-9_-]+",service):raise StoreError("Serviço PostgreSQL inválido.")
+            from patyhub.storage.database import PostgresStore
+            engine=Engine(PostgresStore(directory,"service="+service))
+        else:
+            engine=Engine(Store(directory))
         from patyhub.autonomy import AutonomyService
         engine.autonomy=AutonomyService(engine,autostart=not args.check)
+        from patyhub.core_harness.goals_daemon import Goals
+        engine.goals=Goals(engine)
         if not args.check:
+            from patyhub.core_harness.watchers import Watchers
+            engine.watchers=Watchers(engine)
+            engine.goals.thread.start()
+            engine.watchers.thread.start()
             from patyhub.remote_dashboard import RemoteDashboard
             remote=RemoteDashboard(engine,ROOT/"web")
             engine.remote_dashboard=remote
@@ -247,8 +261,13 @@ def main():
             server.server_close()
         if remote:remote.close()
         if engine:
+            if hasattr(engine,"goals"):
+                engine.goals.stop.set()
+                if engine.goals.thread.is_alive():engine.goals.thread.join(5)
+            if hasattr(engine,"watchers") and engine.watchers.thread.is_alive():engine.watchers.thread.join(3)
             if hasattr(engine,"autonomy"):engine.autonomy.shutdown()
             engine.shutdown()
+            if hasattr(engine.store,"pool"):engine.store.close()
         if nonce:
             rec=run_record(directory)
             if rec and rec.get("nonce")==nonce:

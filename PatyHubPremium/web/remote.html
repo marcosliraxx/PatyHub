@@ -28,9 +28,11 @@
 </form>
 <p class="muted" id="policyHint"></p>
 </section>
+<section class="panel"><button id="privacy">Pausar visão do operador</button><p>Use o teclado do computador local. O tempo limite continua ativo.</p></section>
 <section class="panel" id="previewPanel" hidden>
 <div class="section-head"><h2>Prévia do navegador isolado</h2><span id="previewTime" class="pill">Sem imagem</span></div>
 <p>Imagem opcional e temporária da página pública autorizada. Campos, mídias e páginas sensíveis são omitidos. Não é a área de trabalho do Windows.</p>
+<button id="stream">Assistir via WebRTC</button><video id="live" autoplay muted playsinline hidden></video>
 <img id="previewImage" alt="Prévia da atual página pública autorizada" hidden>
 <p class="muted" id="previewHint">Nenhuma prévia atual disponível.</p>
 </section>
