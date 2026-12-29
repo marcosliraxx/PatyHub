@@ -38,7 +38,8 @@ $desktop=Check 'Criar atalho na Área de Trabalho' 25 135
 $menu=Check 'Criar atalho no Menu Iniciar' 25 167
 $playwright=Check 'Instalar navegador IA (Playwright + Chromium; download maior)' 25 199
 $launch=Check 'Abrir Central assim que terminar' 25 231
-$ollama=Check 'Instalar e configurar Ollama (IA local; baixa o que faltar)' 25 263
+$ollama=Check 'Preparar IA local (Ollama: modelo ~1,3 GB + programa até 4 GB)' 25 263
+$ollama.Checked=$false
 $progress=New-Object Windows.Forms.ProgressBar;$progress.Location=New-Object Drawing.Point(25,297);$progress.Size=New-Object Drawing.Size(600,20)
 $box=New-Object Windows.Forms.TextBox;$box.Multiline=$true;$box.ReadOnly=$true;$box.ScrollBars='Vertical';$box.Location=New-Object Drawing.Point(25,328);$box.Size=New-Object Drawing.Size(600,137)
 $install=New-Object Windows.Forms.Button;$install.Text='Instalar agora';$install.Location=New-Object Drawing.Point(25,480);$install.Size=New-Object Drawing.Size(170,38)
@@ -53,30 +54,114 @@ function Status([string]$Message,[int]$Percent=0) {
     Add-Content -LiteralPath $script:log -Value ((Get-Date -Format 'yyyy-MM-dd HH:mm:ss')+' | '+$Message) -Encoding UTF8
     [Windows.Forms.Application]::DoEvents()
 }
+# Windows PowerShell native argument parsing can remove embedded double
+# quotes. Run isolated probes using fixed arguments, output files and a real
+# process timeout. No private paths or stdout are written into the install log.
+function Invoke-PythonProbe([string]$Exe,[string]$Code,[string[]]$Prefix=@(),[int]$Seconds=10) {
+    if(!$Exe -or !(Test-Path -LiteralPath $Exe -PathType Leaf) -or $Exe -match '\\WindowsApps\\'){return $null}
+    $stdout=Join-Path $script:data ('probe-'+[Guid]::NewGuid().ToString('N')+'.out')
+    $stderr=$stdout+'.err';$process=$null
+    try {
+        $arguments=@($Prefix)+@('-I','-X','utf8','-c',$Code)
+        $quoted=@($arguments | ForEach-Object {'"'+($_ -replace '"','\"')+'"'})
+        $process=Start-Process -FilePath $Exe -ArgumentList ($quoted -join ' ') -RedirectStandardOutput $stdout -RedirectStandardError $stderr -WindowStyle Hidden -PassThru
+        $watch=[Diagnostics.Stopwatch]::StartNew()
+        while(!$process.HasExited){
+            if($watch.Elapsed.TotalSeconds -ge $Seconds){
+                Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue
+                return $null
+            }
+            Start-Sleep -Milliseconds 100;[Windows.Forms.Application]::DoEvents();$process.Refresh()
+        }
+        $process.WaitForExit();$process.Refresh()
+        if($process.ExitCode -ne 0){return $null}
+        $lines=@()
+        if(Test-Path -LiteralPath $stdout){$lines=@([IO.File]::ReadAllLines($stdout,[Text.Encoding]::UTF8))}
+        return [pscustomobject]@{Lines=$lines}
+    }catch{return $null}
+    finally{
+        if($process -and !$process.HasExited){Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue}
+        foreach($file in @($stdout,$stderr)){Remove-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue}
+    }
+}
+function Get-RuntimeCandidates {
+    $result=@()
+    # Prefer the runtime used by the installed Central, rather than an old
+    # recovered default. Only extract a strictly validated directory name;
+    # never execute the previous launcher or accept arbitrary paths.
+    $marker=Join-Path $script:data 'runtime-current.txt'
+    $launcher=Join-Path $script:app 'Abrir_PatyHub.cmd'
+    if(Test-Path -LiteralPath $marker -PathType Leaf){
+        $name=(Get-Content -LiteralPath $marker -Raw -ErrorAction SilentlyContinue)
+        if($name -and $name.Trim() -match '^runtime(?:-[a-fA-F0-9]{32})?$'){$result+=@(Join-Path $script:data ($name.Trim()))}
+    }
+    if(Test-Path -LiteralPath $launcher -PathType Leaf){
+        $old=(Get-Content -LiteralPath $launcher -Raw -ErrorAction SilentlyContinue)
+        if($old -match 'PatyHubPremium\\(runtime(?:-[a-fA-F0-9]{32})?)\\Scripts\\python\.exe'){
+            $result+=@(Join-Path $script:data $Matches[1])
+        }
+    }
+    $result+=@($script:runtime)
+    $other=@(Get-ChildItem -LiteralPath $script:data -Directory -ErrorAction SilentlyContinue |
+        Where-Object {$_.Name -match '^runtime-[a-fA-F0-9]{32}$' -and !($_.Attributes -band [IO.FileAttributes]::ReparsePoint)} |
+        Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 12)
+    foreach($item in $other){$result+=@($item.FullName)}
+    return @($result | Select-Object -Unique)
+}
+function Find-ExistingRuntime {
+    foreach($runtime in @(Get-RuntimeCandidates)){
+        if(!(Test-Path -LiteralPath $runtime -PathType Container) -or ((Get-Item -LiteralPath $runtime).Attributes -band [IO.FileAttributes]::ReparsePoint)){continue}
+        $exe=Join-Path $runtime 'Scripts\python.exe'
+        $gui=Join-Path $runtime 'Scripts\pythonw.exe'
+        if(!(Test-Path -LiteralPath $gui -PathType Leaf)){continue}
+        $probe=Invoke-PythonProbe $exe 'import sys,sqlite3,venv; print(sys.executable); print(sys.prefix); print(sys.base_prefix); print(sys._base_executable); sys.exit(0 if sys.version_info >= (3,11) else 1)'
+        if($probe -and $probe.Lines.Count -eq 4 -and $probe.Lines[0] -ieq $exe -and $probe.Lines[1] -ieq $runtime -and $probe.Lines[1] -ine $probe.Lines[2]){
+            return [pscustomobject]@{Runtime=$runtime;Python=$exe;Base=$probe.Lines[3]}
+        }
+    }
+    return $null
+}
 function Find-Python {
     $candidates=@()
     $localPython=Join-Path $script:data 'python314\python.exe'
-    if(Test-Path -LiteralPath $localPython -PathType Leaf){$candidates+=@([pscustomobject]@{exe=$localPython;prefix=@()})}
-    $py=Get-Command py.exe -ErrorAction SilentlyContinue
-    if($py){$candidates+=@([pscustomobject]@{exe=$py.Source;prefix=@('-3')})}
-    foreach($base in @((Join-Path $env:LOCALAPPDATA 'Programs\Python'),$env:ProgramFiles)){
-        foreach($v in @('315','314','313','312','311')){
-            $exe=Join-Path $base "Python$v\python.exe"
-            if(Test-Path -LiteralPath $exe -PathType Leaf){$candidates+=@([pscustomobject]@{exe=$exe;prefix=@()})}
+    $candidates+=@([pscustomobject]@{Exe=$localPython;Prefix=@()})
+    # Recover the original base interpreter from our existing environment
+    # configuration if an old venv is damaged but Python itself still works.
+    foreach($runtime in @(Get-RuntimeCandidates)){
+        if(!(Test-Path -LiteralPath $runtime -PathType Container) -or ((Get-Item -LiteralPath $runtime).Attributes -band [IO.FileAttributes]::ReparsePoint)){continue}
+        $cfg=Join-Path $runtime 'pyvenv.cfg'
+        if(!(Test-Path -LiteralPath $cfg -PathType Leaf)){continue}
+        foreach($line in @(Get-Content -LiteralPath $cfg -ErrorAction SilentlyContinue)){
+            if($line -match '^\s*(home|executable)\s*=\s*(.+?)\s*$'){
+                $value=$Matches[2].Trim()
+                if([IO.Path]::IsPathRooted($value)){
+                    if($Matches[1] -eq 'home'){$value=Join-Path $value 'python.exe'}
+                    if([IO.Path]::GetFileName($value) -ieq 'python.exe'){$candidates+=@([pscustomobject]@{Exe=$value;Prefix=@()})}
+                }
+            }
         }
     }
+    foreach($base in @((Join-Path $env:LOCALAPPDATA 'Programs\Python'),$env:ProgramFiles,${env:ProgramFiles(x86)})){
+        if(!$base){continue}
+        foreach($v in @('315','314','313','312','311')){
+            $candidates+=@([pscustomobject]@{Exe=(Join-Path $base "Python$v\python.exe");Prefix=@()})
+        }
+    }
+    $py=Get-Command py.exe -ErrorAction SilentlyContinue
+    if($py){$candidates+=@([pscustomobject]@{Exe=$py.Source;Prefix=@('-3')})}
     $p=Get-Command python.exe -ErrorAction SilentlyContinue
-    if($p -and $p.Source -notmatch '\\WindowsApps\\'){$candidates+=@([pscustomobject]@{exe=$p.Source;prefix=@()})}
-    foreach($c in $candidates){
-        try{
-            $prefix=$c.prefix
-            $result=& $c.exe @prefix -c 'import sys; sys.version_info >= (3,11) and print(sys.executable)' 2>$null
-            if($LASTEXITCODE -eq 0 -and $result -and (Test-Path -LiteralPath ([string]$result[-1]) -PathType Leaf)){
-                return [string]$result[-1]
+    if($p){$candidates+=@([pscustomobject]@{Exe=$p.Source;Prefix=@()})}
+    $seen=@{}
+    foreach($candidate in $candidates){
+        if(!$candidate.Exe -or $seen.ContainsKey($candidate.Exe)){continue}
+        $seen[$candidate.Exe]=$true
+        $probe=Invoke-PythonProbe $candidate.Exe 'import sys,sqlite3,venv,ensurepip; print(sys._base_executable); sys.exit(0 if sys.version_info >= (3,11) else 1)' $candidate.Prefix
+        if($probe -and $probe.Lines.Count -eq 1){
+            $baseExe=[string]$probe.Lines[0]
+            if([IO.Path]::IsPathRooted($baseExe) -and (Test-Path -LiteralPath $baseExe -PathType Leaf) -and $baseExe -notmatch '\\WindowsApps\\'){
+                return $baseExe
             }
-            # PowerShell can return a single string instead of an array.
-            if($LASTEXITCODE -eq 0 -and $result -is [string] -and (Test-Path -LiteralPath $result -PathType Leaf)){return $result}
-        }catch{}
+        }
     }
     return $null
 }
@@ -90,21 +175,29 @@ function Run-Step([string]$Exe,[string[]]$Arguments,[string]$Name) {
 # Optional Ollama setup. Official docs: https://docs.ollama.com/windows
 # The official signed installer is not a PowerShell script and runs in this user's profile.
 function Find-OllamaApp {
+    $script:ollamaFoundUnverified=$false
     $bases=@((Join-Path $env:LOCALAPPDATA 'Programs\Ollama'),(Join-Path $env:LOCALAPPDATA 'Ollama'))
     if($env:ProgramFiles){$bases+=Join-Path $env:ProgramFiles 'Ollama'}
     foreach($base in $bases){
-        $candidate=Join-Path $base 'ollama app.exe'
-        if(Test-Path -LiteralPath $candidate -PathType Leaf){return $candidate}
+        foreach($name in @('ollama app.exe','ollama.exe')){
+            $candidate=Join-Path $base $name
+            if(Test-Path -LiteralPath $candidate -PathType Leaf){
+                $sig=Get-AuthenticodeSignature -LiteralPath $candidate
+                if($sig.Status -eq 'Valid' -and $sig.SignerCertificate -and $sig.SignerCertificate.Subject -match '(^|,\s*)O=Ollama Inc\.(,|$)'){return $candidate}
+                $script:ollamaFoundUnverified=$true
+            }
+        }
     }
     return $null
 }
 function Start-OllamaLocal([string]$AppExe) {
     # Scope bind address to the launched process, not persistent Windows settings.
-    $previous=$env:OLLAMA_HOST
+    $previous=$env:OLLAMA_HOST;$previousCloud=$env:OLLAMA_NO_CLOUD
     try {
-        $env:OLLAMA_HOST='127.0.0.1:11434'
-        Start-Process -FilePath $AppExe -ArgumentList @('--hide','--fast-startup') -WindowStyle Hidden
-    }finally{$env:OLLAMA_HOST=$previous}
+        $env:OLLAMA_HOST='127.0.0.1:11434';$env:OLLAMA_NO_CLOUD='1'
+        if([IO.Path]::GetFileName($AppExe) -ieq 'ollama.exe'){Start-Process -FilePath $AppExe -ArgumentList @('serve') -WindowStyle Hidden}
+        else{Start-Process -FilePath $AppExe -ArgumentList @('--hide','--fast-startup') -WindowStyle Hidden}
+    }finally{$env:OLLAMA_HOST=$previous;$env:OLLAMA_NO_CLOUD=$previousCloud}
 }
 function Invoke-OllamaHelper([string]$Venv,[string]$Mode,[int]$Seconds=60,[int]$Percent=95){
     if($Mode -notin @('--probe','--configure','--download')){throw 'Ação Ollama inválida.'}
@@ -113,7 +206,6 @@ function Invoke-OllamaHelper([string]$Venv,[string]$Mode,[int]$Seconds=60,[int]$
     $p=$null;$seen=0
     try {
         $p=Start-Process -FilePath $Venv -ArgumentList @('-X','utf8','-m','patyhub.ollama_setup',$Mode) -WorkingDirectory $script:app -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru -WindowStyle Hidden
-        $null=$p.Handle
         $watch=[Diagnostics.Stopwatch]::StartNew()
         do {
             if(Test-Path -LiteralPath $stdout){
@@ -133,7 +225,9 @@ function Invoke-OllamaHelper([string]$Venv,[string]$Mode,[int]$Seconds=60,[int]$
             [Windows.Forms.Application]::DoEvents()
             $p.Refresh()
         }while($true)
-        return $p.ExitCode
+        $p.WaitForExit();$p.Refresh()
+        if($null -eq $p.ExitCode){return 11}
+        return [int]$p.ExitCode
     }finally{
         if($p -and !$p.HasExited){Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue}
         foreach($file in @($stdout,$stderr)){Remove-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue}
@@ -187,13 +281,14 @@ function Get-OllamaSetup([string]$Target) {
         throw 'Assinatura digital do instalador Ollama não verificada.'
     }
 }
-function Install-OllamaLocal([string]$Venv){
+function Install-OllamaLocal([string]$Venv,[bool]$AllowDownload=$false){
     # The base Central is already committed. Failure here is explicitly nonfatal.
     try {
         Status 'Verificando se o Ollama local já está disponível...' 93
         $probe=Invoke-OllamaHelper $Venv '--probe' 15 93
         $binary=Find-OllamaApp
-        if($probe -eq 11 -and $binary){
+        if($probe -eq 11 -and !$binary -and $script:ollamaFoundUnverified){Status 'Ollama encontrado, mas executável não verificado. Abra o Ollama pelo Menu Iniciar e use a Central.' 98;return}
+        if($probe -eq 11 -and $binary -and $AllowDownload){
             Status 'Iniciando Ollama existente, sem novo download...' 94
             Start-OllamaLocal $binary
             $probe=Wait-OllamaLocal $Venv
@@ -206,7 +301,12 @@ function Install-OllamaLocal([string]$Venv){
             if($result -ne 0){throw 'O modelo local existente não respondeu ao teste.'}
             return
         }
-        # A caixa marcada na tela de instalação já é a autorização do download.
+        # A caixa opcional, desmarcada por padrão, é a única autorização
+        # de download. O instalador nunca faz um download grande não pedido.
+        if(!$AllowDownload){
+            Status 'Ollama opcional adiado. Prepare pela Central quando quiser.' 98
+            return
+        }
         $ram=$null
         try{$ram=(Get-CimInstance -ClassName Win32_ComputerSystem -OperationTimeoutSec 5).TotalPhysicalMemory}catch{}
         if($ram -and $ram -lt 4GB){throw 'Memória inferior a 4 GB; preparação local adiada para não sobrecarregar o Windows.'}
@@ -214,14 +314,14 @@ function Install-OllamaLocal([string]$Venv){
             $drive=[IO.DriveInfo]::new([IO.Path]::GetPathRoot($script:data))
             if($drive.AvailableFreeSpace -lt 8GB){throw 'Espaço insuficiente para instalar o Ollama; reserve 8 GB.'}
             $download=Join-Path $script:data ('OllamaSetup-'+[Guid]::NewGuid().ToString('N')+'.exe')
-            $previous=$env:OLLAMA_HOST
+            $previous=$env:OLLAMA_HOST;$previousCloud=$env:OLLAMA_NO_CLOUD
             $proc=$null
             try {
                 [Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12
                 Status 'Ollama: baixando instalador oficial e verificando assinatura...' 94
                 Get-OllamaSetup $download
                 Status 'Ollama: assinatura digital verificada. Instalando no teu perfil...' 95
-                $env:OLLAMA_HOST='127.0.0.1:11434'
+                $env:OLLAMA_HOST='127.0.0.1:11434';$env:OLLAMA_NO_CLOUD='1'
                 $proc=Start-Process -FilePath $download -ArgumentList @('/VERYSILENT','/NORESTART','/SUPPRESSMSGBOXES') -PassThru -WindowStyle Hidden
                 $watch=[Diagnostics.Stopwatch]::StartNew()
                 while(!$proc.HasExited){
@@ -230,7 +330,7 @@ function Install-OllamaLocal([string]$Venv){
                 }
                 if($proc.ExitCode -ne 0){throw 'Instalação opcional do Ollama falhou.'}
             }finally{
-                $env:OLLAMA_HOST=$previous
+                $env:OLLAMA_HOST=$previous;$env:OLLAMA_NO_CLOUD=$previousCloud
                 Remove-Item -LiteralPath $download -Force -ErrorAction SilentlyContinue
             }
             $probe=Wait-OllamaLocal $Venv
@@ -267,18 +367,20 @@ $install.Add_Click({
     $stage=$null;$backup=$null;$committed=$false;$success=$false
     try{
         Status 'Verificando pacote e ambiente...' 5
-        foreach($item in @('app.py','patyhub\engine.py','patyhub\server.py','web\index.html','web\app.js','Iniciar.cmd')){
+        foreach($item in @('app.py','patyhub\engine.py','patyhub\server.py','web\index.html','web\app.js','web\ollama_inapp.js','patyhub\ollama_inapp.py','Iniciar.cmd')){
             if(!(Test-Path -LiteralPath (Join-Path $PSScriptRoot $item) -PathType Leaf)){throw 'Pacote incompleto: extraia todo o ZIP.'}
         }
-        # Atualização: reaproveita o ambiente que já funciona.
-        $python=$null
-        $current=Join-Path $script:runtime 'Scripts\python.exe'
-        if(Test-Path -LiteralPath $current -PathType Leaf){
-            try{& $current -c 'import sys,sqlite3; sys.exit(0 if sys.version_info >= (3,11) else 1)' 2>$null; if($LASTEXITCODE -eq 0){$python=$current}}catch{}
+        Status 'Procurando ambiente Python já instalado...' 8
+        $existing=Find-ExistingRuntime
+        $python=$null;$venv=$null
+        if($existing){
+            $script:runtime=$existing.Runtime;$venv=$existing.Python
+            Status 'Ambiente existente encontrado. Reaproveitando Python e dependências...' 28
+        }else{
+            $python=Find-Python
         }
-        if(!$python){$python=Find-Python}
-        if(!$python){
-            Status 'Python ausente. Baixando instalador oficial verificado...' 12
+        if(!$venv -and !$python){
+            Status 'Nenhum Python compatível respondeu aos testes locais. Baixando instalador oficial verificado...' 12
             # Release SHA-256 published at https://www.python.org/downloads/release/python-31411/
             $arch=$env:PROCESSOR_ARCHITEW6432
             if(!$arch){$arch=$env:PROCESSOR_ARCHITECTURE}
@@ -299,31 +401,40 @@ $install.Add_Click({
                 Status 'Integridade e assinatura do Python verificadas. Instalando no perfil atual...' 20
                 Run-Step $download @('/quiet','InstallAllUsers=0','Include_launcher=0','Include_pip=1','Include_test=0','PrependPath=0',('TargetDir='+$pythonHome)) 'Instalação Python'
                 $python=Join-Path $pythonHome 'python.exe'
-                if(!(Test-Path -LiteralPath $python -PathType Leaf)){throw 'Python não localizado após instalação.'}
+                if(!(Invoke-PythonProbe $python 'import sys,sqlite3,venv,ensurepip; sys.exit(0 if sys.version_info >= (3,11) else 1)')){throw 'Python instalado, mas não respondeu ao teste local.'}
             } finally {if(Test-Path -LiteralPath $download){Remove-Item -LiteralPath $download -Force -ErrorAction SilentlyContinue}}
         }
-        Status 'Python compatível localizado. Preparando ambiente isolado...' 28
-        $venv=Join-Path $script:runtime 'Scripts\python.exe'
-        $valid=$false
-        if(Test-Path -LiteralPath $venv){
-            try{& $venv -c 'import sys,sqlite3; sys.exit(0 if sys.version_info >= (3,11) else 1)' 2>$null; $valid=$LASTEXITCODE -eq 0}catch{}
-        }
-        if(!$valid){
+        if(!$venv){
+            Status 'Python compatível localizado. Preparando ambiente isolado...' 28
+            # Never replace/move an existing environment. A broken one is
+            # retained so the current installation can still be inspected.
             if(Test-Path -LiteralPath $script:runtime){$script:runtime=Join-Path $script:data ('runtime-'+[Guid]::NewGuid().ToString('N'))}
-            Run-Step $python @('-m','venv',$script:runtime) 'Ambiente Python'
             $venv=Join-Path $script:runtime 'Scripts\python.exe'
+            Run-Step $python @('-m','venv',$script:runtime) 'Ambiente Python'
+            if(!(Invoke-PythonProbe $venv 'import sys,sqlite3,venv; sys.exit(0 if sys.version_info >= (3,11) else 1)')){throw 'Novo ambiente Python não respondeu ao teste.'}
         }
         if($playwright.Checked){
-            Status 'Instalando Playwright e Chromium. Aguarde o download...' 45
             $env:PLAYWRIGHT_BROWSERS_PATH=$script:browser
-            Run-Step $venv @('-m','pip','--isolated','install','--index-url','https://pypi.org/simple','playwright') 'Playwright'
-            Run-Step $venv @('-m','playwright','install','chromium') 'Chromium'
+            # Required by the current browser operator. Do not reinstall a
+            # package that already exposes the necessary API.
+            $package=Invoke-PythonProbe $venv "from playwright.sync_api import BrowserContext; assert hasattr(BrowserContext,'route_web_socket')"
+            if(!$package){
+                Status 'Componente Playwright ausente ou incompatível. Instalando...' 43
+                Run-Step $venv @('-m','pip','--isolated','install','--index-url','https://pypi.org/simple','--upgrade','playwright') 'Playwright'
+            }else{Status 'Playwright já instalado e compatível. Reaproveitando...' 43}
+            $chromium=Invoke-PythonProbe $venv 'from playwright.sync_api import sync_playwright; p=sync_playwright().start(); b=p.chromium.launch(headless=True,timeout=12000); b.close(); p.stop()' @() 25
+            if(!$chromium){
+                Status 'Chromium ausente ou não respondeu. Preparando componente...' 45
+                Run-Step $venv @('-m','playwright','install','chromium') 'Chromium'
+            }else{Status 'Chromium existente verificado. Nenhum novo download necessário.' 45}
         }
-        Status 'Preparando controle de janelas compatíveis...' 59
-        # Não usar 2>$null aqui: no PowerShell 5.1 o erro do Python vira exceção e pulava a instalação.
-        & $venv -c 'import importlib.util,sys; sys.exit(0 if importlib.util.find_spec(''pywinauto'') else 1)'
-        if($LASTEXITCODE -ne 0){Run-Step $venv @('-m','pip','--isolated','install','--index-url','https://pypi.org/simple','pywinauto') 'Automação de janelas (pywinauto)'}
-        Run-Step $venv @('-c','import pywinauto') 'Verificação do pywinauto'
+        try {
+            $automation=Invoke-PythonProbe $venv 'import pywinauto,win32com.client'
+            if(!$automation){
+                Status 'Preparando controle de janelas compatíveis...' 59
+                Run-Step $venv @('-m','pip','--isolated','install','--index-url','https://pypi.org/simple','pywinauto') 'Automação de janelas'
+            }else{Status 'Controle de janelas existente. Reaproveitando...' 59}
+        } catch {Status 'Controle extra de janelas indisponível; a Central seguirá instalada.' 62}
         $pythonw=Join-Path $script:runtime 'Scripts\pythonw.exe'
         if(!(Test-Path -LiteralPath $pythonw -PathType Leaf)){throw 'Python sem suporte a inicialização gráfica. Reinstale Python oficial.'}
         Status 'Encerrando a Central anterior, se estiver aberta...' 66
@@ -361,7 +472,8 @@ $install.Add_Click({
             Create-Shortcut ([Environment]::GetFolderPath('Programs')) 'PatyHub Premium' $pythonw $entryArgs
             Create-Shortcut ([Environment]::GetFolderPath('Programs')) 'Encerrar PatyHub Premium' $pythonw ($entryArgs+' --stop')
         }
-        if($ollama.Checked){Install-OllamaLocal $venv}
+        Install-OllamaLocal $venv $ollama.Checked
+        Set-Content -LiteralPath (Join-Path $script:data 'runtime-current.txt') -Value $runtimeName -Encoding ASCII
         Status 'Instalação concluída. Central verificada localmente.' 100
         if($launch.Checked){Start-Process -FilePath $pythonw -ArgumentList $entryArgs}
         $script:exitCode=0

@@ -8,7 +8,11 @@
   <title>PatyHub Premium · Empresa Digital</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
   <link rel="stylesheet" href="/style.css">
+  <script src="/ollama_inapp.js" defer></script>
   <script src="/app.js" defer></script>
+  <script src="/autonomy.js" defer></script>
+  <script src="/update.js" defer></script>
+  <script src="/remote-settings.js" defer></script>
 </head>
 <body>
   <div id="shell" class="shell">
@@ -34,14 +38,14 @@
         </div>
         <div class="topbar-actions">
           <span id="realtimeStatus" class="realtime-status" hidden></span><span class="health-pill" id="health"><span class="pulse"></span> Sincronizando</span>
-          <button class="iconbutton" id="refreshButton" title="Recarregar informações" aria-label="Recarregar informações"></button>
+          <button class="iconbutton" id="refreshButton" title="Atualizar sistema" aria-label="Atualizar sistema"></button>
           <button class="primary compact" data-action="mission-new" id="quickMission"></button>
         </div>
       </header>
       <main id="content" tabindex="-1" aria-live="off">
         <div class="loading"><span class="spinner"></span> Carregando tua empresa digital...</div>
       </main>
-      <footer class="footer"><span>PatyHub Premium</span><span>Ambiente local · Controle por missão</span></footer>
+      <footer class="footer"><span>PatyHub Premium · v2.2.0</span><span>Empresa digital · Controle por missão</span></footer>
     </div>
   </div>
   <audio id="realtimeAudio" autoplay playsinline hidden></audio>

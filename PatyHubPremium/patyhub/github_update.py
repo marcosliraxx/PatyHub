@@ -1,0 +1,451 @@
+"""Private, explicitly approved GitHub releases; no shell, redirects or ZIP extraction."""
+from __future__ import annotations
+
+import ast
+import base64
+from concurrent.futures import ThreadPoolExecutor
+import hashlib
+import json
+import os
+from pathlib import Path, PurePosixPath
+import re
+import secrets
+import shutil
+import subprocess
+import sys
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+from .store import protect, unprotect, StoreError
+
+REPOSITORY = "marcosliraxx/PatyHub"
+BRANCH = "ArcMod"
+API = "https://api.github.com/repos/" + REPOSITORY
+MANIFEST = "patyhub-release.json"
+APP_DIR = "PatyHubPremium"
+MAX_FILE = 3_000_000
+MAX_TOTAL = 40_000_000
+MAX_FILES = 1000
+HEX40 = re.compile(r"[0-9a-f]{40}\Z")
+HEX64 = re.compile(r"[0-9a-f]{64}\Z")
+VERSION_RE = re.compile(r"(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\Z")
+TOKEN_RE = re.compile(r"github_pat_[A-Za-z0-9_]{20,240}\Z")
+REQUIRED = {"app.py", "patyhub/__init__.py", "patyhub/store.py", "patyhub/engine.py",
+            "patyhub/server.py", "patyhub/github_update.py", "patyhub/github_apply.py",
+            "web/index.html", "web/app.js", "web/update.js", "web/style.css", "web/favicon.svg"}
+ALLOWED_ROOT_FILES = {"app.py", "Instalador.ps1", "INSTALAR.cmd", "Iniciar.cmd", "Iniciar.ps1",
+                      "Diagnostico.cmd", "Testar.cmd", "Instalar_Navegador_IA.cmd", "COMECE_AQUI.txt",
+                      "LEIA-ME.txt", "NOVIDADES.txt", "VALIDACAO.txt"}
+STATE_FILE = "github-update-status.json"
+
+
+class UpdateError(ValueError):
+    """Sanitized message safe for the local UI."""
+
+
+def version_tuple(value):
+    match = VERSION_RE.fullmatch(value) if isinstance(value, str) else None
+    if not match:
+        raise UpdateError("Versão publicada inválida; informe uma versão X.Y.Z.")
+    return tuple(map(int, match.groups()))
+
+
+def read_version(root):
+    try:
+        program = ast.parse((Path(root) / "app.py").read_text(encoding="utf-8-sig"))
+        versions = [node.value.value for node in program.body if isinstance(node, ast.Assign)
+                    and any(isinstance(t, ast.Name) and t.id == "VERSION" for t in node.targets)
+                    and isinstance(node.value, ast.Constant)]
+        if len(versions) != 1:
+            raise ValueError()
+        version_tuple(versions[0])
+        return versions[0]
+    except (OSError, SyntaxError, ValueError, TypeError):
+        raise UpdateError("Não foi possível confirmar a versão local do PatyHub.") from None
+
+
+def checked_path(path):
+    # Strict portable relative paths; no Windows ADS, device names, traversal,
+    # trailing dot/space, hidden directories, or names colliding on Windows.
+    if not isinstance(path, str) or len(path) > 220 or "\\" in path:
+        raise UpdateError("O manifesto contém um caminho inválido.")
+    raw = path.split("/")
+    if any(not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,79}", p) or p.endswith(".") or
+           p.split(".")[0].upper() in {"CON", "PRN", "AUX", "NUL",
+             *("COM"+str(i) for i in range(1, 10)), *("LPT"+str(i) for i in range(1, 10))}
+           or p.lower() == "__pycache__" for p in raw):
+        raise UpdateError("O manifesto contém um caminho inválido.")
+    rel = PurePosixPath(path)
+    if len(raw) == 1 and path in ALLOWED_ROOT_FILES:
+        return rel
+    if len(raw) >= 2 and raw[0] in {"patyhub", "web", "tests"}:
+        # Constrain executable types to the source tree and static asset types.
+        suffixes = {"patyhub": {".py"}, "tests": {".py"},
+                    "web": {".js", ".html", ".css", ".svg", ".png", ".jpg", ".jpeg", ".webp", ".ico", ".woff2"}}
+        if rel.suffix.lower() in suffixes[raw[0]]:
+            return rel
+    raise UpdateError("O manifesto contém arquivos fora da aplicação permitida.")
+
+
+def parse_manifest(data):
+    try:
+        obj = json.loads(data, object_pairs_hook=_unique_pairs)
+    except (ValueError, TypeError, UnicodeError):
+        raise UpdateError("Manifesto de atualização inválido.") from None
+    if not isinstance(obj, dict) or obj.get("format") != 1 or type(obj.get("format")) is not int:
+        raise UpdateError("Formato de manifesto não suportado.")
+    version = obj.get("version")
+    version_tuple(version)
+    files = obj.get("files")
+    if not isinstance(files, dict) or not REQUIRED <= files.keys() or len(files) > MAX_FILES:
+        raise UpdateError("O manifesto está incompleto ou contém arquivos em excesso.")
+    seen = set()
+    for path, digest in files.items():
+        checked_path(path)
+        if not isinstance(digest, str) or not HEX64.fullmatch(digest) or path.casefold() in seen:
+            raise UpdateError("O manifesto contém arquivos ou hashes inválidos.")
+        seen.add(path.casefold())
+    # Reject file-vs-directory conflicts, including differently cased parents.
+    ancestors = set()
+    spellings = {}
+    for path in files:
+        parts = path.split("/")
+        for i in range(1, len(parts)+1):
+            name = "/".join(parts[:i])
+            key = name.casefold()
+            if key in spellings and spellings[key] != name:
+                raise UpdateError("O manifesto contém nomes conflitantes.")
+            spellings[key] = name
+            if i < len(parts):
+                ancestors.add(key)
+    if seen & ancestors:
+        raise UpdateError("O manifesto contém nomes conflitantes.")
+    return {"version": version, "files": files}
+
+
+def _unique_pairs(items):
+    result = {}
+    for key, value in items:
+        if key in result:
+            raise ValueError("duplicate")
+        result[key] = value
+    return result
+
+
+def atomic_json(path, obj):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + "." + secrets.token_hex(8) + ".tmp")
+    with tmp.open("x", encoding="utf-8") as f:
+        json.dump(obj, f, ensure_ascii=False, separators=(",", ":"))
+        f.flush()
+        os.fsync(f.fileno())
+    try:
+        os.chmod(tmp, 0o600)
+    except OSError:
+        pass
+    os.replace(tmp, path)
+
+
+def read_json(path, default=None):
+    try:
+        path = Path(path)
+        if path.stat().st_size > 65536:
+            return default
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (ValueError, OSError):
+        return default
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+class GitHubClient:
+    def __init__(self, token):
+        if not isinstance(token, str) or not TOKEN_RE.fullmatch(token):
+            raise UpdateError("Use um token GitHub fine-grained válido, com leitura de Contents neste repositório.")
+        self._token = token
+        self._opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
+
+    def _get(self, endpoint, *, allow_missing=False, max_bytes=5_000_000):
+        # Endpoint comes exclusively from fixed literals or validated paths.
+        # Never forward the Authorization header to a redirect or other host.
+        url = API + endpoint
+        request = urllib.request.Request(url, headers={"Authorization": "Bearer " + self._token,
+                  "Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28",
+                  "User-Agent": "PatyHubPremium-Updater"})
+        try:
+            with self._opener.open(request, timeout=20) as response:
+                if response.status != 200 or response.geturl() != url:
+                    raise UpdateError("Resposta inesperada do GitHub.")
+                raw = response.read(max_bytes + 1)
+                if len(raw) > max_bytes:
+                    raise UpdateError("Resposta do GitHub excede o limite permitido.")
+                return json.loads(raw)
+        except urllib.error.HTTPError as e:
+            if allow_missing and e.code == 404:
+                return None
+            if e.code in {401, 403, 404}:
+                raise UpdateError("O GitHub não autorizou o acesso. Confira o token e o repositório privado.") from None
+            if e.code == 429:
+                raise UpdateError("O limite temporário do GitHub foi atingido. Tente mais tarde.") from None
+            raise UpdateError("O GitHub não retornou a versão solicitada.") from None
+        except (OSError, ValueError, UnicodeError) as e:
+            if isinstance(e, UpdateError):
+                raise
+            raise UpdateError("Falha de conexão ou resposta inválida do GitHub.") from None
+
+    def commit(self):
+        result = self._get("/git/ref/heads/" + BRANCH, max_bytes=100_000)
+        obj = result.get("object") if isinstance(result, dict) else None
+        if (not isinstance(obj, dict) or obj.get("type") != "commit" or
+            not isinstance(obj.get("sha"), str) or not HEX40.fullmatch(obj["sha"])):
+            raise UpdateError("Não foi possível fixar o commit da versão.")
+        return obj["sha"]
+
+    def content(self, path, commit, missing=False):
+        if not HEX40.fullmatch(commit):
+            raise UpdateError("Commit inválido.")
+        if path != MANIFEST:
+            if not path.startswith(APP_DIR + "/"):
+                raise UpdateError("Caminho inválido.")
+            checked_path(path[len(APP_DIR)+1:])
+        endpoint = "/contents/" + urllib.parse.quote(path, safe="/") + "?ref=" + commit
+        obj = self._get(endpoint, allow_missing=missing, max_bytes=4*MAX_FILE//3+120000)
+        if obj is None and missing:
+            return None
+        if not isinstance(obj, dict) or obj.get("type") != "file" or obj.get("path") != path or obj.get("encoding") != "base64":
+            raise UpdateError("O GitHub retornou um arquivo inválido.")
+        if type(obj.get("size")) is not int or not 0 <= obj["size"] <= MAX_FILE:
+            raise UpdateError("O arquivo publicado excede o limite permitido.")
+        try:
+            b = base64.b64decode("".join(obj["content"].split()), validate=True)
+        except (TypeError, ValueError, KeyError, AttributeError):
+            raise UpdateError("Conteúdo publicado inválido.") from None
+        if len(b) != obj["size"]:
+            raise UpdateError("Tamanho publicado não confere.")
+        return b
+
+
+def busy_engine(engine):
+    if any(bool(getattr(engine, n, None)) for n in ("active", "action_busy", "closing", "_test_workers")):
+        return True
+    if any(bool(getattr(getattr(engine, name, None), "active", None)) for name in ("chat", "operator")):
+        return True
+    voice = getattr(getattr(engine, "realtime", None), "_active", None)
+    if isinstance(voice, dict) and voice.get("deadline", float("inf")) > time.monotonic():
+        return True
+    ollama = getattr(getattr(engine, "ollama", None), "job", None)
+    if isinstance(ollama, dict) and ollama.get("status") == "running":
+        return True
+    return False
+
+
+def hidden_flags():
+    return getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
+
+
+def installed_root_ok(root, directory=None):
+    if os.name != "nt" or not os.environ.get("LOCALAPPDATA"):
+        return False
+    expected = Path(os.environ["LOCALAPPDATA"]) / "Programs" / "PatyHubPremium"
+    return (Path(root).resolve() == expected.resolve() and not expected.is_symlink() and
+            (directory is None or Path(directory).resolve() == (Path(os.environ["LOCALAPPDATA"]) / "PatyHubPremium").resolve()))
+
+
+class GitHubUpdater:
+    def __init__(self, engine, root, port=0, client_class=GitHubClient, busy_extra=lambda: False):
+        self.engine, self.root, self.port = engine, Path(root).resolve(), int(port)
+        self.directory = Path(engine.store.directory).resolve()
+        self.secret_path = self.directory / "github-update.dpapi.json"
+        self.client_class, self.busy_extra = client_class, busy_extra
+        self.lock = threading.RLock()
+        self.pending = None
+        self.active = False
+
+    def _token(self):
+        record = read_json(self.secret_path, {})
+        encrypted = record.get("token_enc") if isinstance(record, dict) else None
+        if not encrypted:
+            raise UpdateError("Conecte o GitHub uma vez para consultar o repositório privado.")
+        try:
+            return unprotect(encrypted)
+        except (StoreError, OSError, ValueError, TypeError):
+            raise UpdateError("Não foi possível ler a credencial protegida deste usuário. Reconecte o GitHub.") from None
+
+    def state(self):
+        with self.lock:
+            profile = read_json(self.secret_path, {})
+            saved = read_json(self.directory / STATE_FILE, {})
+            if not isinstance(saved, dict):
+                saved = {}
+            return {"version": read_version(self.root), "repository": REPOSITORY, "branch": BRANCH,
+                    "configured": bool(isinstance(profile, dict) and profile.get("token_enc")),
+                    "available_on_windows": installed_root_ok(self.root, self.directory), "active": self.active,
+                    "status": {k: saved[k] for k in ("phase", "message", "version", "commit", "progress") if k in saved}}
+
+    def _set(self, phase, message, **kw):
+        atomic_json(self.directory / STATE_FILE, {"phase": phase, "message": message, **kw})
+
+    def configure(self, data):
+        if not isinstance(data, dict):
+            raise UpdateError("Configuração inválida.")
+        token = data.get("token")
+        with self.lock:
+            if self.active:
+                raise UpdateError("Há uma atualização em andamento.")
+            self.pending = None
+            if data.get("remove") is True:
+                try:
+                    self.secret_path.unlink()
+                except FileNotFoundError:
+                    pass
+                return self.state()
+            if os.name != "nt":
+                raise UpdateError("A credencial persistente requer o DPAPI do Windows.")
+            client = self.client_class(token)
+            client.commit()  # Read access proven before storing.
+            try:
+                atomic_json(self.secret_path, {"token_enc": protect(token)})
+            except (StoreError, OSError):
+                raise UpdateError("Não foi possível salvar o token com proteção do Windows.") from None
+            return self.state()
+
+    def check(self):
+        # Do not trust a moving branch between manifest and downloads.
+        with self.lock:
+            if self.active:
+                raise UpdateError("Já existe uma atualização em andamento.")
+            self.pending = None
+            client = self.client_class(self._token())
+            commit = client.commit()
+            raw = client.content(MANIFEST, commit, missing=True)
+            if raw is None:
+                return {"available": False, "version": read_version(self.root), "message": "Ainda não há uma versão publicada no canal de atualizações."}
+            release = parse_manifest(raw)
+            version = release["version"]
+            current = read_version(self.root)
+            if version_tuple(version) <= version_tuple(current):
+                return {"available": False, "version": current, "message": "Nenhuma versão publicada mais recente."}
+            challenge = secrets.token_urlsafe(24)
+            self.pending = {"release": release, "commit": commit, "challenge": challenge,
+                            "expires": time.monotonic() + 600}
+            return {"available": True, "version": current, "target": version, "commit": commit,
+                    "files": len(release["files"]), "challenge": challenge,
+                    "url": "https://github.com/" + REPOSITORY + "/commit/" + commit}
+
+    def install(self, data):
+        with self.lock:
+            if self.active:
+                raise UpdateError("Já existe uma atualização em andamento.")
+            if not installed_root_ok(self.root, self.directory):
+                raise UpdateError("A atualização automática requer a Central instalada pelo instalador oficial no Windows.")
+            pending = self.pending
+            if (not pending or pending["expires"] < time.monotonic() or not isinstance(data, dict)
+                or data.get("challenge") != pending["challenge"] or data.get("commit") != pending["commit"]
+                or data.get("version") != pending["release"]["version"]):
+                raise UpdateError("Consulte e confirme novamente esta versão específica.")
+            with self.engine.lock:
+                if busy_engine(self.engine) or self.busy_extra():
+                    raise UpdateError("Há atividades em andamento. Aguarde a conclusão para atualizar.")
+            client = self.client_class(self._token())
+            self.active = True
+            self.pending = None
+            self._set("download", "Preparando atualização...", version=pending["release"]["version"],
+                      commit=pending["commit"], progress=0)
+            threading.Thread(target=self._prepare, args=(client, pending), daemon=True).start()
+            return {"started": True}
+
+    def _prepare(self, client, pending):
+        version, commit = pending["release"]["version"], pending["commit"]
+        files = pending["release"]["files"]
+        stage = self.root.parent / ("PatyHub-update-stage-" + secrets.token_hex(16))
+        worker = self.root.parent / ("PatyHub-update-worker-" + secrets.token_hex(16) + ".py")
+        handed_off = False
+        try:
+            stage.mkdir(mode=0o700)
+            total_lock = threading.Lock()
+            total = 0
+            def fetch(item):
+                nonlocal total
+                rel,digest = item
+                blob = client.content(APP_DIR + "/" + rel, commit)
+                if len(blob) > MAX_FILE or hashlib.sha256(blob).hexdigest() != digest:
+                    raise UpdateError("O hash de um arquivo publicado não confere.")
+                with total_lock:
+                    total += len(blob)
+                    if total > MAX_TOTAL:
+                        raise UpdateError("A atualização excede o limite de tamanho permitido.")
+                target = stage.joinpath(*checked_path(rel).parts)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                with target.open("xb") as stream:
+                    stream.write(blob)
+                return len(blob)
+            count = 0
+            work = list(files.items())
+            with ThreadPoolExecutor(max_workers=4) as pool:
+                # At most four outstanding requests. A failed hash or size
+                # bound does not queue the rest of an invalid release.
+                for offset in range(0, len(work), 4):
+                    for size in pool.map(fetch, work[offset:offset+4]):
+                        count += 1
+                        self._set("download", "Baixando e conferindo arquivos...", version=version, commit=commit,
+                                  progress=int(count/len(files)*80))
+            if read_version(stage) != version:
+                raise UpdateError("A versão no código não confere com o manifesto.")
+            # Keep the installed runtime and the generated launch/test shortcuts.
+            # This updater only handles source releases compatible with the installed runtime.
+            for name in ("Abrir_PatyHub.cmd", "Iniciar.cmd", "Diagnostico.cmd", "Testar.cmd"):
+                old = self.root / name
+                if old.is_file() and not old.is_symlink():
+                    shutil.copyfile(old, stage / name)
+            # The worker runs a trusted copy of the currently installed code, outside
+            # the directory being replaced. It does preflight and rollback itself.
+            shutil.copyfile(Path(__file__).with_name("github_apply.py"), worker)
+            with self.engine.lock:
+                if busy_engine(self.engine) or self.busy_extra():
+                    raise UpdateError("Uma atividade começou durante o download. Termine-a e tente novamente.")
+                record = read_json(self.directory / "running.json", {})
+                if not isinstance(record, dict) or not re.fullmatch(r"[0-9a-f]{32}", str(record.get("nonce", ""))):
+                    raise UpdateError("A sessão local não pôde ser confirmada; reinicie a Central.")
+                self.engine.closing = True
+                self._set("handoff", "Arquivos verificados. Preparando reinício...", version=version, commit=commit, progress=85)
+                try:
+                    process = subprocess.Popen([sys.executable, str(worker), "--app", str(self.root), "--stage", str(stage),
+                                      "--data", str(self.directory), "--nonce", record["nonce"], "--version", version,
+                                      "--commit", commit, "--port", str(self.port)], cwd=str(self.root.parent),
+                                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                      close_fds=True, creationflags=hidden_flags())
+                except OSError:
+                    self.engine.closing = False
+                    raise UpdateError("Não foi possível iniciar o atualizador do Windows.") from None
+                handed_off = True
+            # The old Central must release the closing gate if the detached
+            # worker fails preflight or cannot stop it. On success this daemon
+            # naturally exits with the old Central.
+            code = process.wait()
+            if code != 0:
+                with self.engine.lock:
+                    self.engine.closing = False
+                with self.lock:
+                    self.active = False
+                result = read_json(self.directory / STATE_FILE, {})
+                if not isinstance(result, dict) or result.get("phase") != "failed":
+                    self._set("failed", "O atualizador não conseguiu concluir. Confira a instalação anterior.", version=version, commit=commit, progress=0)
+        except Exception as exc:
+            with self.engine.lock:
+                if not handed_off:
+                    self.engine.closing = False
+            message = str(exc) if isinstance(exc, UpdateError) else "Não foi possível preparar a atualização. A instalação anterior foi preservada."
+            self._set("failed", message, version=version, commit=commit, progress=0)
+        finally:
+            if not handed_off:
+                shutil.rmtree(stage, ignore_errors=True)
+                try: worker.unlink()
+                except OSError: pass
+                with self.lock: self.active = False

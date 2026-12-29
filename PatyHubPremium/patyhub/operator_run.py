@@ -113,6 +113,7 @@ class OperatorService:
             self._finish(id,"timeout","Prazo de operação encerrado. A ação anterior pode ter sido concluída; confira a janela.")
         timer=threading.Timer(max_seconds,timeout);timer.daemon=True
         def work():
+            remote=getattr(self.engine,"remote_dashboard",None)
             try:
                 computer_gate()
                 self._event(id,"Abrindo área isolada autorizada.")
@@ -122,6 +123,7 @@ class OperatorService:
                 else:factory=self.factory
                 with factory(r["scope"],cancel=cancel) as session:
                     observation=session.observe();history=[]
+                    if remote:remote.publish_operator_preview(id,session)
                     self._event(id,"Área aberta e observação recebida da interface.")
                     if computer and r["scope"].get("allow_apps"):
                         from .local_calculator import parse_calculator_task,run_calculator_task
@@ -203,17 +205,20 @@ class OperatorService:
                         self._event(id,f"Etapa {index+1}: executando ação {kind} na área autorizada.")
                         computer_gate()
                         if cancel.is_set():break
+                        if remote:remote.clear_operator_preview(id)
                         outcome=session.act(action)
                         history.append({"action":kind,"ok":bool(outcome.get("ok"))})
                         if outcome.get("ok"):self._event(id,f"Etapa {index+1}: interface retornou confirmação da ação {kind}.")
                         if not outcome.get("ok"):raise ChatError("A ação não pôde ser confirmada; operação interrompida.")
                         observation=outcome.get("observation") or session.observe()
+                        if remote:remote.publish_operator_preview(id,session)
                     if not cancel.is_set():self._finish(id,"failed","Limite de etapas atingido. Confira a área antes de continuar.")
             except (OperatorError,ChatError,ProviderError) as exc:
                 if not cancel.is_set():self._finish(id,"failed",str(exc)[:1000])
             except Exception:
                 if not cancel.is_set():self._finish(id,"failed","Não foi possível operar a área. Nenhuma ação será retomada automaticamente.")
             finally:
+                if remote:remote.clear_operator_preview(id)
                 timer.cancel()
                 if cancel.is_set():self._finish(id,"cancelled","Operação cancelada. Confira qualquer ação já concluída.")
                 with self.lock:self.active.pop(id,None)

@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>PatyHub · Painel móvel privado</title>
+<link rel="stylesheet" href="/remote.css">
+<script src="/remote.js" defer></script>
+</head>
+<body>
+<header><div class="mark" aria-hidden="true">PH</div><div><h1>PatyHub <span>PRO</span></h1><p>Empresa digital · Acompanhamento privado</p></div><button type="button" id="logout" hidden>Sair</button></header>
+<main>
+<div id="message" class="message" role="status" aria-live="polite">Conectando à Central do computador…</div>
+<section class="panel" id="pairing" hidden>
+<h2>Parear meu celular</h2>
+<p>Entre no Tailscale com a mesma conta vinculada ao computador. Gere o código de pareamento em <strong>Permissões › Acesso pelo celular</strong> no PatyHub do computador. Ele vale por 10 minutos e pode ser usado uma só vez.</p>
+<form id="pairForm"><label for="pairCode">Código de pareamento</label><input id="pairCode" name="code" type="password" maxlength="128" required autocomplete="off" autocapitalize="none" spellcheck="false"><button type="submit" class="primary">Conectar meu celular</button></form>
+</section>
+<div id="dashboard" hidden>
+<section class="panel">
+<div class="section-head"><h2>Nova tarefa</h2><span id="state" class="pill">Consultando</span></div>
+<p>O computador executa somente as atividades já autorizadas nas suas permissões.</p>
+<form id="missionForm">
+<label for="mode">Modo de trabalho</label><select id="mode"><option value="mission">Missão com agentes</option><option value="computer">Trabalhar no computador</option></select>
+<label for="objective">O que a Paty deve fazer?</label><textarea id="objective" rows="4" maxlength="12000" placeholder="Descreva a tarefa e o resultado esperado" required></textarea>
+<button class="primary" id="send" type="submit">Enviar para a fila</button>
+</form>
+<p class="muted" id="policyHint"></p>
+</section>
+<section class="panel" id="previewPanel" hidden>
+<div class="section-head"><h2>Prévia do navegador isolado</h2><span id="previewTime" class="pill">Sem imagem</span></div>
+<p>Imagem opcional e temporária da página pública autorizada. Campos, mídias e páginas sensíveis são omitidos. Não é a área de trabalho do Windows.</p>
+<img id="previewImage" alt="Prévia da atual página pública autorizada" hidden>
+<p class="muted" id="previewHint">Nenhuma prévia atual disponível.</p>
+</section>
+<section class="panel">
+<div class="section-head"><h2>Atividade recente</h2><button type="button" id="refresh">Atualizar</button></div>
+<p class="muted">Acompanhamento por eventos e resultados reais; a imagem da área de trabalho nunca é transmitida.</p>
+<div class="stats" id="stats"></div>
+<div id="jobs" role="region" aria-label="Trabalho recente"></div>
+</section>
+</div>
+</main>
+<footer>Conexão Tailscale privada · Nada é publicado na Internet</footer>
+</body>
+</html>

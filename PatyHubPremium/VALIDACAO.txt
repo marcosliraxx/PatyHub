@@ -1,3 +1,14 @@
+VALIDAÇÃO DA VERSÃO 2.2.0
+
+- Suite integrada: 250 testes automatizados aprovados.
+- Autonomia: fila durável, revogação antes do efeito local, pausa, cancelamento e retomada sem duplicar efeitos.
+- Atualização GitHub: manifesto, integridade, fixação de commit, limite de atividade, preparação e recuperação testadas por simulação; API local real verificada, sem credencial.
+- Painel móvel: 9 testes direcionados, incluindo HTTP local real, pareamento, autorização, CSRF, revogação e prévia de página isolada simulada. Tailscale e captura nativa ainda não verificados.
+- Ollama: preparação, consentimento e progresso testados com HTTP local/simulações. Nenhum instalador ou modelo foi baixado nos testes.
+- Inicialização real do servidor, API protegida e arquivos JavaScript responderam no ambiente de testes; scripts passaram verificação sintática.
+- Sem validação nativa Windows para troca de versão, DPAPI, login automático, automação da interface e prevenção de suspensão. Sem validação em celular de rede externa. O binário Chromium do ambiente de testes não estava disponível, portanto a captura real de página e o fluxo gráfico completo não foram comprovados.
+
+HISTÓRICO DE VALIDAÇÕES ANTERIORES:
 VALIDAÇÃO DA ENTREGA — PREMIUM 1.0
 =================================
 Ambiente de desenvolvimento: Linux, Python 3.12, sem Windows.

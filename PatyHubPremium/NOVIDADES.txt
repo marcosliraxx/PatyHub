@@ -1,3 +1,14 @@
+PatyHub Premium 2.2.0 — Empresa Digital
+- Trabalho autônomo: fila persistente com execução em sequência, agendamento, permissões lembradas, parada e verificação de resultados.
+- Acesso pelo celular: painel HTTPS privado via Tailscale, com configuração única e pareamento. Permite consultar tarefas e resultados, enviar e cancelar trabalhos autorizados mesmo em outra rede. Permite prévia opcional de páginas públicas do navegador isolado, não transmissão da tela completa do Windows.
+- Início com o login do Windows e prevenção de suspensão durante trabalho: opções locais e revogáveis.
+- Atualizar sistema: botão do cabeçalho verifica publicação no repositório privado GitHub, valida arquivos, faz backup e reinicia a Central. Uma credencial somente leitura é necessária uma vez; esta versão ainda exige o instalador de transição.
+- Ollama: preparação gráfica integrada, reutilização do Python, dependências e modelos; downloads grandes dependem de autorização.
+- Comandos instantâneos: organização mais segura, histórico para desfazer movimentações, bloqueio de links e junções fora das pastas autorizadas.
+- Base 2.1.0 preservada, inclusive comandos rápidos, rotinas e documentos Word.
+
+Limites: computador ligado, Central ativa e sessão Windows interativa para ações visuais; não desbloqueia o sistema. Nenhum teste em nuvem substitui o teste no teu PC e no celular.
+
 PatyHub Premium 1.6.3
 - Se a janela da tarefa perder o foco, o PatyHub pausa e espera até 30 s você voltar (não rouba o foco).
 - Janela fechada ou trocada continua parando na hora.

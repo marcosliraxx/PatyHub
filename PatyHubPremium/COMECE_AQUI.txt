@@ -1,3 +1,14 @@
+PATYHUB PREMIUM 2.2.0 — COMECE AQUI
+
+1. Fecha a Central antiga, extrai o ZIP inteiro e clica somente em INSTALAR.vbs.
+2. Em Trabalho autônomo, autoriza uma vez as contas disponíveis e as opções de execução. Envia tarefas para a fila. A Central trabalha em segundo plano, mesmo com o navegador fechado, desde que o computador continue ligado.
+3. Acesso pelo celular: instala o Tailscale no Windows e no celular, entra na mesma conta e segue a configuração no PatyHub. Usa o código de pareamento temporário uma vez. Acompanhamento de tarefas e resultados; pode autorizar prévias de páginas públicas do navegador isolado. Não é espelhamento da tela do Windows.
+4. Para as próximas versões, clica em Atualizar sistema no cabeçalho. Conecta uma vez um token GitHub somente de leitura do repositório privado PatyHub. Depois basta verificar e instalar a versão publicada.
+5. Em Provedores, clica Preparar Ollama se quiser usar IA local. O sistema reaproveita o que já existir e pede autorização para downloads grandes.
+
+Ações visuais exigem sessão Windows desbloqueada; o sistema não desbloqueia o PC, não ignora permissões e não repete automaticamente ações de resultado incerto. O painel continua disponível enquanto a Central e a rede privada estiverem ativas.
+
+HISTÓRICO E INSTRUÇÕES COMPLEMENTARES:
 PATYHUB PREMIUM | ATUALIZAÇÃO 1.6.2
 ====================================
 Extraia o ZIP inteiro. Na raiz, clique duas vezes apenas em INSTALAR.vbs.

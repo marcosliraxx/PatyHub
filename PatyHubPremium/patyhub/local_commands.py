@@ -3,6 +3,8 @@ import json
 import os
 import re
 import shutil
+import stat
+import tempfile
 import urllib.parse
 import webbrowser
 from pathlib import Path
@@ -68,10 +70,31 @@ def parse_command(objective):
     return None
 
 
+def _safe_directory(path):
+    path = Path(path)
+    try:
+        info = path.lstat()
+        if not stat.S_ISDIR(info.st_mode) or path.is_symlink() or getattr(info, "st_file_attributes", 0) & 0x400:
+            raise OperatorError("A pasta autorizada não pode ser um atalho/junção.")
+        if path.resolve(strict=True) != path.absolute():
+            raise OperatorError("O destino da pasta autorizada mudou.")
+    except OSError as exc:
+        raise OperatorError("A pasta autorizada não está disponível.") from exc
+    return path
+
+
+def _safe_file(path):
+    try:
+        info = path.lstat()
+        return stat.S_ISREG(info.st_mode) and not path.is_symlink() and not (getattr(info, "st_file_attributes", 0) & 0x400)
+    except OSError:
+        return False
+
+
 def _root(scope, name):
     for root in scope.get("roots") or []:
         if Path(root).name.casefold() == name.casefold():
-            return Path(root)
+            return _safe_directory(root)
     raise OperatorError(f"A pasta {name} não está autorizada em Permissões.")
 
 
@@ -90,43 +113,80 @@ def _load(name):
 
 
 def _save(name, value):
-    (_data() / name).write_text(json.dumps(value, ensure_ascii=False), "utf-8")
+    folder = _data()
+    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=folder, delete=False) as f:
+        temp = Path(f.name)
+        json.dump(value, f, ensure_ascii=False)
+        f.flush()
+        os.fsync(f.fileno())
+    try:
+        os.replace(temp, folder / name)
+    finally:
+        temp.unlink(missing_ok=True)
 
 
 def _organize(folder, cancel, gate):
+    folder = _safe_directory(folder)
     kinds = {"." + e: k for k, v in _TYPES.items() for e in v.split()}
-    moves = []
+    previous = _load("organizacao.json").get("moves", [])
+    moves = list(previous) if isinstance(previous, list) else []
+    count = 0
     for item in sorted(folder.iterdir()):
         gate()
         if cancel.is_set():
             break
         kind = kinds.get(item.suffix.lower())
-        if not kind or item.name.startswith(".") or item.is_symlink() or not item.is_file():
+        if not kind or item.name.startswith(".") or not _safe_file(item):
             continue
         target = folder / kind / item.name
-        if target.exists() or (folder / kind).is_symlink():
+        if target.exists() or target.is_symlink():
             continue
         try:
             target.parent.mkdir(exist_ok=True)
+            _safe_directory(target.parent)
+            # Write the intent before rename. If interrupted, undo safely detects
+            # whether the original or destination actually exists.
+            pending = [str(item), str(target)]
+            moves.append(pending)
+            _save("organizacao.json", {"moves": moves})
+            gate()
+            if cancel.is_set():
+                break
+            if target.exists() or target.is_symlink() or not _safe_file(item):
+                raise OperatorError("O arquivo mudou durante a organização.")
             item.rename(target)
         except OSError:
             continue
-        moves.append([str(item), str(target)])
-        _save("organizacao.json", {"moves": moves})
-    return f"{len(moves)} arquivo(s) organizados em {folder}. Diga “desfaça a organização” para voltar."
+        count += 1
+    return f"{count} arquivo(s) organizados em {folder}. Diga “desfaça a organização” para voltar."
 
 
-def _undo(scope):
-    done = 0
+def _undo(scope, cancel=None, gate=lambda: None):
+    done, left = 0, []
     roots = [Path(r) for r in scope.get("roots") or []]
-    left = []
-    for source, target in _load("organizacao.json").get("moves", []):
-        a, b = Path(source), Path(target)
-        if any(a.parent == r for r in roots) and b.is_file() and not a.exists():
+    labels = set(_TYPES)
+    for pair in _load("organizacao.json").get("moves", []):
+        gate()
+        if not isinstance(pair, list) or len(pair) != 2 or not all(isinstance(v, str) for v in pair):
+            continue
+        a, b = map(Path, pair)
+        try:
+            root = next((r for r in roots if a.parent == r), None)
+            if root is None or b.parent.parent != root or b.parent.name not in labels or a.name != b.name:
+                left.append(pair); continue
+            _safe_directory(root)
+            if a.exists() and not b.exists():
+                # Intent persisted, but rename never happened; nothing to undo.
+                continue
+            if cancel is not None and cancel.is_set():
+                left.append(pair); continue
+            _safe_directory(b.parent)
+            if not _safe_file(b) or a.exists() or a.is_symlink():
+                left.append(pair); continue
             b.rename(a)
             done += 1
-        else:
-            left.append([source, target])
+        except (OSError, OperatorError):
+            left.append(pair)
     _save("organizacao.json", {"moves": left})
     return f"{done} arquivo(s) devolvidos ao lugar; {len(left)} pendente(s)."
 
@@ -134,11 +194,20 @@ def _undo(scope):
 def _find(term, scope, cancel, gate):
     found, seen = [], 0
     for root in scope.get("roots") or []:
-        for base, dirs, files in os.walk(root):
+        for base, dirs, files in os.walk(_safe_directory(root), followlinks=False):
             gate()
-            dirs[:] = [d for d in dirs if not d.startswith(".") and d != "node_modules"]
+            safe = []
+            for d in dirs:
+                if d.startswith(".") or d == "node_modules":
+                    continue
+                try:
+                    _safe_directory(Path(base) / d)
+                    safe.append(d)
+                except OperatorError:
+                    pass
+            dirs[:] = safe
             seen += len(files)
-            found += [os.path.join(base, n) for n in files if term in n.casefold()]
+            found += [os.path.join(base, n) for n in files if term in n.casefold() and _safe_file(Path(base) / n)]
             if cancel.is_set() or len(found) >= 20 or seen > 20000:
                 return "\n".join(found[:20]) + "\n(busca interrompida no limite)"
     return "\n".join(found) or "Nenhum arquivo encontrado nas pastas autorizadas."
@@ -173,7 +242,7 @@ def run_command(parsed, scope, cancel, gate, event=lambda text: None):
     if kind == "find":
         return _find(value.casefold(), scope, cancel, gate)
     if kind == "undo":
-        return _undo(scope)
+        return _undo(scope, cancel, gate)
     if kind == "organize":
         return _organize(_root(scope, _FOLDERS[value]), cancel, gate)
     if kind in {"file", "tests"}:
@@ -183,11 +252,17 @@ def run_command(parsed, scope, cancel, gate, event=lambda text: None):
         else:
             folder = desk / "PatyHub-Teste"
             folder.mkdir(exist_ok=True)
+            _safe_directory(folder)
             files = {folder / f"teste{i}.txt": f"Arquivo de teste {i}" for i in (1, 2, 3)}
+        if any(path.exists() or path.is_symlink() for path in files):
+            raise OperatorError("Um dos arquivos já existe. Nada foi sobrescrito.")
         for path, text in files.items():
-            if path.exists():
-                raise OperatorError(f"{path.name} já existe. Nada foi sobrescrito.")
-            path.write_text(text, "utf-8")
+            gate()
+            if cancel.is_set():
+                raise OperatorError("Comando cancelado. Confira os arquivos já criados.")
+            _safe_directory(path.parent)
+            with path.open("x", encoding="utf-8") as f:
+                f.write(text)
         return "Criado e conferido: " + ", ".join(str(p) for p in files if p.is_file())
     if kind == "known":
         kind, value = "site", _KNOWN[value]

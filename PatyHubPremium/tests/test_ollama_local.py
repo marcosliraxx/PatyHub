@@ -29,7 +29,7 @@ class OllamaLocalTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             engine=Engine(Store(Path(tmp)/"data"))
             with patch("patyhub.providers.list_models",return_value=[]):
-                with self.assertRaisesRegex(EngineError,"ollama pull llama3.2:1b"):
+                with self.assertRaisesRegex(EngineError,"Preparar Ollama"):
                     engine.provider_discover(self.cfg)
     def test_cloud_alias_explicit_rejected(self):
         with patch("patyhub.providers._read_response") as request:

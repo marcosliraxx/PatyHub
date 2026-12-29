@@ -15,7 +15,7 @@ import urllib.request
 import webbrowser
 
 ROOT=Path(__file__).resolve().parent
-VERSION="2.1.0"
+VERSION="2.2.0"
 def log(code, exc=None):
     # Deliberately no exception message, paths, URLs, API keys, prompts or tracebacks.
     line=f"{time.strftime('%Y-%m-%d %H:%M:%S')} | {VERSION} | {code}"
@@ -39,12 +39,14 @@ def readiness(server):
     deadline=time.monotonic()+5
     while time.monotonic()<deadline:
         try:
-            for path in ("/","/app.js","/style.css","/favicon.svg","/api/state"):
+            for path in ("/","/app.js","/style.css","/favicon.svg","/autonomy.js","/update.js","/ollama_inapp.js","/remote-settings.js","/api/state","/api/autonomy","/api/github-update/state"):
                 req=urllib.request.Request(server.origin+path,headers={"X-Paty-Token":server.token})
                 with client.open(req,timeout=2) as f:
                     body=f.read()
                     if f.status!=200 or not body:raise RuntimeError("response")
                     if path=="/api/state" and "providers" not in json.loads(body):raise RuntimeError("api")
+                    if path=="/api/autonomy" and "jobs" not in json.loads(body):raise RuntimeError("autonomy")
+                    if path=="/api/github-update/state" and json.loads(body).get("version")!=VERSION:raise RuntimeError("version")
             return
         except Exception:
             time.sleep(.15)
@@ -136,7 +138,7 @@ def main():
     parser.add_argument("--check",action="store_true",help="Teste isolado de inicializacao, sem alterar missoes")
     args=parser.parse_args()
     log("PYTHON_OK_"+ ".".join(map(str,sys.version_info[:3])))
-    required=["patyhub/store.py","patyhub/engine.py","patyhub/chat.py","patyhub/providers.py","patyhub/actions.py","patyhub/server.py","web/index.html","web/app.js","web/style.css","web/favicon.svg"]
+    required=["patyhub/store.py","patyhub/engine.py","patyhub/chat.py","patyhub/providers.py","patyhub/actions.py","patyhub/server.py","web/index.html","web/app.js","web/style.css","web/favicon.svg","patyhub/autonomy.py","patyhub/github_update.py","patyhub/github_apply.py","patyhub/ollama_inapp.py","patyhub/remote_dashboard.py","web/autonomy.js","web/update.js","web/ollama_inapp.js","web/remote-settings.js","web/remote.html","web/remote.css","web/remote.js"]
     missing=[x for x in required if not (ROOT/x).is_file()]
     if missing:
         log("ARQUIVOS_INCOMPLETOS")
@@ -158,7 +160,7 @@ def main():
     if args.stop:return stop_existing(directory,InstanceLock,StoreError)
     if os.name=="nt":
         os.environ.setdefault("PLAYWRIGHT_BROWSERS_PATH",str(default_dir()/"browsers"))
-    temp=None; lock=None; server=None; engine=None; thread=None; phase="DADOS";nonce=None
+    temp=None; lock=None; server=None; engine=None; thread=None; remote=None; phase="DADOS";nonce=None
     try:
         if args.check and not args.data_dir:
             temp=tempfile.TemporaryDirectory(prefix="PatyHub Check ")
@@ -169,6 +171,12 @@ def main():
             if not args.check and reopen(directory):return 0
             raise
         engine=Engine(Store(directory))
+        from patyhub.autonomy import AutonomyService
+        engine.autonomy=AutonomyService(engine,autostart=not args.check)
+        if not args.check:
+            from patyhub.remote_dashboard import RemoteDashboard
+            remote=RemoteDashboard(engine,ROOT/"web")
+            engine.remote_dashboard=remote
         phase="SERVIDOR"
         server=HubServer(engine,ROOT/"web",args.port)
         thread=threading.Thread(target=server.serve_forever,daemon=True)
@@ -237,7 +245,10 @@ def main():
                 server.shutdown()
                 thread.join(timeout=2)
             server.server_close()
-        if engine:engine.shutdown()
+        if remote:remote.close()
+        if engine:
+            if hasattr(engine,"autonomy"):engine.autonomy.shutdown()
+            engine.shutdown()
         if nonce:
             rec=run_record(directory)
             if rec and rec.get("nonce")==nonce:

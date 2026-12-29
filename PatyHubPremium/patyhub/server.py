@@ -12,6 +12,8 @@ from .providers import ProviderError
 from .actions import ActionError
 from .chat import ChatError
 from .operator_tools import OperatorError
+from .github_update import GitHubUpdater,UpdateError
+from .remote_dashboard import RemoteError
 from .realtime_voice import RealtimeError,MODEL,VOICE,MAX_SESSION_SECONDS
 
 MAX_BODY=2_000_000
@@ -25,6 +27,13 @@ class HubServer(ThreadingHTTPServer):
         super().__init__(("127.0.0.1",port),Handler)
         self.origin=f"http://127.0.0.1:{self.server_port}"
         self.host=f"127.0.0.1:{self.server_port}"
+        def busy_extra():
+            ollama=getattr(engine,"ollama",None)
+            job=getattr(ollama,"job",None)
+            if isinstance(job,dict) and job.get("status")=="running":return True
+            autonomy=getattr(engine,"autonomy",None)
+            return bool(autonomy and any(j.get("status") in {"dispatching","running","paused","cancelling"} for j in autonomy.status().get("jobs",[])))
+        self.github_update=GitHubUpdater(engine,self.web_dir.parent,self.server_port,busy_extra=busy_extra)
 
 class Handler(BaseHTTPRequestHandler):
     server:HubServer
@@ -71,6 +80,17 @@ class Handler(BaseHTTPRequestHandler):
         if not self._guard(api):
             return
         try:
+            if path=="/api/remote/settings":
+                remote=getattr(self.server.engine,"remote_dashboard",None)
+                self._json(200,remote.settings() if remote else {"enabled":False,"available":False});return
+            if path=="/api/github-update/state":
+                self._json(200,self.server.github_update.state());return
+            if path=="/api/autonomy":
+                self._json(200,self.server.engine.autonomy.status());return
+            if path=="/api/autonomy/configuration":
+                self._json(200,self.server.engine.autonomy.configuration());return
+            if path=="/api/ollama/status":
+                self._json(200,self.server.engine.ollama.status());return
             if path=="/api/realtime/accounts":
                 accounts=self.server.engine.realtime.available()
                 self._json(200,{"available":bool(accounts),"accounts":accounts,"model":MODEL,"voice":VOICE,"max_session_seconds":MAX_SESSION_SECONDS});return
@@ -99,7 +119,11 @@ class Handler(BaseHTTPRequestHandler):
                     "/index.html":("index.html","text/html; charset=utf-8"),
                     "/style.css":("style.css","text/css; charset=utf-8"),
                     "/favicon.svg":("favicon.svg","image/svg+xml"),
-                    "/app.js":("app.js","text/javascript; charset=utf-8")}
+                    "/app.js":("app.js","text/javascript; charset=utf-8"),
+                    "/ollama_inapp.js":("ollama_inapp.js","text/javascript; charset=utf-8"),
+                    "/autonomy.js":("autonomy.js","text/javascript; charset=utf-8"),
+                    "/update.js":("update.js","text/javascript; charset=utf-8"),
+                    "/remote-settings.js":("remote-settings.js","text/javascript; charset=utf-8")}
             if path in static:
                 file,ctype=static[path]
                 text=(self.server.web_dir/file).read_text(encoding="utf-8")
@@ -111,7 +135,7 @@ class Handler(BaseHTTPRequestHandler):
                 self._headers(200,len(body),ctype)
                 self.wfile.write(body);return
             self._json(404,{"ok":False,"error":"Página não encontrada."})
-        except (EngineError,StoreError,ProviderError,ActionError,ChatError,OperatorError,RealtimeError) as e:
+        except (EngineError,StoreError,ProviderError,ActionError,ChatError,OperatorError,RealtimeError,UpdateError,RemoteError) as e:
             self._json(400,{"ok":False,"error":str(e)})
         except (BrokenPipeError,ConnectionResetError):
             pass
@@ -143,7 +167,37 @@ class Handler(BaseHTTPRequestHandler):
             d=self._body()
             e=self.server.engine
             value={"ok":True}
-            if path=="/api/realtime/prepare":
+            if e.closing:raise EngineError("A Central está encerrando para atualizar; aguarde sua reabertura.")
+            if path=="/api/remote/settings":
+                remote=getattr(e,"remote_dashboard",None)
+                if not remote:raise EngineError("O painel móvel não está disponível.")
+                value.update(remote.configure(d))
+            elif path=="/api/github-update/configure":
+                value.update(self.server.github_update.configure(d))
+            elif path=="/api/github-update/check":
+                value.update(self.server.github_update.check())
+            elif path=="/api/github-update/install":
+                value.update(self.server.github_update.install(d))
+            elif path=="/api/autonomy/configure":
+                value.update(e.autonomy.configure(d))
+            elif path=="/api/autonomy/enqueue":
+                value.update(e.autonomy.enqueue(d))
+            elif path=="/api/autonomy/workstation":
+                value.update(e.autonomy.workstation(d))
+            elif path=="/api/autonomy/control":
+                value.update(e.autonomy.control(d))
+            elif path=="/api/autonomy/pause_queue":
+                value.update(e.autonomy.pause_queue(d))
+            elif path=="/api/ollama/start":
+                try:
+                    with e.lock:
+                        if e.closing:raise EngineError("A Central está encerrando.")
+                        value["job_id"]=e.ollama.start(d.get("approve"),d.get("approve_install"))
+                except ValueError as exc:raise EngineError(str(exc)) from None
+            elif path in {"/api/ollama/job","/api/ollama/cancel"}:
+                try:value.update(e.ollama.job_status(d["job_id"],cancel=path.endswith("/cancel")))
+                except ValueError as exc:raise EngineError(str(exc)) from None
+            elif path=="/api/realtime/prepare":
                 value.update(e.realtime.prepare(d["provider_id"]))
             elif path=="/api/realtime/start":
                 value.update(e.realtime.start(d["provider_id"],d["consent_key"],d.get("approve")))
@@ -239,7 +293,7 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 self._json(404,{"ok":False,"error":"Operação não encontrada."});return
             self._json(200,value)
-        except (EngineError,StoreError,ProviderError,ActionError,ChatError,OperatorError,RealtimeError) as exc:
+        except (EngineError,StoreError,ProviderError,ActionError,ChatError,OperatorError,RealtimeError,UpdateError,RemoteError) as exc:
             self._json(400,{"ok":False,"error":str(exc)})
         except (KeyError,ValueError,TypeError):
             self._json(400,{"ok":False,"error":"Dados incompletos ou inválidos."})

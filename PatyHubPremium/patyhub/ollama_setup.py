@@ -96,8 +96,10 @@ def check_disk():
         raise SetupError("Espaço insuficiente. Reserve pelo menos 3 GB para o modelo local.")
 
 
-def pull_model(progress=print):
+def pull_model(progress=print, cancel=None):
     """Pull one fixed official tiny model after opt-in, with bounded stream."""
+    if cancel is not None and cancel.is_set():
+        raise SetupError("Preparação cancelada.")
     if installed_models():
         return  # Never re-download if a usable local model is already present.
     check_disk()
@@ -108,7 +110,11 @@ def pull_model(progress=print):
         if response.status != 200:
             raise SetupError("Download do modelo não iniciado.")
         while time.monotonic() < deadline:
+            if cancel is not None and cancel.is_set():
+                raise SetupError("Preparação cancelada.")
             line = response.readline(65537)
+            if cancel is not None and cancel.is_set():
+                raise SetupError("Preparação cancelada.")
             if not line:
                 break
             if len(line) > 65536:
@@ -125,33 +131,44 @@ def pull_model(progress=print):
             if row.get("status") == "success":
                 success = True
                 break
+    if cancel is not None and cancel.is_set():
+        raise SetupError("Preparação cancelada.")
     if not success or not any(row["id"] == MODEL for row in installed_models()):
         raise SetupError("Download não confirmado. Abra o guia do Ollama na Central para tentar novamente.")
 
 
-def configure(store, engine, models):
+def configure(store, engine, models, cancel=None, force_test=False):
     """Reuse an existing local record; persist only after a real receipt."""
     from .providers import is_ollama_local
+    def check_cancel():
+        if cancel is not None and cancel.is_set():
+            raise SetupError("Preparação cancelada.")
+    check_cancel()
     candidates = {m["id"]: m for m in models}
     if not candidates:
         raise SetupError("Nenhum modelo local de texto disponível.")
     records = [p for p in store.all("provider") if is_ollama_local(p)]
     # Do not modify or replace an explicitly configured model on updates.
     configured = next((p for p in records if p.get("model") in candidates), None)
-    if configured and configured.get("connection_tested_at") and configured.get("connection_tested_model") == configured["model"]:
+    if not force_test and configured and not configured.get("generation_pending") and configured.get("connection_tested_at") and configured.get("connection_tested_model") == configured["model"]:
         return configured["model"]
     if configured:
         # Existing setup is kept intact, even when a fresh local ping is necessary.
         p = {key: configured[key] for key in ("id","name","url","adapter","model","timeout","max_tokens") if key in configured}
         p.update(model_mode="manual", model_policy="free_first", approve_test=True)
-        test = engine.provider_test(p)
+        test = engine.provider_test(p, cancel=cancel, deadline=time.monotonic()+90) if cancel is not None else engine.provider_test(p)
+        check_cancel()
         if test.get("model") != configured["model"] or not test.get("test_token"):
             raise SetupError("Resposta local não confirmada.")
         # Mark only the exact existing model tested, preserving its manual/auto mode.
-        from .store import now
-        store.modify("provider", configured["id"],
-                     lambda record: record.update(connection_tested_at=now(),
-                                                  connection_tested_model=configured["model"]))
+        from .store import now, uid
+        with engine.lock:
+            check_cancel()
+            if store.get("provider",configured["id"])!=configured:
+                raise SetupError("A configuração local mudou durante o teste. Tente novamente.")
+            store.modify("provider", configured["id"],
+                         lambda record: record.update(connection_tested_at=now(),
+                                                      connection_tested_model=configured["model"], generation_pending=False, consent_revision=uid()))
         return configured["model"]
     # Select installed tiny model preferentially; otherwise use smallest installed text model.
     model = MODEL if MODEL in candidates else min(candidates, key=lambda k: (candidates[k]["size"], k))
@@ -163,10 +180,12 @@ def configure(store, engine, models):
                    approve_test=True)
     if existing:
         payload["id"] = existing["id"]
-    result = engine.provider_test(payload)
+    result = engine.provider_test(payload, cancel=cancel, deadline=time.monotonic()+90) if cancel is not None else engine.provider_test(payload)
+    check_cancel()
     if result.get("model") != model or not result.get("test_token"):
         raise SetupError("Modelo local não respondeu ao teste.")
     payload["test_token"] = result["test_token"]
+    check_cancel()
     engine.provider_save(payload)
     return model
 
