@@ -17,7 +17,7 @@ import urllib.request
 import webbrowser
 
 ROOT=Path(__file__).resolve().parent
-VERSION="3.1.8"
+VERSION="3.1.9"
 DEFAULT_PORT=8766
 def log(code, exc=None):
     # Deliberately no exception message, paths, URLs, API keys, prompts or tracebacks.

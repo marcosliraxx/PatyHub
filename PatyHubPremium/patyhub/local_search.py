@@ -1,11 +1,13 @@
 """Visible, bounded public search. The query is supplied by the user, not a model."""
 import os
 import re
+import secrets
 import webbrowser
 import time
 import urllib.parse
 from .operator_tools import OperatorError,OperatorSession,_typed
 from .sandbox_runtime.browser_stream import gate as browser_gate
+from .native_visual_search import run_native_visual_search
 
 _REQUEST = re.compile(
     r"(?i)\A\s*(?:(?:abra|abre|abrir)\s+(?:o\s+)?(?:meu\s+)?navegador(?:\s+na\s+(?:minha\s+)?tela)?"
@@ -72,11 +74,13 @@ def _open_system_browser(url):
     return webbrowser.open(url,new=2)
 
 
-def run_search_task(parsed,cancel,event,gate,session_factory=OperatorSession,display_seconds=12,*,system_browser=None,opener=_open_system_browser):
+def run_search_task(parsed,cancel,event,gate,session_factory=OperatorSession,display_seconds=12,*,system_browser=None,opener=_open_system_browser,visual_browser=None,visual_driver=run_native_visual_search):
     term=_typed(parsed["term"],240)
     gate()
     if cancel.is_set():raise OperatorError("Pesquisa cancelada.")
     system_browser=(os.name=="nt") if system_browser is None else system_browser
+    visual_browser=system_browser and ((os.name=="nt") if visual_browser is None else visual_browser)
+    visual_confirmed=False
     generation=browser_gate.generation
     def checked():
         gate()
@@ -92,12 +96,23 @@ def run_search_task(parsed,cancel,event,gate,session_factory=OperatorSession,dis
         olx_url=_PUBLIC_OLX+"autos-e-pecas/carros-vans-e-utilitarios?"+urllib.parse.urlencode({"pe":parsed["vehicle_price"]})
     if system_browser:
         checked()
-        try:opened=opener(olx_url or google_url)
+        marker=secrets.token_hex(8) if visual_browser else None
+        visual_url=_PUBLIC_GOOGLE+"?patyhub_view="+marker if marker else None
+        try:opened=opener(visual_url or olx_url or google_url)
         except (OSError,ValueError):opened=False
         checked()
         if not opened:raise OperatorError("O Windows não aceitou abrir o navegador padrão. Nenhuma janela separada foi aberta.")
-        event("Endereço encaminhado ao navegador padrão; a aba permanece sob teu controle. Conferindo fontes públicas em segundo plano, sem ler teu perfil.")
+        event("Endereço encaminhado ao navegador padrão; a aba permanece sob teu controle.")
+        if visual_browser:
+            visual_confirmed=visual_driver(query,cancel,checked,event,marker=marker) is True
+            checked()
+        event("Conferindo fontes públicas em segundo plano, sem ler teu perfil.")
     else:event("Abrindo navegador dedicado visível, sem utilizar seu perfil pessoal.")
+    def visual_result(result):
+        if not visual_browser:return result
+        if visual_confirmed:return result+"\nPesquisa visual: consulta digitada e navegação confirmada na aba do navegador padrão."
+        prefix="" if result.startswith("Pesquisa parcial:") else "Pesquisa parcial: "
+        return prefix+result+"\nOperação visual não confirmada (campo, foco ou navegação); o controle foi interrompido. A aba permanece aberta."
     def session_for(url):
         scope={"mode":"browser","start_url":url,"allow_search":True}
         if system_browser:return session_factory(scope,cancel=cancel,background_public=True)
@@ -122,7 +137,7 @@ def run_search_task(parsed,cancel,event,gate,session_factory=OperatorSession,dis
                 rows=[("Abri a pesquisa no navegador padrão e conferi anúncios públicos em segundo plano." if system_browser else "Abri a OLX e encontrei anúncios públicos exibindo preço dentro do limite.")+" Não confirmei disponibilidade com os vendedores."]
                 for entry in entries:
                     rows.append(f"• {entry['title']} — {entry['price_text']}\n{entry['url']}")
-                return "\n".join(rows)+f"\nPesquisa: {url}"
+                return visual_result("\n".join(rows)+f"\nPesquisa: {url}")
             event("Página da OLX aberta, mas nenhum anúncio com preço verificável foi identificado. Buscando links públicos indexados.")
         except OperatorError as exc:
             checked()
@@ -168,7 +183,7 @@ def run_search_task(parsed,cancel,event,gate,session_factory=OperatorSession,dis
             event(f"{name}: não foi possível concluir a leitura da página. Tentando alternativa pública.")
     checked()
     if not confirmed:
-        return "Pesquisa parcial: não consegui confirmar nenhuma página de resultados automaticamente. Nenhum anúncio ou preço foi verificado. Links de pesquisa preparados para continuar manualmente: "+((olx_url+" ou ") if olx_url else "")+google_url+" ou "+bing_url
+        return visual_result("Pesquisa parcial: não consegui confirmar nenhuma página de resultados automaticamente. Nenhum anúncio ou preço foi verificado. Links de pesquisa preparados para continuar manualmente: "+((olx_url+" ou ") if olx_url else "")+google_url+" ou "+bing_url)
     first_name,first_url=confirmed[0]
     if site:
         result=f"Pesquisa parcial: consultei {', '.join(n for n,_ in confirmed)} {'em segundo plano' if system_browser else 'no navegador visível'} por “{term}”, restringindo ao site {site}. Resultados: {first_url}"
@@ -184,4 +199,4 @@ def run_search_task(parsed,cancel,event,gate,session_factory=OperatorSession,dis
     if parsed["enter"]:
         if not result.startswith("Pesquisa parcial:"):result="Pesquisa parcial: "+result
         result+=" Ainda NÃO entrei no site: escolha um resultado na página."
-    return result
+    return visual_result(result)

@@ -1,3 +1,9 @@
+PATYHUB PREMIUM 3.1.9 — Controle visual de pesquisa (homologação Windows)
+- Abre uma aba de pesquisa Google marcada no navegador padrão e tenta identificar via acessibilidade o campo público em branco. Se confirmado, move o cursor real, clica, digita a consulta e pressiona Enter; verifica a navegação esperada.
+- Inspirado na técnica Win32 do GesTIX, sem copiar serviços remotos, captura de tela ou privilégios elevados. Sem acesso ao perfil, outras abas ou credenciais. Esc ou alteração de foco/cursor interrompem; não força entrada se não reconhecer a aba/campo.
+- Conferência independente de anúncios continua em segundo plano; o cartão distingue atuação visual confirmada de parcial. A aba normal permanece aberta.
+- Controle visual é experimental: os testes automatizados verificam o fluxo e as interrupções simuladas; o comportamento nativo do Windows ainda precisa de homologação física.
+
 PATYHUB PREMIUM 3.1.8 — Navegador padrão do Windows
 - Pesquisa pública simples abre a URL no navegador padrão registrado no Windows, em vez de abrir outra janela de Chromium da automação. A aba aberta fica sob controle do usuário e não é fechada pela PatyHub.
 - Conferência de fontes públicas em segundo plano, em contexto isolado sem interface, sem ler abas, perfil, senhas ou cookies pessoais. Não contorna verificações; pesquisa parcial continua identificada.
