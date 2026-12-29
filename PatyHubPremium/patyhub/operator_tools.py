@@ -181,6 +181,12 @@ class OperatorSession:
         except Exception:
             raise OperatorError("A ação não foi confirmada na janela autorizada.") from None
 
+    def search_public_google(self,term,check,event):
+        self._gate()
+        if not self._entered or self.mode!="browser" or self.scope["origins"]!=["https://www.google.com"] or not self.scope["allow_search"]:
+            raise OperatorError("Pesquisa visível exige autorização do navegador público.")
+        return self._backend.search_public_google(term,check,event)
+
     def close(self):
         if self._closed:
             return
@@ -380,6 +386,73 @@ class _Browser:
             raise OperatorError("Ação de navegador inválida.")
         self._allowed(self.page.url)
         self.controls.clear()
+
+    def search_public_google(self,term,check,event):
+        """Interact with the observed Google search field; send only a fixed GET."""
+        from .sandbox_runtime.browser_stream import gate as privacy_gate
+        term=_typed(term,240)
+        def step(fn):
+            def act():
+                check()
+                self.session._gate()
+                return fn()
+            return privacy_gate.run(self.session.cancel,act)
+        def verify_home():
+            check()
+            self.session._gate()
+            self._allowed(self.page.url)
+            loc=urllib.parse.urlsplit(self.page.url)
+            if self.origin!="https://www.google.com" or loc.path not in ("","/") or loc.query:
+                raise OperatorError("O Google não apresentou a página inicial esperada.")
+        verify_home()
+        step(self.page.bring_to_front)
+        fields=self.page.locator('textarea[name="q"],input[name="q"]')
+        matches=[]
+        for i in range(min(fields.count(),10)):
+            element=fields.nth(i)
+            if element.is_visible() and element.is_enabled() and element.is_editable():
+                matches.append(element)
+        if len(matches)!=1:
+            raise OperatorError("Campo de pesquisa do Google indisponível. Se houver consentimento ou verificação, use o navegador manualmente.")
+        field=matches[0]
+        def confirm_field():
+            verify_home()
+            # Static JS reads form metadata only, never page instructions.
+            valid=field.evaluate("""e => {
+                if (!e.form || e.name !== 'q' || e.disabled || e.readOnly) return false;
+                const u = new URL(e.form.action);
+                return e.form.method.toLowerCase()==='get' && u.origin==='https://www.google.com' && u.pathname==='/search';
+            }""")
+            if not valid or not field.is_visible() or not field.is_editable():
+                raise OperatorError("O campo de pesquisa mudou; nenhuma busca será enviada.")
+        confirm_field()
+        event("Clicando no campo de pesquisa do Google.")
+        step(lambda:field.click(timeout=4000))
+        confirm_field()
+        event("Digitando a pesquisa na janela aberta.")
+        step(lambda:field.fill("",timeout=4000))
+        for c in term:
+            confirm_field()
+            # Unicode works without guessing the user's keyboard layout.
+            step(lambda:field.press_sequentially(c,delay=35,timeout=4000))
+        confirm_field()
+        if field.input_value(timeout=4000)!=term:
+            raise OperatorError("O texto digitado não pôde ser confirmado.")
+        # Do not submit arbitrary forms. The query is only the user's own text;
+        # navigate a fixed same-origin GET endpoint, never a model-generated URL.
+        url="https://www.google.com/search?"+urllib.parse.urlencode({"q":term})
+        check()
+        event("Enviando a pesquisa pública e verificando os resultados.")
+        step(lambda:self._navigate(url))
+        check()
+        final=urllib.parse.urlsplit(self.page.url)
+        if final.scheme!="https" or final.netloc!="www.google.com" or final.path!="/search" or urllib.parse.parse_qs(final.query).get("q")!=[term]:
+            raise OperatorError("A página de resultados não foi confirmada.")
+        if self.page.locator('iframe[src*="recaptcha"],form[action*="/sorry/"]').count():
+            raise OperatorError("O Google exige verificação manual. Não contornei a verificação.")
+        if not self.page.locator("#search,#rso,#main").first.is_visible():
+            raise OperatorError("O Google não mostrou uma área de resultados reconhecida.")
+        return url
 
     def close(self):
         for obj, method in ((self.context, "close"), (self.browser, "close"), (self.engine, "stop")):

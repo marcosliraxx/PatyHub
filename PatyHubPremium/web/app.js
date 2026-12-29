@@ -28,7 +28,7 @@ const icons={
   sparkle:'<path d="m12 2 2.7 7.3L22 12l-7.3 2.7L12 22l-2.7-7.3L2 12l7.3-2.7L12 2Z"/>'
 };
 function ico(name){return '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">'+(icons[name]||icons.info)+'</svg>'}
-const VERSION = document.querySelector("meta[name=paty-version]")?.content||"3.1.2";
+const VERSION = document.querySelector("meta[name=paty-version]")?.content||"3.1.3";
 const TOKEN = $('meta[name="paty-token"]').content;
 let data={providers:[],catalogue:[],agents:[],missions:[],settings:{},platform:{},chats:[],assistant_profile:{}}, mission=null, page=window.PatyHubWorkspace.initial||"chat", missionId=null, missionTab="runs";
 const chatFollow=new Set();
@@ -529,10 +529,18 @@ async function copyOperatorDiagnostic(id){
  try{await navigator.clipboard.writeText(diagnostic);toast("Diagnóstico copiado. Você pode colar e enviar.");}
  catch(err){modalOpen("Diagnóstico da operação",note("Copie o texto abaixo. O objetivo e o resultado não são incluídos.")+area("Diagnóstico","diagnostic",diagnostic,"rows=12 readonly"),null,"","DIAGNÓSTICO");}
 }
+function searchResultLink(o){
+ if(o.result_source!=="local_search"||o.status!=="success")return "";
+ const text=String(o.result||"");const match=text.match(/Resultados: (https:\/\/www\.google\.com\/search\?[^\s]+)/);
+ if(!match)return "";
+ try{const url=new URL(match[1]);if(url.origin!=="https://www.google.com"||url.pathname!=="/search"||!url.searchParams.has("q"))return "";
+ return '<p><a class="secondary compact" href="'+esc(url.href)+'" target="_blank" rel="noopener noreferrer">Abrir resultados no navegador</a></p>';
+ }catch(_){return "";}
+}
 function operatorCard(o){
  const scope=o.scope||{},status=String(o.status||"prepared"),active=["prepared","running"].includes(status),ev=safeData(o.events),providerFailure=fallbackFailure(o),localResult=o.result_source==="local_calculator";
  const target=scope.mode==="computer"?"Computador · aplicativos, navegador e pastas autorizadas":scope.mode==="window"?"Janela autorizada: "+(scope.app||"Windows"):scope.mode==="notepad"||scope.kind==="desktop"?"Bloco de Notas":scope.start_url||scope.url||"Navegador dedicado";
- return '<section class="operator-card" data-entry="operator-'+esc(o.id)+'"><div class="plan-heading">'+ico("activity")+'<div><small>OPERADOR · AÇÃO REAL</small><strong>'+esc(o.objective||"Operação")+'</strong></div><span class="badge '+(status==="success"?"good":status==="running"?"active":status==="failed"||status==="timeout"?"bad":"pending")+'">'+esc(operatorStatuses[status]||status)+'</span></div><p class="operator-target">'+esc(target)+'</p>'+(o.error?'<div class="chat-error" role="alert">'+esc(str(o.error))+(providerFailure?'<p class="small">O provedor não conseguiu responder. Isso não confirma falha na automação da janela. Confira os eventos antes de tentar novamente.</p>':'')+'</div>':"")+(status==="running"?'<div class="operator-running"><span class="spinner"></span> Executando a tarefa autorizada. Acompanhe o progresso abaixo.</div>':"")+(ev.length?'<div class="operator-events" role="log" aria-label="Eventos do operador">'+ev.slice(-12).map(e=>'<div class="operator-event"><time>'+esc(fmt(e.time))+'</time><span>'+esc(e.text||"")+'</span></div>').join("")+'</div>':"")+(o.result?'<div class="operator-result"><small class="muted">'+(localResult?'Resultado confirmado pela interface':(/^local_/.test(o.result_source)?'Ação local, sem IA':'Relato da IA sobre a execução'))+'</small><div>'+chatTextMarkup(str(o.result))+'</div></div>':"")+(active?'<div class="buttonset">'+button("Parar operador","stop","operator-stop","dangerbutton compact",idAttr(o.id))+'</div>':scope.mode==="computer"&&["failed","timeout","interrompida","cancelled"].includes(status)?'<div class="buttonset">'+button("Revisar e tentar novamente","refresh","operator-retry","secondary compact",idAttr(o.id))+button("Copiar diagnóstico","info","operator-diagnostic","secondary compact",idAttr(o.id))+(providerFailure?button("Ativar alternativas gratuitas","network","model-fallback-open","primary compact")+button("Testar Calculadora local","activity","operator-local-test","secondary compact"):"")+'</div>':"")+'</section>';
+ return '<section class="operator-card" data-entry="operator-'+esc(o.id)+'"><div class="plan-heading">'+ico("activity")+'<div><small>OPERADOR · AÇÃO REAL</small><strong>'+esc(o.objective||"Operação")+'</strong></div><span class="badge '+(status==="success"?"good":status==="running"?"active":status==="failed"||status==="timeout"?"bad":"pending")+'">'+esc(operatorStatuses[status]||status)+'</span></div><p class="operator-target">'+esc(target)+'</p>'+(o.error?'<div class="chat-error" role="alert">'+esc(str(o.error))+(providerFailure?'<p class="small">O provedor não conseguiu responder. Isso não confirma falha na automação da janela. Confira os eventos antes de tentar novamente.</p>':'')+'</div>':"")+(status==="running"?'<div class="operator-running"><span class="spinner"></span> Executando a tarefa autorizada. Acompanhe o progresso abaixo.</div>':"")+(ev.length?'<div class="operator-events" role="log" aria-label="Eventos do operador">'+ev.slice(-12).map(e=>'<div class="operator-event"><time>'+esc(fmt(e.time))+'</time><span>'+esc(e.text||"")+'</span></div>').join("")+'</div>':"")+(o.result?'<div class="operator-result"><small class="muted">'+(localResult?'Resultado confirmado pela interface':(/^local_/.test(o.result_source)?'Ação local, sem IA':'Relato da IA sobre a execução'))+'</small><div>'+chatTextMarkup(str(o.result))+'</div>'+searchResultLink(o)+'</div>':"")+(active?'<div class="buttonset">'+button("Parar operador","stop","operator-stop","dangerbutton compact",idAttr(o.id))+'</div>':scope.mode==="computer"&&["failed","timeout","interrompida","cancelled"].includes(status)?'<div class="buttonset">'+button("Revisar e tentar novamente","refresh","operator-retry","secondary compact",idAttr(o.id))+button("Copiar diagnóstico","info","operator-diagnostic","secondary compact",idAttr(o.id))+(providerFailure?button("Ativar alternativas gratuitas","network","model-fallback-open","primary compact")+button("Testar Calculadora local","activity","operator-local-test","secondary compact"):"")+'</div>':"")+'</section>';
 }
 function computerScopeChips(scope){
  const chips=[];
@@ -601,7 +609,7 @@ async function startComputerOperation(objective,alreadyConfigured=false,fromInpu
    try{const latest=await api("/api/chat/"+encodeURIComponent(id));const item=safeData(latest.operators).find(o=>String(o.id)===String(result.id));if(item?.status==="prepared")await timedPost("/api/operator/cancel",{id:result.id},5000);}catch(e){}
    throw err;
  }
- toast("A Paty começou a trabalhar no computador. Acompanhe as janelas ou pare pelo cartão da operação.");
+ toast("A Paty começou a trabalhar. Acompanhe o progresso ou pare pelo cartão da operação.");
  if(fromInput&&chatDrafts.get(chatKey(id))?.trim()===objective)chatDrafts.set(chatKey(id),"");
  chatFollow.add(chatKey(id));
  const updatedChat=await api("/api/chat/"+encodeURIComponent(id));

@@ -99,6 +99,26 @@ class ComputerModeTest(unittest.TestCase):
    self.assertEqual(book["Resumo"]["B4"].value,"=B2-B3")
    self.assertEqual(book["Lançamentos"].max_row,101)
    book.close()
+ def test_exact_visible_search_routes_before_native_session_or_ai(self):
+  from unittest.mock import patch,MagicMock
+  from patyhub.local_search import run_search_task
+  self.enable()
+  objective="Abra o navegador na minha tela, acesse o Google e pesquise por controle financeiro empresarial"
+  self.assertTrue(self.req("/api/command/check",{"text":objective})["local"])
+  p=self.req("/api/operator/prepare",{"chat_id":self.cid,"objective":objective,"scope":{"kind":"computer"}})
+  factory=MagicMock()
+  session=factory.return_value.__enter__.return_value
+  session.search_public_google.return_value="https://www.google.com/search?q=controle+financeiro+empresarial"
+  with patch("patyhub.local_search.run_search_task",side_effect=lambda *args:run_search_task(*args,session_factory=factory,display_seconds=0)):
+   self.req("/api/operator/start",self.start_data(p))
+   for _ in range(100):
+    d=self.req("/api/operator/"+p["id"])
+    if d["status"]!="running":break
+    time.sleep(.02)
+  self.assertEqual(d["status"],"success",d)
+  self.assertEqual(d["result_source"],"local_search")
+  self.assertFalse(self.calls or self.sessions)
+  self.assertEqual(session.search_public_google.call_args.args[0],"controle financeiro empresarial")
  def test_key_change_requires_renewal(self):
   self.enable();p=self.prep();self.store.set_secret(self.pid,"changed")
   self.req("/api/operator/start",self.start_data(p),400)

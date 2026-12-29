@@ -135,6 +135,15 @@ class OperatorService:
                     result=run_document(document,r["scope"],pairs,cancel,computer_gate,lambda text:self._event(id,text),document_call)
                     if not cancel.is_set():self._finish(id,"success",result=result,result_source="ai_document")
                     return
+                if computer:
+                    from .local_search import parse_search_task,run_search_task
+                    search_task=parse_search_task(r["objective"])
+                    if search_task is not None:
+                        if not r["scope"].get("allow_browser"):
+                            raise OperatorError("O navegador público não está autorizado.")
+                        result=run_search_task(search_task,cancel,lambda text:self._event(id,text),computer_gate)
+                        if not cancel.is_set():self._finish(id,"success",result=result,result_source="local_search")
+                        return
                 self._event(id,"Abrindo área isolada autorizada.")
                 if computer:
                     from .computer_mode import ComputerSession
@@ -159,14 +168,6 @@ class OperatorService:
                         if command is not None:
                             result=run_command(command,r["scope"],cancel,computer_gate,lambda text:self._event(id,text))
                             self._finish(id,"success",result=result,result_source="local_command")
-                            return
-                    if computer and r["scope"].get("allow_browser"):
-                        from .local_search import parse_search_task,run_search_task
-                        search_task=parse_search_task(r["objective"])
-                        if search_task is not None:
-                            result=run_search_task(search_task,cancel,lambda text:self._event(id,text),computer_gate)
-                            if not cancel.is_set():
-                                self._finish(id,"success",result=result,result_source="local_search")
                             return
                     for index in range(max_steps):
                         if cancel.is_set() or time.monotonic()>=deadline:break
