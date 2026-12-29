@@ -76,6 +76,29 @@ class ComputerModeTest(unittest.TestCase):
    self.assertEqual(d["status"],"success",d)
    self.assertTrue(local.called)
    self.assertFalse(self.calls)
+ def test_financial_spreadsheet_from_exact_composer_command(self):
+  from openpyxl import load_workbook
+  desktop=Path(self.tmp.name)/"Desktop";desktop.mkdir()
+  state=self.req("/api/operator/computer/settings")
+  scope={"mode":"computer","roots":[str(desktop)],"allow_apps":True,"allow_browser":True}
+  routes=[{k:p[k] for k in ("id","url","adapter","model","consent_token")} for p in state["providers"]]
+  self.req("/api/operator/computer/settings",{"enabled":True,"scope":scope,"approved_providers":routes})
+  objective="cria uma planilha excel de controle financeiro e poe na minha area de trabalho"
+  self.assertTrue(self.req("/api/command/check",{"text":objective})["local"])
+  p=self.req("/api/operator/prepare",{"chat_id":self.cid,"objective":objective,"scope":{"kind":"computer"}})
+  self.req("/api/operator/start",self.start_data(p))
+  for _ in range(100):
+   d=self.req("/api/operator/"+p["id"])
+   if d["status"]!="running":break
+   time.sleep(.02)
+  self.assertEqual(d["status"],"success",d)
+  self.assertEqual(d["result_source"],"local_spreadsheet")
+  self.assertFalse(self.calls or self.sessions)
+  with (desktop/"Controle Financeiro.xlsx").open("rb") as f:
+   book=load_workbook(f)
+   self.assertEqual(book["Resumo"]["B4"].value,"=B2-B3")
+   self.assertEqual(book["Lançamentos"].max_row,101)
+   book.close()
  def test_key_change_requires_renewal(self):
   self.enable();p=self.prep();self.store.set_secret(self.pid,"changed")
   self.req("/api/operator/start",self.start_data(p),400)

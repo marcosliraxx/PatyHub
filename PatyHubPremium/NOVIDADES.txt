@@ -1,3 +1,9 @@
+PATYHUB PREMIUM 3.1.2 — Planilha Excel direta
+- Criação de um modelo de controle financeiro em XLSX com receitas, despesas, saldo e 100 linhas de lançamentos, sem dependência de provedores nem automação da janela.
+- Word também evita abrir sessão visual quando a geração é direta.
+- Progresso informa a execução sem presumir janela aberta.
+- Atualização pelo botão do sistema a partir da 3.1.1.
+
 PATYHUB PREMIUM 3.1.1 — Conversa única, revezamento e atualização pública
 - Digite ou dite no mesmo campo de conversa. Pedidos explícitos de ação são encaminhados ao operador, perguntas e planejamento ficam em conversa. O escopo já autorizado é reaproveitado. Adicionar uma nova conta/modelo exige confirmação da rota uma vez; não há envio a conta externa que não foi autorizada.
 - Mensagens e eventos do operador são atualizados em ordem sem reconstruir o campo de digitação nem movimentar a leitura do usuário.

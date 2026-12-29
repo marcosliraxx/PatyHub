@@ -100,6 +100,8 @@ class OperatorService:
         max_steps=30 if computer else MAX_STEPS
         from .documents import parse_document,run_document
         document=parse_document(r["objective"]) if computer else None
+        from .spreadsheets import parse_spreadsheet,run_spreadsheet
+        spreadsheet=parse_spreadsheet(r["objective"]) if computer else None
         if document:max_seconds=900
         deadline=time.monotonic()+max_seconds
         original_signature=self.engine._route_signature(pairs)
@@ -121,6 +123,18 @@ class OperatorService:
             remote=getattr(self.engine,"remote_dashboard",None)
             try:
                 computer_gate()
+                if spreadsheet:
+                    result=run_spreadsheet(spreadsheet,r["scope"],cancel,computer_gate,lambda text:self._event(id,text))
+                    if not cancel.is_set():self._finish(id,"success",result=result,result_source="local_spreadsheet")
+                    return
+                if document:
+                    def document_call(system,prompt):
+                        reply,_,_=self.engine.model_pool.call(pairs,model_snapshot,system,prompt,cancel,deadline,
+                            lambda text:self._event(id,text),computer_gate)
+                        return reply
+                    result=run_document(document,r["scope"],pairs,cancel,computer_gate,lambda text:self._event(id,text),document_call)
+                    if not cancel.is_set():self._finish(id,"success",result=result,result_source="ai_document")
+                    return
                 self._event(id,"Abrindo área isolada autorizada.")
                 if computer:
                     from .computer_mode import ComputerSession
@@ -139,15 +153,6 @@ class OperatorService:
                             if not cancel.is_set():
                                 self._finish(id,"success",result=result,result_source="local_calculator")
                             return
-                    if document:
-                        def document_call(system,prompt):
-                            reply,_,_=self.engine.model_pool.call(pairs,model_snapshot,system,prompt,cancel,deadline,
-                                lambda text:self._event(id,text),computer_gate)
-                            return reply
-                        result=run_document(document,r["scope"],pairs,cancel,computer_gate,lambda text:self._event(id,text),document_call)
-                        if not cancel.is_set():
-                            self._finish(id,"success",result=result,result_source="ai_document")
-                        return
                     if computer:
                         from .local_commands import parse_command,run_command
                         command=parse_command(r["objective"])

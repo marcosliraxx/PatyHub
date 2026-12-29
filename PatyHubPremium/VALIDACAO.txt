@@ -1,11 +1,11 @@
-Validado na 3.1.1: 288 testes automatizados passaram, inclusive alternância de 429 para outra conta autorizada, intenção do composer, geração de DOCX, manifestos e pacote público validado por hash em simulação. Repositório público confirmado. Windows real e chamadas locais de IA ainda devem ser conferidos.
+Validado na 3.1.2: 288 testes automatizados passaram, inclusive alternância de 429 para outra conta autorizada, intenção do composer, geração de DOCX, manifestos e pacote público validado por hash em simulação. Repositório público confirmado. Windows real e chamadas locais de IA ainda devem ser conferidos.
 
-PATYHUB PREMIUM 3.1.1 — Conversa única, revezamento e atualização pública
+PATYHUB PREMIUM 3.1.2 — Conversa única, revezamento e atualização pública
 - Digite ou dite no mesmo campo de conversa. Pedidos explícitos de ação são encaminhados ao operador, perguntas e planejamento ficam em conversa. O escopo já autorizado é reaproveitado. Adicionar uma nova conta/modelo exige confirmação da rota uma vez; não há envio a conta externa que não foi autorizada.
 - Mensagens e eventos do operador são atualizados em ordem sem reconstruir o campo de digitação nem movimentar a leitura do usuário.
 - Rodízio: uma conta não esgota todas as tentativas. A cota/HTTP 429 aciona pausa e alternativa entre contas já autorizadas, inclusive Ollama local. Um modelo local pode demorar; continua sujeito ao desempenho real do computador.
 - Pedido direto de documento Word com lista de ideias é encaminhado à criação real de DOCX, usando o mesmo revezamento de provedores, em vez de tentar operar a tela genericamente.
-- GitHub público: o botão Atualizar sistema consulta a publicação e inicia a versão mais recente sem token, preservando dados, verificação de arquivos e rollback. Canal homologacao-3; a atualização 3.1.1 ainda é a transição a partir dos atualizadores que pediam token.
+- GitHub público: o botão Atualizar sistema consulta a publicação e inicia a versão mais recente sem token, preservando dados, verificação de arquivos e rollback. Canal homologacao-3; a atualização 3.1.2 ainda é a transição a partir dos atualizadores que pediam token.
 - Instalador Ollama: reaproveita a detecção de processo sem Refresh após terminar; mantém progresso e código de saída, evitando declarar serviço indisponível quando o modelo foi encontrado.
 - As integrações externas/infraestrutura do comparativo continuam condicionadas à configuração e autorização. Windows real deve ser validado.
 

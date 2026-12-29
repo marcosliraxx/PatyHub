@@ -22,7 +22,8 @@ class UnifiedUITest(unittest.TestCase):
         self.assertNotIn("<iframe", index.lower())
         self.assertLess(index.index('/hub.js'), index.index('/app.js'))
         self.assertIn('id="content"', index)
-        self.assertIn('v3.1.1', index)
+        from patyhub import __version__
+        self.assertIn("v"+__version__, index)
         app = (WEB / "app.js").read_text(encoding="utf-8")
         workbench = (WEB / "hub.js").read_text(encoding="utf-8")
         for route in ("facts","goals","watches","research","spaces","files","inbox","drafts","audit"):
