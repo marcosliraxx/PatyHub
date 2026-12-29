@@ -1,9 +1,29 @@
 """Authenticated local workbench. The remote dashboard never receives these records."""
 import base64
+import importlib.util
+import os
 from .storage import memory_dashboard,shared_spaces,studio
 from .storage.audit_trail import log,timeline
 from .sandbox_runtime.browser_stream import gate
 from .store import StoreError,uid
+
+def capability_status(engine):
+    """Local indicators, not a claim that optional services are deployed."""
+    def available(module):
+        try:return importlib.util.find_spec(module) is not None
+        except (ValueError, ImportError):return False
+    deps={name:available(module) for name,module in {
+        "PDF":"reportlab","Excel":"openpyxl","PowerPoint":"pptx","Imagem":"PIL",
+        "Vídeo":"imageio_ffmpeg","WebRTC":"aiortc","Navegador":"playwright"}.items()}
+    goals=getattr(engine,"goals",None)
+    thread=getattr(goals,"thread",None)
+    return {"runtime":"Windows local" if os.name=="nt" else "Ambiente local de teste",
+            "goals_worker_running":bool(thread and thread.is_alive()),
+            "dependencies":deps,
+            "external_services":{"espacos_compartilhados_configurado":bool(os.getenv("PATY_SPACES_URL")),
+                                 "sentinel_socket_configurado":bool(os.getenv("PATY_SENTINEL_SOCKET"))},
+            "full_vm_verified":False,"whole_desktop_stream_verified":False,"real_payments_enabled":False}
+
 
 def summary(engine):
     s=engine.store
@@ -15,7 +35,7 @@ def summary(engine):
                  state=next((item["state"] for item in reversed(approvals) if item["aid"]==a["id"]),""))
             for m in missions for a in m["actions"] if a["tipo"]=="criar" and a["status"]=="pendente"]
     return dict(watches=s.all("watch"),drafts=drafts,facts=s.all("fact"),goals=s.all("goal"),spaces=s.all("space"),files=files,
-                audit=timeline(s),blind=gate.blind,pending=pending,inbox=s.all("inbox")[-60:])
+                audit=timeline(s),blind=gate.blind,pending=pending,inbox=s.all("inbox")[-60:],capabilities=capability_status(engine))
 
 def handle(engine,d):
     op=d["op"]

@@ -38,7 +38,7 @@ REQUIRED = {"app.py", "patyhub/__init__.py", "patyhub/store.py", "patyhub/engine
             "web/index.html", "web/app.js", "web/update.js", "web/style.css", "web/favicon.svg"}
 ALLOWED_ROOT_FILES = {"app.py", "Instalador.ps1", "INSTALAR.cmd", "Iniciar.cmd", "Iniciar.ps1",
                       "Diagnostico.cmd", "Testar.cmd", "Instalar_Navegador_IA.cmd", "COMECE_AQUI.txt",
-                      "LEIA-ME.txt", "NOVIDADES.txt", "VALIDACAO.txt"}
+                      "LEIA-ME.txt", "NOVIDADES.txt", "VALIDACAO.txt", "COMPARATIVO_PROJETO.txt"}
 STATE_FILE = "github-update-status.json"
 
 

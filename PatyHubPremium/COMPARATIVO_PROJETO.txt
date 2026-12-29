@@ -1,0 +1,159 @@
+PATYHUB PREMIUM — MATRIZ DE ADERÊNCIA AO PROJETO DEVELOPER 3.0 FULL MUSE
+Referência: Projeto_Developer_PatyHub_3_0_Full_Muse.pdf (10 páginas).
+Base comparada: 2.2.0 descrita no PDF; código recebido do Codex 3.0.0, corrigido
+na 3.0.1, e revisão para integração 3.1.0. Este documento não é certificação
+de segurança nem comprovação de paridade integral com outro produto.
+
+Legenda: LOCAL = fluxo integrado executável no perfil local; PARCIAL = módulo
+ou parte do requisito implementada, com limites; INFRA = depende de implantação
+e configuração externas. As referências abaixo são relativas a PatyHubPremium.
+
+ETAPA 1 — FUNDAÇÃO BLINDADA E EXECUÇÃO ISOLADA
+Requisito                    | Situação e evidência
+1.1 VM Linux e Runtime Cell  | PARCIAL/INFRA. deploy/compose.yaml e
+ deploy/Dockerfile.cell descrevem célula gVisor/runsc sem rede direta, usuário
+ 10001, somente leitura, AppArmor e workspace persistente. O instalador
+ Windows é local; não provisiona VM nem firewall eBPF/iptables. O gateway
+ por socket Unix atende inferência aprovada, não todos os protocolos.
+ Aceite pendente: VM real, rootless, regras de rede, ACLs/sockets, teste de
+ negação de TCP/UDP e de navegação sem rede autorizada.
+1.1 Companion                | PARCIAL/INFRA. desktop_companion/host.py e
+ windows_bridge.py usam ponte mTLS e exemplos calculator/editor com confirmação
+ humana. A operação pessoal existente usa computer_mode.py e operator_tools.py.
+ Não há controle universal de desktop por tela remota, nem suporte integral
+ certificado para Windows/macOS. Validar certificados, comandos, escopo e
+ revogação em duas máquinas reais.
+1.2 Sentinel, cofre e MCP    | PARCIAL/INFRA. sentinel_security/
+ sentinel_daemon.py, authd_vault.py, egress_proxy.py; teste de cofre, aprovação
+ e socket indisponível em tests/test_v3.py. DPAPI continua no modo local.
+ Conectores MCP de leitura em mcp_connectors/server.py requerem processo
+ separado e credenciais adequadas. Não há OAuth interativo nem integração de
+ escrita generalizada; isolamento independente efetivo depende do host.
+1.3 Anti-injection e egress  | PARCIAL. injection_guard.py mascara padrões
+ OTP/links, envolve fontes externas e oferece classificador Ollama opcional;
+ egress_proxy.py implementa restrição por destino e leitura privada; há
+ chamadas no engine/operator_run e testes test_otp_blocking/test_tainted_egress.
+ Não há OCR abrangente de instruções escondidas, interceptação de todo
+ tráfego nem garantia geral contra ataques. Homologar com dados sintéticos.
+1.4 Live View e Blind-Input  | PARCIAL. remote_dashboard.py + remote.html e
+ sandbox_runtime/live.py usam prévias autorizadas e redigidas do navegador,
+ WebRTC opcional e PrivacyGate em browser_stream.py; testes de revogação,
+ gate e pareamento. Não retransmite desktop/terminal inteiro, não transfere
+ mouse/teclado do usuário, nem assegura latência de 400 ms. Não digite senha
+ na janela do operador; a pausa cobre somente o fluxo implementado.
+ Acesso móvel: Tailscale nos dois dispositivos, HTTPS habilitado, pareamento
+ e PC ligado. Verificar a rede real com a permissão do proprietário.
+
+ETAPA 2 — INTELIGÊNCIA PARALELA, 24/7, MEMÓRIA E ESTÚDIO
+2.1 Planejamento e subagentes | PARCIAL/LOCAL. Engine planeja missão e
+ core_harness/subagents.py executa especialistas em paralelo; orchestrator.py
+ compacta histórico em estado de trabalho. operator_run.py usa compressão
+ antes de chamada de decisão. test_parallel e testes de missões são evidências
+ unitárias. Ainda validar missão complexa ponta a ponta com fontes, custo e
+ artefatos; não existem três agentes especializados plenamente isolados.
+2.1 Construir ferramentas   | PARCIAL/LOCAL. tool_builder.py gera/testa e
+ cataloga extratores CSV por coluna, sem aceitar código Python livre. Não
+ instala dependências arbitrárias nem registra ferramentas autogeradas gerais.
+ Esse limite deve ser mantido até existir célula isolada e aprovação adequada.
+2.2 Metas e tarefas 24/7    | LOCAL/PARCIAL. autonomy.py, goals_daemon.py e
+ watchers.py executam fila, agendamentos, monitoramento de páginas, alertas de
+ condição e resumos; app.py inicia daemons fora do navegador. A fila não
+ repete operação com efeito incerto e respeita revogação. Testes
+ test_autonomy.py/test_v3.py (metas, revogação, watcher/digest). Requer Central
+ ativa e máquina ligada; não há serviço nuvem 24/7 provisionado nem Temporal/
+ Celery, nem triagem de e-mail ou calendário totalmente conectada.
+2.3 Auditoria e banco        | LOCAL/PARCIAL. SQLite WAL padrão, snapshots
+ verificados em storage/backup.py, gatilhos append-only em audit_trail.py;
+ exportação no workbench.py. PostgreSQL separado por PATY_PG_SERVICE e
+ busca vetorial por modelo Ollama opcional em database.py/vectors.py.
+ Log local não é imutável contra administrador; não há migração/sincronização
+ automática entre instâncias. Testes test_snapshot, test_approval.
+2.3 Memórias                | LOCAL. memory_dashboard.py e workbench.py
+ permitem criar, pesquisar, editar, fixar, excluir fatos e marcar autorização
+ explícita de inclusão em novas respostas; chat.py usa memorias_autorizadas.
+ test_memory verifica edição e exclusão. Excluir não revoga dados já enviados
+ nem apaga conversa anterior/backup. Opção de treino externo não implementada.
+2.3 Espaços                 | LOCAL/PARCIAL/INFRA. shared_spaces.py e
+ workbench.py mantêm projetos, notas, tarefas e membros; channels/spaces.py
+ oferece convites com papéis e revogação via serviço HTTPS próprio. Testes
+ test_permissions/test_invitations. Não há armazenamento colaborativo
+ completo multi-tenant, sincronização de arquivos grandes ou edição
+ simultânea de documentos certificada.
+2.4 Estúdio e artefatos     | LOCAL/PARCIAL. storage/studio.py produz PDF,
+ DOCX, XLSX, PPTX, HTML, PNG e MP4 sem áudio; workbench.py guarda versões,
+ fonte editável e permite baixar. test_studio cobre DOCX e HTML seguros.
+ Dependências de cada formato precisam estar instaladas; não há gerador de
+ imagens/vídeo por IA, editor universal de arquivo importado, nem hospedagem
+ pública instantânea. Não publicar artefato HTML desconhecido sem revisão.
+
+ETAPA 3 — PRESENÇA, AVATAR, PAGAMENTOS E A2A
+3.1 Voz e avatar            | PARCIAL. realtime_voice.py, web/avatar_stage.js
+ e web/app.js oferecem voz Realtime com conta compatível, avatar animado
+ pelo estado de fala e captura de tela explicitamente iniciada; a captura
+ destinada ao provedor pode gerar custo. Não há sincronização labial por
+ fonemas certificada ou latência garantida. Integração exige configuração
+ do provedor e teste real de áudio/vídeo; validar compartilhamento/pausa.
+3.2 E-mail e canais        | PARCIAL/INFRA. channels/gateway.py escuta local
+ rotas autenticadas, inbound_email.py cria entrada e sugestão simples de
+ resposta, whatsapp_telegram.py e approvals.py processam mensagens/cards
+ assinados em fluxo limitado de criação de arquivo. test_watch_email,
+ test_whatsapp e test_expired usam exemplos/simulação. Endereço @domínio,
+ SMTP de saída, WhatsApp Business, Telegram e ponte pública HTTPS não foram
+ provisionados. Sem envio de e-mail automático ou anexos/áudio universais.
+ A aprovação é avulsa; não equivale a autorização permanente de qualquer
+ ação recebida pelo canal.
+3.2 PWA/compartilhamento   | PARCIAL. web/manifest.json e rota de entrada
+ aceitam links/texto. Validar instalação e Share Target em navegador
+ compatível (Android/iOS diferem). Sem suporte universal a prints e PDF.
+3.3 Pagamentos             | SIMULADOR; não é meio de pagamento.
+ sentinel_security/payment_broker.py contém TestIssuer; test_single_use
+ cobre autorização vinculada ao comerciante, valor e uso único simulado.
+ Não existe emissão Stripe Issuing real, cartão real, cobrança ou checkout.
+ Qualquer integração financeira requer conta elegível, ambiente de teste,
+ autorização explícita, limites, auditoria e validação independente.
+3.4 A2A                    | PARCIAL. channels/a2a_protocol.py implementa
+ assinatura Ed25519, pareamento, anti-replay e proposta de horário com
+ disponibilidade restrita; test_a2a usa pares locais. Falta transporte
+ autenticado de produção, identidade descoberta, contatos reais, agenda
+ conectada e aceite bilateral de eventos; nenhuma negociação externa ocorre.
+
+INTERFACE ÚNICA E ACEITAÇÃO DA ATUALIZAÇÃO
+A estrutura 3.0.1 separava a Central principal das novas funções em
+ memory.html/hub.js. A revisão 3.1.0 integra as funções à navegação da Central
+ (sem depender de um segundo painel). Confirmar na versão empacotada:
+ - Navegação coesa entre conversa, missões, provedores e ferramentas novas;
+   nenhum segundo sistema local, nenhuma perda de autorização ou tarefa.
+ - Memórias, metas, monitoramento, pesquisa/dados, espaços, Estúdio, entrada,
+   aprovações e auditoria acessíveis sem mudar de página de aplicativo.
+ - Link legado do compartilhamento e rota móvel privada continuam válidos.
+ - Instalação: reaproveitar Python, manter snapshot SQLite e testar inicialização.
+ - Atualização GitHub usa o canal de homologação; não substituir versão
+   anterior nem apagar o banco existente. Não confiar em pacote não validado.
+
+PRIORIDADES DE ENGENHARIA APÓS A UNIFICAÇÃO
+1. Homologação Windows real: instalação/atualização, geração de todos os
+   formatos, criação de uma missão, clique e digitação em aplicativo permitido,
+   teste de consentimento e revogação, pausa/cancelamento e backup/restauração.
+2. Disponibilidade e falhas claras: indicar no mesmo aplicativo quais
+   integrações opcionais têm dependências, serviços/configuração ou autorização
+   ausentes, sem exibir segredos ou chamar APIs pagas sem necessidade.
+3. Audit Trail: registrar eventos reais de execução/falha e autorização,
+   sem conteúdo sensível; verificar que exportação e controles não ampliem
+   escopo. Homologar recuperação da fila antes de ativar metas recorrentes.
+4. Conectores e canais: conectar individualmente só após escopo explícito,
+   validar assinatura, repetição/idempotência e revogação, e sempre respeitar
+   a aprovação correspondente para comunicações e alterações externas.
+5. Infraestrutura dedicada, quando for autorizada e disponibilizada:
+   implantar VM, supervisor, banco e célula sem rede direta; testar proteção
+   de credenciais, abuso de proxy, recuperação e isolamento sob ameaça.
+6. Modo remoto: manter acesso somente privado HTTPS e escopo de navegador
+   isolado. Não abrir portas públicas, expor sessão do usuário ou entregar
+   acesso total a terceiros. Testar navegador, preview, perda de foco e
+   consentimento em fluxo real.
+
+ESCOPO DA REVISÃO
+Comparação estática dos módulos, testes e documentação da base 3.0.1 e revisão
+3.1.0 em desenvolvimento. A suíte da versão 3.0.1 foi informada como aprovada
+(271 testes Linux). Este comparativo não executou chamadas externas, não
+provisionou serviços e não valida controles instalados no Windows. O resultado
+dos novos testes de integração deve constar em VALIDACAO.txt da entrega.

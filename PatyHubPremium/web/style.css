@@ -111,8 +111,64 @@ dialog:has(.quick-mission),dialog:has(.mission-confirm){width:min(550px,calc(100
 
 /* Autonomia persistente, com áreas e contas claras. */
 .computer-task,.computer-consent{display:grid;gap:12px}.computer-task .wizard-advanced,.computer-consent .wizard-advanced,.computer-task .notice,.computer-consent .notice{margin:0}.computer-highlight{display:grid;gap:10px;border:1px solid #4b4676;border-radius:12px;background:#24213a;padding:12px}.computer-status-card{display:flex;align-items:center;gap:10px}.computer-status-card .avatar{width:34px;height:34px;flex:none}.computer-status-card p{margin-top:4px}.computer-status-card .badge{white-space:nowrap}.computer-scope-chips{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0}.computer-scope-chips>span{display:inline-flex;align-items:center;gap:5px;color:#bec8de;background:#161e2b;border:1px solid #354056;border-radius:9px;padding:5px 8px;font-size:11px;overflow-wrap:anywhere;max-width:100%}.computer-scope-chips .icon{width:14px;height:14px;flex:none}.computer-consent>p{line-height:1.55;color:var(--muted)}.computer-consent .toggle-row{margin-bottom:8px}.computer-consent .mission-review-objective p{white-space:pre-wrap;overflow-wrap:anywhere}.computer-highlight[hidden]{display:none!important}dialog:has(.computer-task),dialog:has(.computer-consent){width:min(550px,calc(100vw - 28px))}
-.hubLink{color:#76e1cc;text-decoration:none;font-weight:650;white-space:nowrap;font-size:13px;padding:7px;border:1px solid #34766d;border-radius:10px}
 #patyStage{position:fixed;bottom:86px;right:18px;border:1px solid #377475;border-radius:20px;background:#122737;padding:16px;z-index:70;display:grid;gap:10px;justify-items:center}
 #patyStage button{color:white;border:1px solid #48b8aa;padding:8px;background:#19433e;border-radius:10px}
 #patyStage svg{width:95px}#patyStage.speaking ellipse{transform-origin:50% 70%;animation:patyTalk .2s infinite alternate}
 @keyframes patyTalk{from{transform:scaleY(.25)}to{transform:scaleY(1.3)}}
+
+/* PatyHub 3.1: one central shell, one navigation, and native workspaces. */
+.sidebar .brand{margin-bottom:20px;flex-shrink:0}
+#navigation{min-height:0;overflow-y:auto;overflow-x:hidden;flex:1 1 auto;scrollbar-width:thin;scrollbar-color:#34384b transparent;padding:0 4px 12px 0;overscroll-behavior:contain}
+#navigation .navcaption{margin:14px 12px 5px;letter-spacing:1.05px}
+#navigation>.navcaption:first-child{margin-top:0}
+#navigation .navgroup{gap:2px}
+#navigation .navbtn{position:relative;padding:8px 11px;min-height:36px;gap:10px;font-size:12.5px;line-height:1.25}
+#navigation .navbtn.active::before{left:1px}
+#navigation .navbtn .icon{width:17px;height:17px}
+.sidebottom{flex-shrink:0;padding-top:12px}
+.side-note{padding-top:8px}
+.workbench-page{max-width:1380px;margin:auto}
+.workbench-page .section-heading{margin-bottom:18px}
+.workbench-page .section-heading p{max-width:720px}
+.workbench-page .workbench-error{margin-bottom:14px}
+.workbench-metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-bottom:18px}
+.workbench-metric{display:flex;align-items:center;gap:12px;background:linear-gradient(145deg,#181e2a,#11151e);border:1px solid var(--line);border-radius:var(--radius);padding:15px;min-width:0}
+.workbench-metric strong{display:block;font-weight:700;line-height:1.15;font-size:23px;font-variant-numeric:tabular-nums}
+.workbench-metric small{display:block;line-height:1.4;margin-top:4px}
+.workbench-layout{display:grid;gap:16px;align-items:start;grid-template-columns:minmax(240px,.78fr) minmax(0,1.22fr)}
+.workbench-layout.list-only{grid-template-columns:minmax(0,1fr)}
+.workbench-editor,.workbench-list{min-width:0}
+.workbench-editor>h2{font-size:16px;margin:0 0 12px}
+.workbench-editor>h2:not(:first-child),.workbench-editor>h3{border-top:1px solid var(--line);margin:20px 0 12px;padding-top:16px}
+.workbench-editor>h3{font-size:14px}
+.workbench-editor>p{margin:10px 0 14px}
+.workbench-form{display:grid;gap:12px;min-width:0}
+.workbench-form .field{margin:0;min-width:0}
+.workbench-form :is(input:not([type=checkbox]),select,textarea){width:100%;min-width:0}
+.workbench-form textarea{min-height:100px;resize:vertical}
+.workbench-form .primary,.workbench-form>.secondary{justify-self:start}
+.workbench-check{display:flex;gap:8px;align-items:center;color:var(--muted);font-size:12px;cursor:pointer}
+.workbench-check input{accent-color:var(--accent)}
+.workbench-list .panel-head{gap:10px;flex-wrap:wrap}
+.workbench-list .panel-head h2{margin:0;font-size:16px}
+.workbench-records{display:grid;gap:12px}
+.workbench-record{display:flex;flex-direction:column;gap:9px;border:1px solid var(--line);border-radius:12px;background:#131923;padding:14px;min-width:0}
+.workbench-record h3{font-size:14px;margin:0;overflow-wrap:anywhere}
+.workbench-record p{white-space:pre-wrap;overflow-wrap:anywhere;margin:0}
+.workbench-record-meta{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+.workbench-record .buttonset{order:5;margin-top:2px}
+.workbench-record .buttonset button{font-size:11px}
+.workbench-record .workbench-form{order:6;border-top:1px solid var(--line);padding-top:12px}
+.workbench-space-items{display:grid;gap:7px}
+.workbench-space-items>button{justify-content:flex-start;white-space:normal;text-align:left;overflow-wrap:anywhere}
+.workbench-audit .workbench-record{border-left:2px solid var(--accent);gap:5px}
+.workbench-shortcuts{margin-top:16px}
+.workbench-shortcut-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.workbench-shortcut{display:flex;align-items:center;gap:9px;background:#151a26;color:var(--text);border:1px solid var(--line);border-radius:11px;min-width:0;padding:11px;text-align:left}
+.workbench-shortcut:hover{background:#211f40;border-color:#61589e}
+.workbench-shortcut strong{font-size:12px;font-weight:600;flex:1}
+.workbench-shortcut>.icon{width:15px;color:var(--soft)}
+.workbench-shortcut .avatar{width:32px;height:32px}
+.workbench-shortcut .avatar .icon{width:16px;height:16px}
+@media(max-width:1200px){.workbench-layout{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:650px){.workbench-metrics{grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}.workbench-metric{padding:8px;gap:5px;align-items:flex-start;flex-direction:column}.workbench-metric .avatar{width:26px;height:26px}.workbench-metric .icon{width:14px;height:14px}.workbench-metric strong{font-size:18px}.workbench-metric small{font-size:10px}.workbench-shortcut-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.workbench-page .section-heading .buttonset{gap:6px}.sidebar .brand{margin-bottom:12px}.side-note{display:none}}

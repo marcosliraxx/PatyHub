@@ -1,139 +1,231 @@
 "use strict";
-const q=s=>document.querySelector(s),token=q('meta[name=paty-token]').content;
-const pages={
-  facts:["Memórias","Escolha quais fatos enviar aos provedores de texto nas próximas mensagens do chat. Desativar ou excluir não apaga conversas anteriores."],
-  goals:["Metas","Ative a autonomia na Central. Cada verificação gera uma missão e pode ter custo. A primeira inicia em até 5 segundos. Excluir interrompe os próximos agendamentos."],
-  watches:["Monitoramento","A Central consulta a página pública no navegador dedicado e mostra mudanças no início do texto visível na Entrada. Requer Playwright. As leituras continuam enquanto a Central estiver aberta."],
-  research:["Pesquisa e dados","Informe até 20 endereços HTTPS públicos, um por linha. Cada página abre no navegador dedicado. A tabela é analisada localmente. Revise os resultados na Entrada antes de usar IA."],
-  spaces:["Espaços","Organize tarefas e notas por projeto neste computador."],
-  files:["Estúdio","Use a primeira linha de cada seção como título. Separe as seções com --- em uma linha. O PNG usa a primeira seção. O vídeo sem áudio mostra até 12 seções de 4 segundos, com texto curto. No Excel, separe colunas com ponto e vírgula. Exemplo de fórmula permitida: =SUM(B2:B6)."],
-  inbox:["Entrada","Revise o texto antes de enviar à fila de autonomia. As contas autorizadas receberão o conteúdo."],
-  drafts:["Aprovações","O gateway configurado envia o caminho e o conteúdo integral ao WhatsApp do proprietário. Válido por 10 minutos. A Central permite revisar diretamente todos os tipos de ação."],
-  audit:["Auditoria","Registro local de eventos e decisões. Os corpos dos documentos e as chaves ficam fora deste registro."]
-};
-const shared=new URLSearchParams(location.search);
-let page=shared.size?"inbox":"facts",state,timer,seq=0;
-if(shared.size)history.replaceState(null,"","/memory.html");
-function say(msg){let out=q("output");out.textContent=msg;out.hidden=false;clearTimeout(timer);timer=setTimeout(()=>out.hidden=true,5000)}
-async function request(body){
- const r=await fetch("/api/v3",{method:body?"POST":"GET",headers:{"X-Paty-Token":token,"Content-Type":"application/json"},body:body?JSON.stringify(body):undefined});
- const d=await r.json();if(!r.ok)throw Error(d.error||"Falha na Central");return d
-}
-function el(parent,tag,text){const n=document.createElement(tag);n.textContent=text??"";parent.append(n);return n}
-function button(parent,label,fn){let b=el(parent,"button",label);b.type="button";b.onclick=async()=>{b.disabled=true;try{await fn()}catch(e){say(e.message)}finally{b.disabled=false}};return b}
-function download(blob,name){const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000)}
-async function act(d){await request(d);await refresh();say("Atualizado")}
-function form(parent,op,label,html,extra={}){
- const f=el(parent,"form");f.innerHTML=html;
- el(f,"button",label).type="submit";
- f.onsubmit=async e=>{
-  e.preventDefault();const data=Object.fromEntries(new FormData(f));
-  for(const n of f.querySelectorAll("[type=checkbox]"))data[n.name]=n.checked;
-  if(data.minutes)data.minutes=Number(data.minutes);
-  if(op==="enqueue")data.request_id=crypto.randomUUID();
-  const b=f.querySelector("button");b.disabled=true;
-  try{await act({op,...data,...extra});if(["research","parser"].includes(op)){navigate("inbox");return}f.reset();if(f===q("#editor form"))showEditor()}
-  catch(e){say(e.message)}finally{b.disabled=false}
- };return f
-}
-function showEditor(r={}){
- const root=q("#editor");root.replaceChildren();
- if(page==="facts"){
-  const f=form(root,"fact",r.id?"Salvar edição":"Adicionar",'<textarea name="text" maxlength="500" placeholder="O que a Paty deve lembrar?" required></textarea><label><input name="enabled" type="checkbox"> Usar no chat</label><label><input name="pinned" type="checkbox"> Fixar</label>',{id:r.id});
-  f.elements.text.value=r.text||"";f.elements.enabled.checked=!!r.enabled;f.elements.pinned.checked=!!r.pinned;
-  if(r.id)button(f,"Cancelar",()=>showEditor());
-  const search=el(root,"form");
-  search.innerHTML='<input name="text" placeholder="Buscar nas memórias" required><button type="submit">Buscar</button>';
-  button(search,"Todas",()=>{search.reset();showList()});
-  search.onsubmit=async e=>{
-   e.preventDefault();
-   try{const {matches}=await request({op:"search",text:search.elements.text.value});if(page==="facts")showList(matches)}
-   catch(err){say(err.message)}
+/* The workbench lives inside the central shell. No global page or rendering state. */
+window.PatyHubWorkspace=(()=>{
+ const sections={
+  facts:{title:"Memórias",icon:"layers",group:"CONHECIMENTO",description:"Inspecione e edite o que a Paty lembra. Escolha quais fatos podem ser enviados aos provedores de texto nas próximas conversas."},
+  goals:{title:"Metas",icon:"activity",group:"TRABALHO AUTÔNOMO",description:"Cadastre objetivos recorrentes. Cada verificação pode consumir créditos; a Central deve permanecer em execução."},
+  watches:{title:"Monitoramento",icon:"clock",group:"TRABALHO AUTÔNOMO",description:"Acompanhe alterações em páginas públicas pelo navegador dedicado; as notificações chegam à Entrada. Requer Playwright."},
+  research:{title:"Pesquisa e dados",icon:"search",group:"CONHECIMENTO",description:"Compare páginas HTTPS públicas e analise tabelas separadas por ponto e vírgula. Revise as descobertas na Entrada."},
+  spaces:{title:"Espaços",icon:"folder",group:"PROJETOS E CRIAÇÃO",description:"Organize notas e tarefas por projeto. O compartilhamento exige configuração de um serviço HTTPS."},
+  files:{title:"Estúdio",icon:"file",group:"PROJETOS E CRIAÇÃO",description:"Gere documentos, apresentações, planilhas e outros artefatos locais com versões editáveis."},
+  inbox:{title:"Entrada",icon:"chat",group:"TRABALHO AUTÔNOMO",description:"Acompanhe resumos, descobertas e mensagens. Revise o texto antes de o enviar aos provedores autorizados."},
+  drafts:{title:"Aprovações",icon:"shield",group:"SEGURANÇA",description:"Revise as ações da Central por missão. O gateway de WhatsApp, quando configurado, pode solicitar aprovação de criações de arquivos."},
+  audit:{title:"Auditoria",icon:"check",group:"SEGURANÇA",description:"Consulte e exporte eventos e decisões locais registrados; corpos dos documentos e chaves não são exibidos."}
+ };
+ const emptyMessages={facts:"Nenhuma memória registrada.",goals:"Nenhuma meta cadastrada.",watches:"Nenhuma página monitorada.",research:"",spaces:"Nenhum espaço criado.",files:"Nenhum artefato criado.",inbox:"Nenhum item na entrada.",drafts:"Nenhuma criação de arquivo aguardando revisão.",audit:"Nenhum evento registrado."};
+ const formats={pdf:"PDF",xlsx:"Planilha Excel",pptx:"Apresentação PowerPoint",docx:"Documento Word",html:"Página HTML",png:"Imagem PNG",mp4:"Vídeo MP4"};
+ let shared=new URLSearchParams(location.search), sharedText=["title","text","url"].map(k=>shared.get(k)).filter(Boolean).join("\n").slice(0,12000);
+ const legacy=location.pathname==="/memory.html";
+ const initial=shared.has("title")||shared.has("text")||shared.has("url")?"inbox":legacy?"facts":null;
+ if(legacy||initial){try{history.replaceState(null,"","/")}catch(_){}}
+ let key=null,root=null,ctx=null,state=null,seq=0,epoch=0,signature="",searchMatches=null,listPending=false,requestCount=0,editRecord=null;
+ const drafts=new Map();
+ const el=(parent,tag,text,cls)=>{const n=document.createElement(tag);if(text!=null)n.textContent=String(text);if(cls)n.className=cls;parent.append(n);return n};
+ const local=s=>root?.querySelector(s);
+ const rowsFor=k=>Array.isArray(state?.[k])?state[k]:[];
+ const current=stamp=>stamp===epoch&&root?.isConnected;
+ const listIsEditing=()=>Boolean(local(".workbench-list")?.querySelector("form:focus-within,form[data-dirty='true']"));
+ const date=v=>{const d=new Date(v);return v&&!isNaN(d.getTime())?d.toLocaleString("pt-BR"):"—"};
+ function say(msg,error=false){ctx?.toast(msg,error)}
+ function request(body){return ctx.api("/api/v3",body?"POST":"GET",body)}
+ function btn(parent,label,fn,variant="secondary",icon=null){
+  const b=el(parent,"button",null,variant+" compact");b.type="button";
+  if(icon)b.innerHTML=ctx.icon(icon);b.append(document.createTextNode(label));
+  b.onclick=async()=>{if(b.disabled)return;b.disabled=true;try{await fn()}catch(e){say(e.message,true)}finally{b.disabled=false}};return b
+ }
+ function navButton(parent,label,dest,icon="arrow",variant="secondary"){
+  return btn(parent,label,()=>ctx.navigate(dest),variant,icon);
+ }
+ function ask(title,message,fn,label="Confirmar"){ctx.confirm(title,message,fn,label)}
+ function download(blob,name){
+  const a=document.createElement("a"),url=URL.createObjectURL(blob);a.href=url;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),5000)
+ }
+ async function act(data){
+  requestCount++;
+  try{await request(data);if(root?.isConnected)await refresh(true);say("Atualizado.")}
+  finally{requestCount--}
+ }
+ function form(parent,op,label,html,extra={},onDone=null){
+  const f=el(parent,"form",null,"workbench-form");f.innerHTML=html;
+  const b=el(f,"button",label,"primary");b.type="submit";
+  f.addEventListener("input",()=>{f.dataset.dirty="true"});
+  f.onsubmit=async e=>{
+   e.preventDefault();if(b.disabled)return;
+   const stamp=epoch, origin=key, data=Object.fromEntries(new FormData(f));
+   for(const n of f.querySelectorAll("[type=checkbox]"))data[n.name]=n.checked;
+   if(data.minutes)data.minutes=Number(data.minutes);
+   if(data.column)data.column=Number(data.column);
+   if(op==="enqueue")data.request_id=crypto.randomUUID?crypto.randomUUID():Array.from(crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,"0")).join("");
+   b.disabled=true;const labelBefore=b.textContent;b.textContent="Processando…";
+   try{
+    await act({op,...data,...extra});
+    if(!current(stamp)||key!==origin)return;
+    f.reset();delete f.dataset.dirty;
+    if(onDone)await onDone();
+   }catch(err){say(err.message,true)}
+   finally{b.disabled=false;b.textContent=labelBefore}
+  };return f
+ }
+ const field=(title,input)=>'<label class="field"><span>'+title+'</span>'+input+'</label>';
+ function rememberDraft(){
+  if(!root?.isConnected||!key)return;
+  const editor=local(".workbench-editor");if(!editor)return;
+  const forms=[...editor.querySelectorAll("form[data-dirty='true']")];
+  if(forms.length){
+   drafts.set(key,{editRecord,values:[...editor.querySelectorAll("form")].map(f=>[...f.elements].filter(n=>n.name).map(n=>[n.name,n.type==="checkbox"?n.checked:n.value])),dirty:[...editor.querySelectorAll("form")].map(f=>f.dataset.dirty==="true")});
+  }else drafts.delete(key);
+ }
+ function restoreDraft(){
+  const draft=drafts.get(key);if(!draft)return false;
+  showEditor(draft.editRecord||{});
+  const forms=[...local(".workbench-editor").querySelectorAll("form")];
+  forms.forEach((f,i)=>{for(const [name,value] of draft.values[i]||[]){const n=f.elements[name];if(!n)continue;if(n.type==="checkbox")n.checked=value;else n.value=value}if(draft.dirty[i])f.dataset.dirty="true"});
+  return true
+ }
+ function showEditor(r={}){
+  if(!root?.isConnected)return;
+  editRecord=r?.id?r:null;
+  const editor=local(".workbench-editor"), host=editor.closest(".workbench-layout");editor.replaceChildren();
+  host.classList.toggle("list-only",key==="drafts"||key==="audit");
+  editor.hidden=key==="drafts"||key==="audit";
+  const title=key==="facts"?(r.id?"Editar memória":"Adicionar memória"):key==="goals"?"Nova meta":key==="watches"?"Nova página":key==="research"?"Pesquisar e analisar":key==="spaces"?"Novo espaço":key==="files"?(r.id?"Editar e gerar nova versão":"Gerar artefato"):key==="inbox"?"Enviar à fila":"";
+  if(title)el(editor,"h2",title);
+  if(key==="facts"){
+   const f=form(editor,"fact",r.id?"Salvar edição":"Adicionar memória",field("Fato",'<textarea name="text" maxlength="500" placeholder="O que a Paty deve lembrar?" required></textarea>')+'<label class="workbench-check"><input name="enabled" type="checkbox"> Usar nas próximas conversas</label><label class="workbench-check"><input name="pinned" type="checkbox"> Fixar no topo</label>',{id:r.id},()=>{drafts.delete(key);showEditor()});
+   f.elements.text.value=r.text||"";f.elements.enabled.checked=!!r.enabled;f.elements.pinned.checked=!!r.pinned;
+   if(r.id)btn(f,"Cancelar edição",()=>{drafts.delete(key);showEditor()});
+   if(r.id)f.dataset.dirty="true";
+   el(editor,"h3","Buscar memórias");
+   const search=el(editor,"form",null,"workbench-form workbench-search");search.innerHTML=field("Buscar",'<input name="text" placeholder="Ex.: preferências de trabalho" required>')+'<button type="submit" class="secondary compact">Buscar</button>';
+   btn(search,"Todas",()=>{search.reset();searchMatches=null;showList(true)});
+   search.onsubmit=async e=>{e.preventDefault();const stamp=epoch;try{const result=await request({op:"search",text:search.elements.text.value});if(current(stamp)&&key==="facts"){searchMatches=Array.isArray(result.matches)?result.matches:[];showList(true)}}catch(err){say(err.message,true)}};
+  }
+  if(key==="goals"){
+   form(editor,"goal","Agendar meta",field("Objetivo recorrente",'<textarea required maxlength="4000" name="text" placeholder="Ex.: acompanhar notícias de um tema"></textarea>')+field("Intervalo (minutos)",'<input required type="number" min="5" max="525600" value="1440" name="minutes">')+field("Alerta se o resultado contiver (opcional)",'<input name="term" placeholder="Palavra ou frase" maxlength="100">'),{},()=>{drafts.delete(key);showEditor()});
+   const a=el(editor,"div",null,"buttonset");btn(a,"Configurar autonomia",()=>window.patyAutonomy?.open(),"secondary","activity");
+   el(editor,"p","Excluir uma meta não cancela tarefas que ela já colocou na fila.","small muted");
+  }
+  if(key==="watches"){
+   form(editor,"watch","Monitorar página",field("Endereço público HTTPS",'<input type="url" required name="text" placeholder="https://…">')+field("Intervalo (minutos)",'<input type="number" name="minutes" required value="60" min="15" max="525600">'),{},()=>{drafts.delete(key);showEditor()});
+  }
+  if(key==="research"){
+   form(editor,"research","Pesquisar e analisar",field("Pergunta ou tema",'<input name="text" required placeholder="O que deseja descobrir?">')+field("Endereços HTTPS (um por linha)",'<textarea name="urls" placeholder="https://…"></textarea>')+field("Tabela opcional",'<textarea name="table" placeholder="Cabeçalho;Coluna 2"></textarea>'),{},()=>{drafts.delete(key);ctx.navigate("inbox")});
+   el(editor,"h2","Extrator local de coluna");
+   el(editor,"p","Registre ou reutilize um extrator de CSV. O resultado será salvo na Entrada.","small muted");
+   form(editor,"parser","Extrair coluna",field("Nome",'<input name="name" pattern="[a-z][a-z0-9_]{0,39}" required placeholder="nome_do_extrator">')+field("Coluna",'<input type="number" name="column" value="1" min="1" max="100" required>')+field("CSV separado por ponto e vírgula",'<textarea name="text" required></textarea>'),{},()=>{drafts.delete(key);ctx.navigate("inbox")});
+  }
+  if(key==="spaces")form(editor,"space","Criar espaço",field("Nome do projeto",'<input name="text" required maxlength="100" placeholder="Ex.: Lançamento do produto">'),{},()=>{drafts.delete(key);showEditor()});
+  if(key==="files"){
+   el(editor,"p","Uma primeira linha por seção como título; separe as seções por --- em uma linha. PNG usa a primeira seção; MP4 sem áudio exibe até 12 seções. No Excel use ponto e vírgula entre colunas e fórmulas simples permitidas.","small muted");
+   const opts=Object.entries(formats).map(([v,t])=>'<option value="'+v+'">'+t+'</option>').join("");
+   const f=form(editor,"studio","Gerar nova versão",field("Título",'<input name="title" required maxlength="100" placeholder="Nome do arquivo">')+field("Formato",'<select name="fmt">'+opts+'</select>')+field("Conteúdo",'<textarea maxlength="100000" name="text" required placeholder="Título da seção e conteúdo" rows="8"></textarea>'),{},()=>{drafts.delete(key);showEditor()});
+   if(r.body!=null){f.elements.title.value=r.title||"";f.elements.fmt.value=r.fmt||"pdf";f.elements.text.value=r.body;f.dataset.dirty="true";btn(f,"Cancelar edição",()=>{drafts.delete(key);showEditor()})}
+  }
+  if(key==="inbox"){
+   const f=form(editor,"enqueue","Enviar à fila",field("Tarefa revisada",'<textarea required maxlength="12000" name="text" placeholder="Descreva a tarefa ou revise o texto compartilhado"></textarea>'),{},()=>{drafts.delete(key);showEditor()});
+   f.elements.text.value=r.text||sharedText;
+   if(f.elements.text.value)f.dataset.dirty="true";
+   sharedText="";
+   if(r.text)btn(f,"Limpar revisão",()=>{drafts.delete(key);showEditor()});
+   el(editor,"p","Ao enviar, os provedores configurados poderão receber este texto. Evite senhas, códigos e dados desnecessários.","small muted");
   }
  }
- if(page==="goals")form(root,"goal","Agendar",'<textarea required maxlength="4000" name="text" placeholder="Objetivo recorrente"></textarea><label>A cada <input required type="number" min="5" max="525600" value="1440" name="minutes"> min</label><input name="term" placeholder="Alertar se o resultado contiver…" maxlength="100">');
- if(page==="watches")form(root,"watch","Monitorar",'<input type="url" required name="text" placeholder="https://…"><label>A cada <input type="number" name="minutes" required value="60" min="15" max="525600"> min</label>');
- if(page==="research"){
-  form(root,"research","Pesquisar e analisar",'<input name="text" required placeholder="Pergunta ou tema"><textarea name="urls" placeholder="https://…"></textarea><textarea name="table" placeholder="Tabela opcional com cabeçalho e colunas separadas por ponto e vírgula"></textarea>');
-  el(root,"h2","Criar ou reutilizar um extrator");
-  el(root,"p","Um nome novo gera e testa um parser de CSV local. Um nome existente reutiliza a coluna já registrada.");
-  form(root,"parser","Extrair coluna",'<input name="name" pattern="[a-z][a-z0-9_]{0,39}" required placeholder="nome_do_extrator"><label>Coluna <input type="number" name="column" value="1" min="1" max="100"></label><textarea name="text" required placeholder="CSV separado por ponto e vírgula"></textarea>');
+ function edit(r){showEditor(r);local(".workbench-editor")?.scrollIntoView({block:"start",behavior:"instant"});local(".workbench-editor input:not([type=checkbox]), .workbench-editor textarea")?.focus({preventScroll:true})}
+ const mime={pdf:"application/pdf",xlsx:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",pptx:"application/vnd.openxmlformats-officedocument.presentationml.presentation",docx:"application/vnd.openxmlformats-officedocument.wordprocessingml.document",html:"text/html;charset=utf-8",png:"image/png",mp4:"video/mp4"};
+ function bytes(data){return Uint8Array.from(atob(data.content),c=>c.charCodeAt(0))}
+ async function shareInvite(r,role){
+  const result=await request({op:"invite",id:r.id,role});
+  // Only expose the link after generating it with explicit click; no automatic sending.
+  ctx.modal("Convite de espaço",'<p class="muted">Quem possuir este link poderá acessar o espaço. Copie e compartilhe somente com o convidado.</p><label class="field"><span>Link do convite</span><textarea id="workbenchInvite" readonly rows="3">'+ctx.escape(result.url)+'</textarea></label>',null,"Fechar","ESPAÇOS");
+  const t=document.getElementById("workbenchInvite");t?.focus();t?.select();
  }
- if(page==="spaces")form(root,"space","Criar espaço",'<input name="text" required placeholder="Nome do projeto" maxlength="100">');
- if(page==="files"){
-  const f=form(root,"studio","Gerar versão",'<input name="title" required placeholder="Título" maxlength="100"><select name="fmt"><option>pdf</option><option>xlsx</option><option>pptx</option><option>docx</option><option>html</option><option>png</option><option>mp4</option></select><textarea maxlength="100000" name="text" required placeholder="Título da seção e conteúdo"></textarea>');
-  if(r.body){f.elements.title.value=r.title;f.elements.fmt.value=r.fmt;f.elements.text.value=r.body}
- }
- if(page==="inbox"){
-  const f=form(root,"enqueue","Enviar à fila",'<textarea required maxlength="12000" name="text" placeholder="Descreva a tarefa"></textarea>');
-  f.elements.text.value=r.text||["title","text","url"].map(k=>shared.get(k)).filter(Boolean).join("\n");
-  for(const k of ["title","text","url"])shared.delete(k)
- }
- if(page==="audit")button(root,"Exportar registro JSON",async()=>download(new Blob([JSON.stringify((await request({op:"export"})).audit,null,2)]),"auditoria.json"))
-}
-function showList(matches){
- const root=q("#list");root.replaceChildren();
- if(page==="research")return;
- const rows=matches?matches.map(id=>state.facts.find(f=>f.id===id)).filter(Boolean).reverse():state[page].slice();
- if(page!=="audit")rows.reverse();
- if(page==="facts")rows.sort((a,b)=>Number(b.pinned)-Number(a.pinned));
- if(!rows.length)el(root,"article","Nenhum registro nesta seção.");
- for(const r of rows){
-  const a=el(root,"article");
-  if(page==="audit"){
-   el(a,"small",new Date(r.stamp).toLocaleString()+" · "+r.actor);
-   el(a,"p",r.tool+" · "+r.decision+(r.details==="{}"?"":"  "+r.details));continue
+ function showList(force=false){
+  const list=local(".workbench-list");if(!list)return;
+  if(key==="research"){
+   list.replaceChildren();el(list,"h2","Onde ficam os resultados?");el(list,"p","Pesquisa e extração criam registros na Entrada. Consulte, revise e encaminhe o conteúdo que desejar.","muted");navButton(list,"Abrir Entrada","inbox","chat");return;
   }
-  el(a,"small",new Date(r.created_at).toLocaleString());
-  el(a,"p",r.title||r.text);
-  const edit=rec=>{showEditor(rec);scrollTo(0,0)};
-  if(page==="facts"){
-   el(a,"p",(r.pinned?"Fixada · ":"")+r.source+" · "+(r.enabled?"Em uso no chat":"Somente local"));button(a,"Editar",()=>edit(r))
-  }
-  if(page==="watches")el(a,"p",r.status+" · A cada "+r.interval/60+" min");
-  if(page==="goals"){
-   el(a,"p",r.status+" · "+(r.enabled?"Próxima verificação prevista em "+new Date(r.due*1000).toLocaleString():"Suspensa"));
-   if(r.alert)el(a,"strong",r.alert)
-  }
-  if(page==="drafts"){
-   el(a,"p",r.text+" · "+(r.state||"Pendente"));
-   button(a,"Solicitar pelo WhatsApp",async()=>{if(confirm("Enviar o caminho e o conteúdo integral deste arquivo ao WhatsApp configurado?"))await act({op:"whatsapp",mid:r.mid,id:r.id})});continue
-  }
-  if(r.draft)el(a,"p",r.draft);
-  if(page==="inbox")button(a,"Revisar",()=>edit(r));
-  if(page==="spaces"){
-   for(const role of ["viewer","editor"])button(a,role==="editor"?"Convidar para editar":"Convidar para ler",async()=>{
-     const d=await request({op:"invite",id:r.id,role});
-     prompt("Quem tiver este link poderá acessar o projeto. Copie e envie somente ao convidado.",d.url)
-   });
-   button(a,"Revogar convites",()=>act({op:"revoke",id:r.id}));
-   for(const i of r.items){
-    if(i.task)button(a,(i.done?"✓ ":"○ ")+i.text,()=>act({op:"toggle",id:r.id,item:i.id}));
-    else el(a,"p",i.text)
+  const all=rowsFor(key), matches=key==="facts"&&searchMatches;
+  const filtered=matches?all.filter(r=>matches.some(id=>String(id)===String(r.id))):all;
+  let next=filtered.slice();if(key!=="audit")next.reverse();if(key==="facts")next.sort((a,b)=>Number(b.pinned)-Number(a.pinned));
+  const sig=JSON.stringify([key,Boolean(state),next,searchMatches]);
+  if(!force&&signature===sig&&!listPending)return;
+  if(!force&&listIsEditing()){listPending=true;return}
+  signature=sig;listPending=false;list.replaceChildren();
+  const head=el(list,"div",null,"panel-head");el(head,"h2",key==="audit"?"Linha do tempo":key==="drafts"?"Criações para aprovação":key==="inbox"?"Itens recebidos":key==="files"?"Artefatos gerados":"Registros");
+  const tools=el(head,"div",null,"buttonset");el(tools,"span",String(next.length)+" registro(s)","badge");
+  if(key==="audit")btn(tools,"Exportar JSON",async()=>{const d=await request({op:"export"});download(new Blob([JSON.stringify(d.audit,null,2)],{type:"application/json"}),"patyhub-auditoria.json")},"secondary","download");
+  if(key==="drafts")navButton(tools,"Todas as missões","missions","missions");
+  if(!state){el(list,"p","Carregando registros…","muted");return}
+  if(!next.length){const empty=el(list,"div",null,"empty");empty.innerHTML=ctx.icon(sections[key].icon);el(empty,"h3",matches?"Nenhuma memória corresponde à busca.":emptyMessages[key]);return}
+  const cards=el(list,"div",null,key==="audit"?"workbench-records workbench-audit":"workbench-records");
+  for(const r of next){
+   const a=el(cards,"article",null,"workbench-record");
+   const info=el(a,"div",null,"workbench-record-meta");
+   el(info,"small",date(key==="audit"?r.stamp:r.created_at),"muted");
+   if(key==="audit"){
+    el(info,"span",r.decision||"Evento","badge");el(a,"h3",(r.actor||"Sistema")+" · "+(r.tool||"Ação"));if(r.details&&r.details!=="{}")el(a,"p",typeof r.details==="string"?r.details:JSON.stringify(r.details),"linewrap");continue
    }
-   form(a,"note","Adicionar",'<input required name="text" placeholder="Nota ou tarefa"><label><input name="task" type="checkbox"> Tarefa</label>',{id:r.id})
+   el(a,"h3",r.title||r.text||"Registro","linewrap");
+   const controls=el(a,"div",null,"buttonset");
+   if(key==="facts"){el(info,"span",r.enabled?"Em uso no chat":"Somente local",r.enabled?"badge good":"badge");if(r.pinned)el(info,"span","Fixada","badge active");if(r.source)el(a,"p",r.source,"small muted");btn(controls,"Editar",()=>edit(r),"secondary","edit")}
+   if(key==="watches"){el(info,"span",r.status||"Monitorando","badge");el(a,"p","A cada "+(r.interval/60)+" min","small muted")}
+   if(key==="goals"){el(info,"span",r.status||(r.enabled?"Ativa":"Suspensa"),r.enabled?"badge active":"badge");el(a,"p",r.enabled&&r.due?"Próxima verificação prevista: "+date(r.due*1000):"Suspensa ou sem previsão","small muted");if(r.alert)el(a,"strong",r.alert,"linewrap")}
+   if(key==="drafts"){
+    el(info,"span",r.state||"Pendente","badge pending");if(r.text&&r.text!==r.title)el(a,"p",r.text,"linewrap");
+    btn(controls,"Abrir missão",()=>ctx.openMission(r.mid,"actions"),"primary","missions");
+    btn(controls,"Solicitar pelo WhatsApp",()=>ask("Solicitar aprovação","Enviar o caminho e o conteúdo integral deste arquivo ao WhatsApp configurado? O acesso expira em 10 minutos.",()=>act({op:"whatsapp",mid:r.mid,id:r.id}),"Solicitar"),"secondary","send");continue
+   }
+   if(r.draft)el(a,"p",r.draft,"linewrap");
+   if(key==="inbox"){if(r.channel)el(info,"span",r.channel,"badge");if(r.text&&r.text!==r.title)el(a,"p",r.text,"linewrap");btn(controls,"Revisar e encaminhar",()=>edit(r),"primary","edit")}
+   if(key==="spaces"){
+    btn(controls,"Convidar para ler",()=>shareInvite(r,"viewer"),"secondary","team");btn(controls,"Convidar para editar",()=>shareInvite(r,"editor"),"secondary","edit");
+    btn(controls,"Revogar convites",()=>ask("Revogar convites","As pessoas convidadas perderão o acesso a este espaço.",()=>act({op:"revoke",id:r.id}),"Revogar"),"secondary","shield");
+    const items=el(a,"div",null,"workbench-space-items");
+    for(const i of (Array.isArray(r.items)?r.items:[])){if(i.task)btn(items,(i.done?"✓ ":"○ ")+i.text,()=>act({op:"toggle",id:r.id,item:i.id}),"secondary");else el(items,"p",i.text,"linewrap")}
+    form(a,"note","Adicionar nota ou tarefa",field("Texto",'<input required name="text" placeholder="Nota ou tarefa">')+'<label class="workbench-check"><input name="task" type="checkbox"> Tarefa</label>',{id:r.id});
+   }
+   if(key==="files"){
+    el(info,"span",(formats[r.fmt]||r.fmt)+" · v"+r.version,"badge active");
+    btn(controls,"Baixar",async()=>{const d=await request({op:"download",id:r.id});download(new Blob([bytes(d)],{type:mime[r.fmt]||"application/octet-stream"}),r.title+"-v"+r.version+"."+r.fmt)},"primary","download");
+    btn(controls,"Ver e editar conteúdo",async()=>{const stamp=epoch,d=await request({op:"download",id:r.id});if(current(stamp))edit({...r,...d})},"secondary","edit");
+    // Text/source preview stays in the editor; generated HTML is never evaluated.
+    continue
+   }
+   const kind={facts:"fact",goals:"goal",watches:"watch",spaces:"space",inbox:"inbox"}[key];
+   if(kind)btn(controls,"Excluir",()=>ask("Excluir registro","Excluir este registro local? A exclusão não altera cópias anteriores nem tarefas já iniciadas.",()=>act({op:"delete",kind,id:r.id}),"Excluir"),"dangerbutton","trash")
   }
-  if(page==="files"){
-   button(a,"Baixar "+r.fmt.toUpperCase()+" · v"+r.version,async()=>{
-    const d=await request({op:"download",id:r.id});
-    download(new Blob([Uint8Array.from(atob(d.content),c=>c.charCodeAt(0))]),r.title+"-v"+r.version+"."+r.fmt)
-   });
-   button(a,"Ver e editar conteúdo",async()=>edit({...r,...await request({op:"download",id:r.id})}));continue
-  }
-  button(a,"Excluir",async()=>{if(confirm("Excluir este registro?"))await act({op:"delete",kind:page==="watches"?"watch":page==="inbox"?"inbox":page.slice(0,-1),id:r.id})}).className="danger"
  }
-}
-async function refresh(){
- const index=++seq, data=await request();if(index!==seq)return;state=data;
- q("#brief").textContent=state.goals.filter(g=>g.enabled).length+" metas ativas   ·   "+state.goals.filter(g=>g.alert).length+" alertas   ·   "+state.pending+" ações aguardando revisão";
- q("#blind").textContent=state.blind?"Visão pausada · Retomar":"Pausar visão do operador";q("#blind").classList.toggle("active",state.blind);
- showList()
-}
-q("#blind").onclick=async()=>{try{await act({op:"privacy",blind:!state.blind})}catch(e){say(e.message)}};
-function navigate(key){
- page=key;const nav=q("nav");nav.replaceChildren();
- for(const [k,[name]] of Object.entries(pages))button(nav,name,()=>navigate(k)).classList.toggle("active",k===page);
- q("h1").textContent=pages[page][0];q("#hint").textContent=pages[page][1];showEditor();if(state)showList()
-}
-navigate(page);refresh().catch(e=>say(e.message));
-setInterval(()=>{if(!document.hidden&&["audit","goals"].includes(page))refresh().catch(e=>say(e.message))},4000);
+ function refreshMetrics(){
+  const target=local(".workbench-metrics");if(!target)return;
+  const values=[["Metas ativas",rowsFor("goals").filter(r=>r.enabled).length,"activity"],["Alertas de metas",rowsFor("goals").filter(r=>r.alert).length,"alert"],["Ações pendentes",state?.pending??0,"shield"]];
+  target.replaceChildren();for(const [title,value,icon] of values){const item=el(target,"div",null,"workbench-metric");const art=el(item,"span",null,"avatar");art.innerHTML=ctx.icon(icon);const copy=el(item,"div");el(copy,"strong",state?value:"—");el(copy,"small",title,"muted")}
+  const blind=local(".workbench-blind");if(blind){blind.textContent=state?.blind?"Visão pausada · Retomar":"Pausar visão do operador";blind.className=state?.blind?"dangerbutton compact workbench-blind":"secondary compact workbench-blind";blind.disabled=!state}
+ }
+ async function refresh(force=false){
+  if(!root?.isConnected)return;
+  const index=++seq,stamp=epoch;
+  try{
+   const data=await request();if(index!==seq||!current(stamp))return;state=data;const error=local(".workbench-error");if(error){error.hidden=true;error.textContent=""}
+   refreshMetrics();showList(force);
+  }catch(e){if(current(stamp)){const error=local(".workbench-error");if(error){error.hidden=false;error.textContent=e.message||"Não foi possível carregar registros."}}}
+ }
+ function mount(target,page,context){
+  if(!sections[page])return;
+  if(root?.isConnected&&key===page&&root.parentNode===target)return;
+  deactivate();key=page;ctx=context;epoch++;signature="";searchMatches=null;listPending=false;editRecord=null;
+  target.replaceChildren();root=el(target,"section",null,"workbench-page");root.dataset.workspacePage=key;
+  const title=el(root,"div",null,"section-heading"), copy=el(title,"div");
+  el(copy,"span",sections[key].group,"eyebrow");el(copy,"h1",sections[key].title);el(copy,"p",sections[key].description,"muted");
+  const tools=el(title,"div",null,"buttonset");btn(tools,"Atualizar",()=>refresh(true),"secondary","refresh");
+  const blind=btn(tools,"Pausar visão do operador",()=>act({op:"privacy",blind:!state?.blind}),"secondary","shield");blind.classList.add("workbench-blind");
+  el(root,"div",null,"notice warn workbench-error").hidden=true;el(root,"div",null,"workbench-metrics");
+  const layout=el(root,"div",null,"workbench-layout");
+  el(layout,"div",null,"panel workbench-editor");el(layout,"div",null,"panel workbench-list");
+  if(!restoreDraft())showEditor();
+  refreshMetrics();showList(true);void refresh(false);
+ }
+ function deactivate(){if(root?.isConnected)rememberDraft();root=null;key=null;epoch++;seq++}
+ function quickLinks(){return Object.entries(sections).map(([id,s])=>({id,title:s.title,icon:s.icon,group:s.group}))}
+ setInterval(()=>{if(!document.hidden&&root?.isConnected&&!requestCount&&["facts","goals","watches","inbox","drafts","audit","spaces","files"].includes(key))void refresh(false)},6000);
+ return {sections,initial,isPage:p=>Object.hasOwn(sections,p),mount,deactivate,quickLinks,refresh};
+})();

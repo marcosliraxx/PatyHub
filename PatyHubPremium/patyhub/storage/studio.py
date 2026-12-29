@@ -4,6 +4,23 @@ import io
 import re
 from ..store import StoreError
 
+def _spreadsheet_cell(value):
+    """Keep formula allowlist; convert conventional numbers into Excel numeric cells.
+
+    Preserve text IDs with leading zeroes and never interpret shell/CSV text as formulas.
+    """
+    if value.startswith("="):
+        if not re.fullmatch(r'=(SUM|AVERAGE|MAX|MIN)\([A-Z]{1,2}\d+:[A-Z]{1,2}\d+\)',value):
+            raise StoreError("Use fórmulas como =SUM(B2:B8).")
+        return value
+    raw=value.strip()
+    if re.fullmatch(r"-?(?:0|[1-9][0-9]{0,14})",raw):
+        return int(raw)
+    if re.fullmatch(r"-?(?:0|[1-9][0-9]{0,12})[.,][0-9]{1,10}",raw):
+        return float(raw.replace(",","."))
+    return value
+
+
 def render(title,body,fmt):
     out=io.BytesIO()
     sections=[(x.split('\n',1)[0][:180],x.partition('\n')[2]) for x in body.split('\n---\n')[:60]]
@@ -27,10 +44,7 @@ def render(title,body,fmt):
         ws.freeze_panes="A2"
         for row in csv.reader(io.StringIO(body),delimiter=";"):
             if len(row)>100:raise StoreError("Máximo de 100 colunas.")
-            for value in row:
-                if value.startswith("=") and not re.fullmatch(r'=(SUM|AVERAGE|MAX|MIN)\([A-Z]{1,2}\d+:[A-Z]{1,2}\d+\)',value):
-                    raise StoreError("Use fórmulas como =SUM(B2:B8).")
-            ws.append(row)
+            ws.append([_spreadsheet_cell(value) for value in row])
         for cell in ws[1]:
             cell.font=Font(bold=True,color="FFFFFF")
             cell.fill=PatternFill("solid",fgColor="155E75")

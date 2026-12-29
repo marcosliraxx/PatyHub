@@ -1,3 +1,12 @@
+Validação 3.1.0: 273 testes de backend aprovados, mais 2 testes da interface integrada (275 no total), teste HTTP real de shell único, autenticação e gravação/consulta de memória. JavaScript validado. Interface visual no navegador Windows, acesso remoto real e serviços externos ainda devem ser homologados.
+
+PATYHUB PREMIUM 3.1.0 — Central unificada
+- Todas as nove ferramentas de trabalho da versão 3.0 estão integradas no menu principal: Memórias, Metas, Monitoramento, Pesquisa e dados, Espaços, Estúdio, Entrada, Aprovações e Auditoria. Não é necessário abrir Painel 3.0 em outra página.
+- Estúdio: números reconhecidos como células numéricas Excel, inclusive decimal com vírgula; fórmulas SUM/AVERAGE/MAX/MIN preservadas.
+- Diagnóstico inclui o painel integrado e as rotas do sistema.
+- Instalação 3.0.1 conservada (Ollama ligado por padrão, Python reaproveitado, backup local).
+- Canal GitHub privado homologacao-3 preservado. A infraestrutura de nuvem e serviços externos continuam dependentes de configuração e autorização; veja COMPARATIVO_PROJETO.txt.
+
 Revisão 3.0.1: 271 testes automatizados (Linux) passaram após a integração; teste adicional de atualização GitHub (15) e diagnóstico local passaram. Sem teste nativo do instalador, interface Windows ou acesso externo por celular. Alguns recursos opcionais dependem de bibliotecas instaladas.
 
 PATYHUB PREMIUM 3.0.1 — Homologação

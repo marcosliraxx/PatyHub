@@ -130,7 +130,7 @@ class Handler(BaseHTTPRequestHandler):
                     "/autonomy.js":("autonomy.js","text/javascript; charset=utf-8"),
                     "/update.js":("update.js","text/javascript; charset=utf-8"),
                     "/remote-settings.js":("remote-settings.js","text/javascript; charset=utf-8")}
-            static.update({"/memory.html":("memory.html","text/html; charset=utf-8"),
+            static.update({"/memory.html":("index.html","text/html; charset=utf-8"),
                 "/hub.js":("hub.js","text/javascript; charset=utf-8"),
                 "/avatar_stage.js":("avatar_stage.js","text/javascript; charset=utf-8"),
                 "/hub.css":("hub.css","text/css; charset=utf-8"),

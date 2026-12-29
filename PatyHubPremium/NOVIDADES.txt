@@ -1,3 +1,10 @@
+PATYHUB PREMIUM 3.1.0 — Central unificada
+- Todas as nove ferramentas de trabalho da versão 3.0 estão integradas no menu principal: Memórias, Metas, Monitoramento, Pesquisa e dados, Espaços, Estúdio, Entrada, Aprovações e Auditoria. Não é necessário abrir Painel 3.0 em outra página.
+- Estúdio: números reconhecidos como células numéricas Excel, inclusive decimal com vírgula; fórmulas SUM/AVERAGE/MAX/MIN preservadas.
+- Diagnóstico inclui o painel integrado e as rotas do sistema.
+- Instalação 3.0.1 conservada (Ollama ligado por padrão, Python reaproveitado, backup local).
+- Canal GitHub privado homologacao-3 preservado. A infraestrutura de nuvem e serviços externos continuam dependentes de configuração e autorização; veja COMPARATIVO_PROJETO.txt.
+
 PATYHUB PREMIUM 3.0.1 — Homologação
 Instalador reparado: reaproveita o Python local, preserva o backup SQLite do Codex, prepara Ollama por padrão conforme solicitado e separa componentes opcionais. Acesso móvel inclui atalho de HTTPS. A versão usa o canal privado homologacao-3 no GitHub, sem substituir o canal anterior. Validação Windows e celular ainda necessária.
 

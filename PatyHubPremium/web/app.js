@@ -29,12 +29,12 @@ const icons={
 };
 function ico(name){return '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">'+(icons[name]||icons.info)+'</svg>'}
 const TOKEN = $('meta[name="paty-token"]').content;
-let data={providers:[],catalogue:[],agents:[],missions:[],settings:{},platform:{},chats:[],assistant_profile:{}}, mission=null, page="chat", missionId=null, missionTab="runs";
+let data={providers:[],catalogue:[],agents:[],missions:[],settings:{},platform:{},chats:[],assistant_profile:{}}, mission=null, page=window.PatyHubWorkspace.initial||"chat", missionId=null, missionTab="runs";
 let chatId=null,chat=null,chatSelected=false,chatDrafts=new Map(),chatJobs=new Map(),chatApprovals=new Map(),chatErrors=new Map(),chatPreparing=false,chatSpeaking=false,chatRecognition=null;
 let dictationAllowed=false,speechAllowed=false,voiceSession=null,voiceSequence=0,dictationState="";
 let providerGrants=[],grantsLoaded=false,realtimeSession=null,realtimeSequence=0,computerConfig=null,modelFallbackConfig=null;
 let searchTerm="", missionFilter="", busy=false, online=false, lastRender="", modalSubmit=null, interval=null;
-const pages={chat:"Conversar",overview:"Visão geral",missions:"Missões",agents:"Agentes",providers:"Provedores",settings:"Permissões"};
+const pages={chat:"Conversar",overview:"Visão geral",missions:"Missões",agents:"Agentes",providers:"Provedores",settings:"Permissões",...Object.fromEntries(window.PatyHubWorkspace.quickLinks().map(x=>[x.id,x.title]))};
 const statusMap={
   rascunho:["Rascunho",""],planejando:["Planejando","active"],executando:["Executando","active"],sintetizando:["Sintetizando","active"],aplicando:["Aplicando","active"],
   pausada:["Pausada","paused"],cancelando:["Cancelando","pending"],cancelada:["Cancelada","bad"],interrompida:["Interrompida","pending"],aguardando_acoes:["Aguardando ações","pending"],
@@ -85,16 +85,31 @@ async function timedPost(path,body,ms=10000){
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 function renderNav(){
   const count=data.missions.filter(m=>activeStatuses.has(m.status)).length;
-  $("#navigation").innerHTML='<div class="navgroup">'+[["chat","chat"],["overview","dashboard"],["missions","missions"],["agents","team"],["providers","providers"]].map(([name,icon])=>'<button class="navbtn '+((page===name||(page==="detail"&&name==="missions"))?"active":"")+'" data-action="nav" data-page="'+name+'" type="button">'+ico(icon)+esc(pages[name])+(name==="missions"&&count?'<span class="navcount">'+count+'</span>':"")+'</button>').join("")+'</div><div class="navcaption">SEGURANÇA</div><div class="navgroup"><button type="button" class="navbtn '+(page==="settings"?"active":"")+'" data-action="nav" data-page="settings">'+ico("shield")+'Permissões</button><button type="button" class="navbtn" data-action="autonomy-open">'+ico("activity")+'Trabalho autônomo</button><button type="button" class="navbtn" data-action="remote-open">'+ico("network")+'Acesso pelo celular</button></div>';
+  const groups=[
+    ["CENTRAL",[["chat","chat"],["overview","dashboard"],["missions","missions"],["agents","team"]]],
+    ["TRABALHO AUTÔNOMO",[["autonomy-open","activity","Fila de trabalho"],["goals","activity"],["watches","clock"],["inbox","chat"]]],
+    ["CONHECIMENTO",[["facts","layers"],["research","search"]]],
+    ["PROJETOS E CRIAÇÃO",[["spaces","folder"],["files","file"]]],
+    ["SEGURANÇA",[["drafts","check"],["audit","shield"],["settings","shield"]]],
+    ["CONFIGURAÇÕES",[["providers","providers"],["remote-open","network","Acesso pelo celular"]]]
+  ];
+  const markup=groups.map(([title,items])=>'<div class="navcaption">'+title+'</div><div class="navgroup">'+items.map(([name,icon,label])=>{
+    const active=page===name||(page==="detail"&&name==="missions"),action=label?name:"nav";
+    return '<button class="navbtn '+(active?"active":"")+'" data-action="'+action+'" data-page="'+name+'" type="button"'+(active?' aria-current="page"':'')+'>'+ico(icon)+esc(label||pages[name])+(name==="missions"&&count?'<span class="navcount">'+count+'</span>':"")+'</button>'
+  }).join("")+'</div>').join("");
+  const nav=$("#navigation");if(nav.dataset.markup!==markup){const top=nav.scrollTop,focused=nav.contains(document.activeElement)?document.activeElement.dataset.page:null;nav.innerHTML=markup;nav.dataset.markup=markup;nav.scrollTop=top;if(focused)nav.querySelector('[data-page="'+focused+'"]')?.focus({preventScroll:true});}
   $("#breadcrumb").textContent=page==="detail"?"Detalhes da missão":pages[page]||"Central";
   const quick=$("#quickMission");if(quick){quick.dataset.action=page==="chat"?"chat-new":"mission-new";quick.innerHTML=ico("plus")+(page==="chat"?"Nova conversa":"Nova missão");}
+}
+function workspaceLinks(){
+  return '<section class="panel workbench-shortcuts"><header class="panel-head"><div><h2>Central de ferramentas</h2><small>Conhecimento, projetos e trabalho autônomo em um só lugar.</small></div></header><div class="workbench-shortcut-grid">'+window.PatyHubWorkspace.quickLinks().map(({id,title,icon})=>'<button class="workbench-shortcut" type="button" data-action="nav" data-page="'+id+'"><span class="avatar">'+ico(icon)+'</span><strong>'+esc(title)+'</strong>'+ico("arrow")+'</button>').join("")+'</div></section>';
 }
 function stat(icon,label,value,variant=""){return '<div class="stat"><div class="stat-icon '+variant+'">'+ico(icon)+'</div><div><div class="stat-value">'+esc(value)+'</div><div class="stat-label">'+esc(label)+'</div></div></div>'}
 function missionRow(m){return '<div class="listrow"><div class="avatar">'+ico("missions")+'</div><div class="grow"><h3>'+esc(m.title||"Missão")+'</h3><div class="small muted">'+esc(m.workspace||"Sem pasta definida")+'</div></div>'+badge(m.status)+ib("Abrir missão","arrow","mission-open",idAttr(m.id))+'</div>'}
 function agentRow(a){return '<div class="listrow"><div class="avatar">'+ico("robot")+'</div><div class="grow"><h3>'+esc(a.name)+'</h3><div class="small muted">'+esc(a.role||"Agente")+'</div></div>'+badge(a.enabled?"enabled":"disabled")+'</div>'}
 function overview(){
   const active=data.missions.filter(m=>activeStatuses.has(m.status)).length, completed=data.missions.filter(m=>m.status==="concluida").length;
-  return '<section class="hero"><div class="hero-mark">'+ico("network")+'</div><span class="eyebrow">PATYHUB · EMPRESA DIGITAL</span><h1>Você define a missão.<br>O gerente organiza a equipe.</h1><p>Coordene agentes de IA, acompanhe a execução e mantenha o controle das ações locais em uma única central.</p><div class="buttonset">'+button("Nova missão","plus","mission-new","primary")+button("Trabalho autônomo","activity","autonomy-open","secondary")+button("Configurar provedores","providers","nav","secondary",'data-page="providers"')+'</div></section><div class="stats-grid">'+stat("missions","Missões registradas",data.missions.length)+stat("activity","Em execução",active,"cyan")+stat("check","Concluídas",completed,"green")+stat("team","Agentes ativos",data.agents.filter(a=>a.enabled).length,"amber")+'</div><div class="grid-2">'+panel("Missões recentes","Estado real das últimas missões",data.missions.length?'<div class="list">'+data.missions.slice(0,7).map(missionRow).join("")+'</div>':empty("missions","Nenhuma missão registrada","Descreva o que precisa; a Central prepara tudo.",button("Criar missão","plus","mission-new","secondary")),button("Ver todas","arrow","nav","textbutton",'data-page="missions"'))+panel("Equipe digital","Agentes configurados na central",data.agents.length?'<div class="list">'+data.agents.slice(0,6).map(agentRow).join("")+'</div>':empty("team","Equipe ainda vazia","Cadastre seus especialistas e associe um provedor de IA."),button("Gerenciar","arrow","nav","textbutton",'data-page="agents"'))+'</div><div class="panel panel-gap"><div class="panel-head"><div><h2>Proteção por missão</h2><small>O controle local pertence a você, não ao modelo.</small></div>'+button("Permissões","shield","nav","secondary compact",'data-page="settings"')+'</div>'+note("O trabalho é executado com acesso limitado à pasta e ao destino definidos. Ações fora da autonomia configurada aguardam sua aprovação.")+'</div>';
+  return '<section class="hero"><div class="hero-mark">'+ico("network")+'</div><span class="eyebrow">PATYHUB · EMPRESA DIGITAL</span><h1>Você define a missão.<br>O gerente organiza a equipe.</h1><p>Coordene agentes de IA, acompanhe a execução e mantenha o controle das ações locais em uma única central.</p><div class="buttonset">'+button("Nova missão","plus","mission-new","primary")+button("Trabalho autônomo","activity","autonomy-open","secondary")+button("Configurar provedores","providers","nav","secondary",'data-page="providers"')+'</div></section><div class="stats-grid">'+stat("missions","Missões registradas",data.missions.length)+stat("activity","Em execução",active,"cyan")+stat("check","Concluídas",completed,"green")+stat("team","Agentes ativos",data.agents.filter(a=>a.enabled).length,"amber")+'</div><div class="grid-2">'+panel("Missões recentes","Estado real das últimas missões",data.missions.length?'<div class="list">'+data.missions.slice(0,7).map(missionRow).join("")+'</div>':empty("missions","Nenhuma missão registrada","Descreva o que precisa; a Central prepara tudo.",button("Criar missão","plus","mission-new","secondary")),button("Ver todas","arrow","nav","textbutton",'data-page="missions"'))+panel("Equipe digital","Agentes configurados na central",data.agents.length?'<div class="list">'+data.agents.slice(0,6).map(agentRow).join("")+'</div>':empty("team","Equipe ainda vazia","Cadastre seus especialistas e associe um provedor de IA."),button("Gerenciar","arrow","nav","textbutton",'data-page="agents"'))+'</div>'+workspaceLinks()+'<div class="panel panel-gap"><div class="panel-head"><div><h2>Proteção por missão</h2><small>O controle local pertence a você, não ao modelo.</small></div>'+button("Permissões","shield","nav","secondary compact",'data-page="settings"')+'</div>'+note("O trabalho é executado com acesso limitado à pasta e ao destino definidos. Ações fora da autonomia configurada aguardam sua aprovação.")+'</div>';
 }
 function missionList(){
   return heading("Missões","Organize os trabalhos e acompanhe as equipes em tempo real.",button("Nova missão","plus","mission-new","primary"))+
@@ -233,6 +248,9 @@ function contextBody(m){const list=safeData(m.context);return panel("Contexto ap
 function missionTabBody(m){switch(missionTab){case"actions":return actionBody(m);case"events":return eventBody(m);case"files":return filesBody(m);case"context":return contextBody(m);default:return runBody(m)}}
 function render(force=false){
   renderNav();
+  const workspace=window.PatyHubWorkspace;
+  if(workspace.isPage(page)){workspace.mount($("#content"),page,{api,toast,navigate,icon:ico,confirm,modal:modalOpen,escape:esc,openMission});lastRender="workspace:"+page;return;}
+  workspace.deactivate();
   let html=page==="chat"?chatPage():page==="missions"?missionList():page==="agents"?agentsPage():page==="providers"?providersPage():page==="settings"?settingsPage():page==="detail"?detailPage():overview();
   if(!force&&html===lastRender)return;
   const target=$("#content"), priorFocus=document.activeElement, editableFocus=["missionSearch","chatInput"].includes(priorFocus?.id)?priorFocus.id:null;
@@ -250,7 +268,7 @@ async function refresh(force=false,showError=false){
 async function openMission(id,tab=null){
   const m=await api("/api/missions/"+encodeURIComponent(id));mission=m;missionId=id;missionTab=tab||(m.status==="falhou"?"events":"runs");page="detail";render(true);window.scrollTo({top:0,behavior:"instant"});$("#shell").classList.remove("menu-open");
 }
-function navigate(p){if(p!=="chat"){stopVoiceConversation();stopDictation();}page=p in pages?p:"chat";if(p!=="missions"){searchTerm="";missionFilter=""}mission=null;missionId=null;lastRender="";$("#shell").classList.remove("menu-open");render(true);if(["chat","providers","settings"].includes(page))refresh(true,true);window.scrollTo({top:0,behavior:"instant"});}
+function navigate(p){if(p!=="chat"){stopVoiceConversation();stopDictation();}page=Object.hasOwn(pages,p)?p:"chat";if(p!=="missions"){searchTerm="";missionFilter=""}mission=null;missionId=null;lastRender="";$("#shell").classList.remove("menu-open");render(true);if(["chat","providers","settings"].includes(page))refresh(true,true);window.scrollTo({top:0,behavior:"instant"});}
 function providerOptions(selected=null,inherit=false){return (inherit?'<option value="">Escolha automática</option>':'<option value="" disabled'+(selected==null?" selected":"")+'>Selecione o provedor</option>')+data.providers.map(p=>'<option value="'+esc(p.id)+'"'+(String(p.id)===String(selected)?" selected":"")+(!providerReady(p)&&String(p.id)!==String(selected)?" disabled":"")+'>'+esc(p.name)+' · '+esc(modelLabel(p))+(providerReady(p)?"":" · pendente")+'</option>').join("")}
 function field(label,name,value="",type="text",attrs="",hint="",full=false){return '<label class="field'+(full?" full":"")+'"><span>'+esc(label)+'</span><input type="'+esc(type)+'" name="'+esc(name)+'" value="'+esc(value)+'" '+attrs+'>'+(hint?'<span class="hint">'+esc(hint)+'</span>':"")+'</label>'}
 function select(label,name,options,attrs="",hint="",full=false){return '<label class="field'+(full?" full":"")+'"><span>'+esc(label)+'</span><select name="'+esc(name)+'" '+attrs+'>'+options+'</select>'+(hint?'<span class="hint">'+esc(hint)+'</span>':"")+'</label>'}
@@ -939,6 +957,7 @@ document.addEventListener("change",e=>{if(e.target.id==="missionFilter"){mission
 $("#menuToggle").innerHTML=ico("menu");$("#refreshButton").innerHTML=ico("refresh");$("#closeModal").innerHTML=ico("close");$("#quickMission").innerHTML=ico("plus")+"Nova missão";
 $("#menuToggle").addEventListener("click",()=>$("#shell").classList.toggle("menu-open"));$("#scrim").addEventListener("click",()=>$("#shell").classList.remove("menu-open"));
 $("#refreshButton").addEventListener("click",()=>window.openGitHubUpdate());
+if(window.PatyHubWorkspace.initial)render(true);
 refresh(true,true);interval=setInterval(()=>{if(!document.hidden&&!modal.open)refresh(false,false)},2500);
 document.addEventListener("visibilitychange",()=>{if(document.hidden){stopVoiceConversation();stopDictation();}else if(!modal.open)refresh(false,false)});window.addEventListener("pagehide",()=>{stopVoiceConversation();stopDictation();realtimeStop();});
 

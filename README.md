@@ -1,23 +1,16 @@
-# PatyHub Premium · Empresa Digital
+# PatyHub Premium 3.1.0 — Central unificada
 
-Central de agentes e operações locais para Windows. Versão estável: **2.2.1**.
+Projeto Windows em homologação, derivado da versão 3.0 do Codex. Este canal privado preserva o canal anterior ArcMod.
 
-## Instalar ou migrar
-Na primeira instalação desta versão, extraia o pacote completo e clique somente em `INSTALAR.vbs`. A Central mantém as conversas, credenciais, preferências e histórico de missões no perfil Windows existente.
+## Uma única Central
+Conversas, missões, agentes, provedores, memória, metas, monitoramento, pesquisa e dados, espaços, Estúdio, entrada, aprovações e auditoria usam o mesmo menu e a mesma interface, sem a janela separada Painel 3.0.
 
-## Novidades
-- Trabalho autônomo: fila persistente, autorização prévia e revogável, agendamento, acompanhamento, pausa e parada.
-- Acesso pelo celular: painel privado HTTPS via Tailscale, pareamento com código temporário; tarefas, progresso, resultados e controles, mesmo em outra rede quando ambos os dispositivos estiverem conectados.
-- Atualização pelo botão do cabeçalho: canal privado GitHub, credencial de leitura única protegida pelo Windows; publicação verificada por commit e hashes, instalação em uma área temporária, backup e recuperação.
-- Ollama local: preparação gráfica opcional, reutilização do ambiente e dos modelos existentes, progresso e cancelamento.
-- Comandos, rotinas, missões, documentos Word e provedores automáticos da 2.1.0 preservados.
+## Uso
+- Extraia o ZIP inteiro e execute somente INSTALAR.vbs. O instalador reutiliza Python e dependências, mantém backup dos dados locais e prepara Ollama por padrão (conforme solicitado pelo proprietário).
+- Feche a Central anterior antes da instalação. O computador permanece com a mesma conta Windows para acesso às credenciais protegidas.
+- Para futuras atualizações pelo botão do cabeçalho, configure uma credencial GitHub Contents: Read-only apenas deste repositório privado. O canal desta edição é homologacao-3.
+- Acompanhamento móvel privado exige Tailscale nos dois aparelhos, HTTPS habilitado e código de pareamento. A Central precisa ficar em execução.
+- As funcionalidades locais e a arquitetura corporativa planejada estão detalhadas em PatyHubPremium/COMPARATIVO_PROJETO.txt e PatyHubPremium/LEIA-ME.txt. Integrações que exigem infraestrutura ou credenciais não são ativadas automaticamente.
 
-## Funcionamento
-O computador precisa estar ligado e a Central em execução. A fila pode continuar com o navegador fechado; tarefas que dependam da interface Windows aguardam uma sessão interativa desbloqueada. A Central não desbloqueia o Windows, não contorna controles do sistema, e não realiza ações irreversíveis ou sensíveis sem autorização adequada. É possível configurar o início junto com o login e evitar suspensão enquanto houver trabalho.
-
-Para o celular, instale o Tailscale nos dois aparelhos, entre com a mesma conta e use **Acesso pelo celular** no PatyHub. Não use Funnel nem abra portas do roteador. O painel acompanha atividade e resultados. Opcionalmente, permite prévias temporárias de páginas públicas no navegador isolado do operador. Não transmite a tela completa do Windows.
-
-Para o atualizador, use uma credencial fine-grained do GitHub com acesso somente a este repositório e permissão **Contents: Read-only**. Não compartilhe a credencial. O programa não guarda tokens no repositório.
-
-## Desenvolvimento
-O código fica em `PatyHubPremium/`. Execute `python -m unittest discover -s tests` nessa pasta. A publicação é identificada por `patyhub-release.json` na raiz, com versão e SHA-256 de cada arquivo da aplicação no mesmo commit. Uma versão nova só deve ser publicada após testes e atualização conjunta do manifesto.
+## Validação
+Na pasta PatyHubPremium, execute python app.py --check --no-browser e python -m unittest discover -s tests. A validação no computador Windows e no celular real continua necessária; serviços externos, VM corporativa e pagamentos reais não são provisionados pela instalação local.

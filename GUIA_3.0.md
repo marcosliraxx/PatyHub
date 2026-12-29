@@ -1,4 +1,4 @@
-# PatyHub Premium 3.0.1 · Guia de atualização
+# PatyHub Premium 3.1.0 · Guia de atualização
 
 **Edição para homologação.** O ZIP contém o sistema completo derivado do 2.2.0. A instalação local pode ser testada agora. A arquitetura corporativa do PDF foi implementada parcialmente. Veja a tabela abaixo antes de conectar serviços ou dados sensíveis.
 
@@ -7,12 +7,12 @@
 1. Termine as missões em andamento e feche a Central pelo atalho **Encerrar PatyHub Premium**. Feche também os serviços opcionais, se já os estiver usando. Guarde uma cópia de `%LOCALAPPDATA%\PatyHubPremium` em local protegido. Não desinstale a versão anterior.
 2. Extraia o ZIP inteiro em uma pasta nova. Mantenha **INSTALAR.vbs** ao lado da pasta **PatyHubPremium**. Execute **INSTALAR.vbs** na mesma conta Windows usada no 2.2.1. Ollama vem marcado (downloads podem ocupar vários GB). A instalação pode baixar Python e bibliotecas. Marque a opção de navegador de IA para pesquisar e monitorar páginas públicas.
 3. O instalador solicita o encerramento da Central anterior, cria uma cópia verificada do SQLite existente em `%LOCALAPPDATA%\PatyHubPremium\backups` e testa a nova aplicação em banco temporário. O código anterior fica em uma pasta PatyHub-anterior no diretório de programas do usuário. As chaves DPAPI dependem da mesma conta Windows.
-4. Abra a Central e confirme a versão 3.0.1 no rodapé. Confira as conversas, os provedores, os projetos e as permissões antes de voltar a usar a autonomia. Clique em **Painel 3.0** no cabeçalho. Para conferir o funcionamento local, execute Diagnostico.cmd e Testar.cmd na instalação. O instalador Windows não foi executado no ambiente Linux de desenvolvimento.
+4. Abra a Central e confirme a versão 3.1.0 no rodapé. Confira as conversas, os provedores, os projetos e as permissões antes de voltar a usar a autonomia. As ferramentas novas estão diretamente no menu lateral da Central. Para conferir o funcionamento local, execute Diagnostico.cmd e Testar.cmd na instalação. O instalador Windows não foi executado no ambiente Linux de desenvolvimento.
 5. Se precisar reverter, encerre a Central e preserve uma cópia dos dados atuais, inclusive os arquivos WAL e SHM. Use o instalador 2.2.0 original e restaure a cópia integral anterior com o aplicativo fechado, em pasta de dados limpa. Não misture arquivos WAL ou SHM antigos com uma cópia do SQLite. A reversão perde alterações feitas depois do backup se não forem preservadas separadamente.
 
 ## Canal de atualização
 
-Esta edição de homologação usa o canal GitHub privado homologacao-3. O canal ArcMod preserva a versão 2.2.1. Após instalar o ZIP 3.0.1 e validar o Windows, as próximas versões da linha 3.x poderão ser instaladas pelo botão Atualizar sistema.
+Esta edição de homologação usa o canal GitHub privado homologacao-3. O canal ArcMod preserva a versão 2.2.1. Após instalar o ZIP 3.1.0 e validar o Windows, as próximas versões da linha 3.x poderão ser instaladas pelo botão Atualizar sistema.
 
 ## Primeiro uso
 

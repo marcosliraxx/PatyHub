@@ -503,6 +503,7 @@ $install.Add_Click({
         foreach($item in @('app.py','patyhub','web','tests','LEIA-ME.txt','COMECE_AQUI.txt','VALIDACAO.txt','NOVIDADES.txt','Iniciar.cmd','Iniciar.ps1','Diagnostico.cmd','Testar.cmd','Instalar_Navegador_IA.cmd','Instalador.ps1','INSTALAR.cmd')){
             Copy-Item -LiteralPath (Join-Path $PSScriptRoot $item) -Destination $stage -Recurse -Force
         }
+        if(Test-Path -LiteralPath (Join-Path $PSScriptRoot 'COMPARATIVO_PROJETO.txt') -PathType Leaf){Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'COMPARATIVO_PROJETO.txt') -Destination $stage -Force}
         # Runtime is deliberately separate from staged app; no venv relocation.
         $runtimeName=Split-Path -Leaf $script:runtime
         $cmd="@echo off`r`nsetlocal`r`nset `"PLAYWRIGHT_BROWSERS_PATH=%LOCALAPPDATA%\PatyHubPremium\browsers`"`r`n`"%LOCALAPPDATA%\PatyHubPremium\$runtimeName\Scripts\python.exe`" -u `"%~dp0app.py`" %*`r`nif errorlevel 1 pause`r`n"

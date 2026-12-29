@@ -1,7 +1,67 @@
 <!doctype html>
-<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="paty-token" content="__PATY_TOKEN__">
-<title>Painel 3.0 · PatyHub</title><link rel="stylesheet" href="/hub.css"><link rel="icon" href="/favicon.svg"><script defer src="/hub.js"></script></head>
-<body><header><a href="/">Paty<span>Hub</span></a><small>PREMIUM 3.0</small><button id="blind">Controle manual</button></header>
-<main><aside><nav></nav><a href="/">← Central</a></aside>
-<section><div id="brief"></div><h1></h1><p id="hint"></p><div id="editor"></div><div id="list"></div></section></main>
-<output role="status" hidden></output></body></html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="paty-token" content="__PATY_TOKEN__">
+  <meta name="color-scheme" content="dark">
+  <title>PatyHub Premium · Empresa Digital</title>
+  <link rel="manifest" href="/manifest.json">
+  <script src="/avatar_stage.js" defer></script>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="stylesheet" href="/style.css">
+  <script src="/ollama_inapp.js" defer></script>
+  <script src="/hub.js" defer></script>
+  <script src="/app.js" defer></script>
+  <script src="/autonomy.js" defer></script>
+  <script src="/update.js" defer></script>
+  <script src="/remote-settings.js" defer></script>
+</head>
+<body>
+  <div id="shell" class="shell">
+    <aside class="sidebar" id="sidebar">
+      <div class="brand">
+        <span class="brandmark" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+        <div class="brandname">Paty<span>Hub</span><small>EMPRESA DIGITAL</small></div>
+        <span class="premium">PRO</span>
+      </div>
+      <nav id="navigation" aria-label="Navegação principal"></nav>
+      <div class="sidebottom">
+        <div class="local-status"><span class="pulse"></span><div><strong>Central local</strong><small id="connection">Conectando...</small></div></div>
+        <div class="side-note">Controle nas tuas mãos.<br>Credenciais e tarefas locais.</div>
+      </div>
+    </aside>
+    <button id="scrim" class="scrim" aria-label="Fechar menu"></button>
+    <div class="mainframe">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button class="iconbutton mobile-toggle" id="menuToggle" aria-label="Abrir menu" title="Menu"></button>
+          <div class="crumb"><span>Central</span><span class="crumb-sep">/</span><strong id="breadcrumb">Visão geral</strong></div>
+        </div>
+        <div class="topbar-actions">
+          <span id="realtimeStatus" class="realtime-status" hidden></span><span class="health-pill" id="health"><span class="pulse"></span> Sincronizando</span>
+          <button class="iconbutton" id="refreshButton" title="Atualizar sistema" aria-label="Atualizar sistema"></button>
+          <button class="primary compact" data-action="mission-new" id="quickMission"></button>
+        </div>
+      </header>
+      <main id="content" tabindex="-1" aria-live="off">
+        <div class="loading"><span class="spinner"></span> Carregando tua empresa digital...</div>
+      </main>
+      <footer class="footer"><span>PatyHub Premium · v3.1.0</span><span>Empresa digital · Controle por missão</span></footer>
+    </div>
+  </div>
+  <audio id="realtimeAudio" autoplay playsinline hidden></audio>
+  <div class="toast-stack" id="toastStack" role="status" aria-live="polite"></div>
+  <dialog id="modal" aria-labelledby="modalTitle">
+    <form id="modalForm" class="modal-inner">
+      <header class="modal-head"><div><span class="eyebrow" id="modalKicker">CENTRAL</span><h2 id="modalTitle"></h2></div><button type="button" class="iconbutton" id="closeModal" title="Fechar" aria-label="Fechar"></button></header>
+      <div id="modalBody" class="modal-body"></div>
+      <footer id="modalFooter" class="modal-footer">
+        <button type="button" class="secondary" id="cancelModal">Cancelar</button>
+        <button type="submit" class="primary" id="confirmModal">Salvar</button>
+      </footer>
+    </form>
+  </dialog>
+  <noscript>Ative o JavaScript para operar a central local.</noscript>
+</body>
+</html>

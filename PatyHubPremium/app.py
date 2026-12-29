@@ -15,7 +15,7 @@ import urllib.request
 import webbrowser
 
 ROOT=Path(__file__).resolve().parent
-VERSION="3.0.1"
+VERSION="3.1.0"
 def log(code, exc=None):
     # Deliberately no exception message, paths, URLs, API keys, prompts or tracebacks.
     line=f"{time.strftime('%Y-%m-%d %H:%M:%S')} | {VERSION} | {code}"
@@ -39,13 +39,14 @@ def readiness(server):
     deadline=time.monotonic()+5
     while time.monotonic()<deadline:
         try:
-            for path in ("/","/app.js","/style.css","/favicon.svg","/autonomy.js","/update.js","/ollama_inapp.js","/remote-settings.js","/api/state","/api/autonomy","/api/github-update/state"):
+            for path in ("/","/app.js","/style.css","/favicon.svg","/autonomy.js","/update.js","/ollama_inapp.js","/remote-settings.js","/hub.js","/hub.css","/manifest.json","/api/state","/api/autonomy","/api/github-update/state","/api/v3"):
                 req=urllib.request.Request(server.origin+path,headers={"X-Paty-Token":server.token})
                 with client.open(req,timeout=2) as f:
                     body=f.read()
                     if f.status!=200 or not body:raise RuntimeError("response")
                     if path=="/api/state" and "providers" not in json.loads(body):raise RuntimeError("api")
                     if path=="/api/autonomy" and "jobs" not in json.loads(body):raise RuntimeError("autonomy")
+                    if path=="/api/v3" and "facts" not in json.loads(body):raise RuntimeError("workbench")
                     if path=="/api/github-update/state" and json.loads(body).get("version")!=VERSION:raise RuntimeError("version")
             return
         except Exception:
