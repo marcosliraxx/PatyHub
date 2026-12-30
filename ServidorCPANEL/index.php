@@ -35,15 +35,12 @@ function cookie_set(string $v,int $when): void {
     setcookie(COOKIE,$v,['expires'=>$when,'path'=>'/','secure'=>true,'httponly'=>true,'samesite'=>'Strict']);
 }
 function private_dir(): string {
-    // cPanel home directory, deliberately outside public_html and subdomain roots.
     $dir=realpath(__DIR__);$root=realpath($_SERVER['DOCUMENT_ROOT']??'');
-    if(!$dir||!$root||!preg_match('#^(/home[0-9]*/[^/]+)(?:/|$)#',$dir,$m)) fail('Hospedagem sem diretório privado reconhecido.',503);
-    $home=realpath($m[1]);if(!$home||$home!==$m[1])fail('Diretório privado indisponível.',503);
-    $data=$home.'/.patyhub-relay-'.substr(hash('sha256',PATY_ORIGIN),0,16);
-    if($data===$root||str_starts_with($data.'/',rtrim($root,'/').'/')||str_starts_with($data.'/',rtrim($dir,'/').'/')||is_link($data))
-        fail('Armazenamento não pode ficar na pasta pública.',503);
-    if(!is_dir($data) && !@mkdir($data,0700,true) && !is_dir($data))fail('Não foi possível criar armazenamento privado.',503);
-    if(!is_dir($data)||is_link($data)||!@chmod($data,0700))fail('Armazenamento privado indisponível.',503);
+    if(!$dir||!$root||$dir!==$root||basename($dir)!=='public') fail('Configure a raiz do domínio na pasta public.',503);
+    $data=dirname($dir).'/storage';
+    if(is_link($data)||$data===$root||str_starts_with($data.'/',rtrim($root,'/').'/')) fail('Armazenamento não pode ficar na pasta pública.',503);
+    if(!is_dir($data)&&!@mkdir($data,0700,true)&&!is_dir($data)) fail('Não foi possível criar armazenamento privado.',503);
+    if(!is_dir($data)||is_link($data)||!@chmod($data,0700)) fail('Armazenamento privado indisponível.',503);
     return $data;
 }
 function with_state(callable $fn): array {

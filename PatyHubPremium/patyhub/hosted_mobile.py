@@ -4,9 +4,9 @@ No inbound listener, arbitrary API proxy, remote shell, screen or credential
 transfer. The owner's hosting server is a trusted intermediary, not E2EE.
 """
 from __future__ import annotations
-import hashlib, json, re, secrets, threading, time
+import hashlib, json, re, secrets, threading, time, ssl, socket
 from urllib.request import Request, build_opener, HTTPRedirectHandler
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from .remote_dashboard import RemoteError, _job, _submit_allowed
 from .store import StoreError, protect, unprotect
@@ -49,12 +49,43 @@ class HostedMobile:
         body=json.dumps(data,ensure_ascii=False).encode()
         if len(body)>800000:raise RemoteError("Mensagem muito grande.")
         req=Request(url+"/index.php?api=1",data=body,headers={"Content-Type":"application/json","Accept":"application/json","Cache-Control":"no-store"},method="POST")
+        allowed={
+            "Chave de instalação inválida.", "Servidor já associado a um computador.",
+            "Dispositivo não autorizado.", "Acesso desativado.", "Hospedagem sem diretório privado reconhecido.",
+            "Diretório privado indisponível.", "Armazenamento não pode ficar na pasta pública.",
+            "Não foi possível criar armazenamento privado.", "Armazenamento privado indisponível.", "Configure a raiz do domínio na pasta public.",
+            "Não foi possível gravar estado.", "Estado indisponível.", "Servidor indisponível. Confira a configuração de hospedagem.",
+            "Servidor ocupado.", "Estado excedeu limite.", "Solicitação recusada."
+        }
         try:
-            with build_opener(NoRedirect()).open(req,timeout=7) as res:
+            with build_opener(NoRedirect()).open(req,timeout=12) as res:
                 raw=res.read(800001)
                 if len(raw)>800000:raise RemoteError("Resposta muito grande.")
                 result=json.loads(raw)
-        except Exception:raise RemoteError("Não foi possível confirmar a conexão HTTPS com o servidor próprio.") from None
+        except HTTPError as exc:
+            try:
+                err=json.loads(exc.read(8001));message=err.get("error") if isinstance(err,dict) else None
+            except Exception:message=None
+            if isinstance(message,str) and message in allowed:
+                raise RemoteError(f"Servidor HTTP {exc.code}: {message}") from None
+            if exc.code in (301,302,303,307,308):
+                raise RemoteError("O servidor redirecionou a API. Confira o endereço HTTPS exato.") from None
+            raise RemoteError(f"Servidor retornou HTTP {exc.code}. Confira a hospedagem e o registro de erros do subdomínio.") from None
+        except URLError as exc:
+            reason=exc.reason
+            if isinstance(reason,ssl.SSLCertVerificationError):
+                raise RemoteError("Certificado HTTPS não validado pelo Python do Windows. Confira o SSL do subdomínio e a cadeia de certificados.") from None
+            if isinstance(reason,socket.gaierror):
+                raise RemoteError("O Windows não conseguiu resolver o endereço do servidor (DNS).") from None
+            if isinstance(reason,(TimeoutError,socket.timeout)):
+                raise RemoteError("Tempo limite na conexão HTTPS com o servidor.") from None
+            raise RemoteError("Falha de rede HTTPS: confira conexão, firewall e certificado.") from None
+        except (TimeoutError,socket.timeout):
+            raise RemoteError("Tempo limite na conexão HTTPS com o servidor.") from None
+        except (ValueError, UnicodeError):
+            raise RemoteError("O servidor respondeu, mas não entregou o JSON esperado da API.") from None
+        except OSError:
+            raise RemoteError("Falha de rede HTTPS: confira conexão e certificado.") from None
         if not isinstance(result,dict) or result.get("ok") is not True:
             raise RemoteError("Servidor próprio recusou a solicitação.")
         return result
@@ -88,6 +119,7 @@ class HostedMobile:
                 if data.get("confirmed") is not True:raise RemoteError("Confirme o acesso remoto neste computador.")
                 url=origin(data.get("origin",rec["origin"]))
                 key=data.get("setup_key","")
+                if isinstance(key,str):key=key.strip()
                 if not rec.get("sealed") or url!=rec.get("origin") or key:
                     if not isinstance(key,str) or not TOKEN.fullmatch(key):raise RemoteError("Informe a chave de instalação privada.")
                     # Persist a sealed pending token first. A lost enrollment response
@@ -99,12 +131,14 @@ class HostedMobile:
                         rec.update(pending_origin=url,pending_sealed=sealed)
                         self._write(rec)
                     generation=secrets.token_hex(16)
-                    self.request(url,{"action":"enroll","setup_key":key,"device_token":token,"generation":generation})
+                    try:self.request(url,{"action":"enroll","setup_key":key,"device_token":token,"generation":generation})
+                    except RemoteError as exc:raise RemoteError("Cadastro: "+str(exc)) from None
                     rec={"id":CONFIG,"origin":url,"sealed":sealed,"enabled":False,"jobs":{},"generation":generation,
                          "pending_origin":"","pending_sealed":""}
                     self._write(rec)
                 generation=secrets.token_hex(16)
-                self._call(rec,"activate",generation=generation)
+                try:self._call(rec,"activate",generation=generation)
+                except RemoteError as exc:raise RemoteError("Ativação: "+str(exc)) from None
                 rec.update(enabled=True,generation=generation,jobs={})
                 self._write(rec);self.message="Servidor próprio conectado. Gere um código para o celular."
                 self.connected=True;self.last=time.monotonic();self.wake.set()

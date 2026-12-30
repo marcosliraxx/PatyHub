@@ -33,7 +33,7 @@
       const add=(label,action,confirmation,cls="secondary")=>{
         const b=el("button",label,cls+" compact");b.type="button";group.append(b);
         const run=async()=>{
-          if(busy)return;busy=true;b.disabled=true;
+          if(busy)return;busy=true;b.disabled=true;target.querySelectorAll(".form-error").forEach(x=>x.remove());
           try{const payload={action};if(action==="enable"){payload.origin=origin.value;payload.setup_key=key.value;payload.confirmed=true}
             const state=await timedPost("/api/hosted-mobile/settings",payload,30000);key.value="";render(state)}
           catch(err){target.append(el("div",err.message,"form-error"));b.disabled=false}

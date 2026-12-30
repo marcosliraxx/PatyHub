@@ -1,4 +1,6 @@
-import tempfile, types, unittest, hashlib
+import tempfile, types, unittest, hashlib, io, ssl
+from unittest.mock import patch
+from urllib.error import HTTPError, URLError
 from patyhub.hosted_mobile import HostedMobile, origin, DEFAULT_ORIGIN, RemoteError
 from patyhub.store import Store
 
@@ -79,3 +81,14 @@ class HostedTests(unittest.TestCase):
         with self.assertRaises(RemoteError):self.enable()
         self.mobile.request=self.request;self.enable()
         self.assertEqual(seen[0]["device_token"],self.calls[0][1]["device_token"])
+
+    def test_real_request_diagnostics(self):
+        for body,code,expected in [(br'{"ok":false,"error":"Chave de instala\u00e7\u00e3o inv\u00e1lida."}',403,"Chave de instalação inválida"),
+                                   (b"<html>denied</html>",403,"HTTP 403"),
+                                   (b"",302,"redirecionou")]:
+            opener=types.SimpleNamespace(open=lambda *a,**k: (_ for _ in ()).throw(HTTPError(DEFAULT_ORIGIN,code,"err",{},io.BytesIO(body))))
+            with patch("patyhub.hosted_mobile.build_opener",return_value=opener):
+                with self.assertRaisesRegex(RemoteError,expected):self.mobile._request(DEFAULT_ORIGIN,{"action":"test"})
+        opener=types.SimpleNamespace(open=lambda *a,**k: (_ for _ in ()).throw(URLError(ssl.SSLCertVerificationError("certificate"))))
+        with patch("patyhub.hosted_mobile.build_opener",return_value=opener):
+            with self.assertRaisesRegex(RemoteError,"Certificado HTTPS"):self.mobile._request(DEFAULT_ORIGIN,{"action":"test"})

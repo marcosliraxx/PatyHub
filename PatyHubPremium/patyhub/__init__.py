@@ -1,2 +1,2 @@
 """PATY HUB Premium — local agent company."""
-__version__ = "3.2.1"
+__version__ = "3.2.2"

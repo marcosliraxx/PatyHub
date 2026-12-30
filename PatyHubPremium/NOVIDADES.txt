@@ -1,3 +1,5 @@
+3.2.2 — Diagnóstico específico de conexão do servidor próprio, correção de mensagens duplicadas e compatibilidade cPanel.
+
 3.2.1 — Painel móvel com servidor próprio HTTPS no cPanel, ativação local, pareamento revogável e tarefas autorizadas na fila. Tailscale permanece opcional. Instalação do servidor separada; exige teste real no iPhone e Windows.
 
 PATYHUB PREMIUM 3.2.0 — Reconhecimento visual do Google
