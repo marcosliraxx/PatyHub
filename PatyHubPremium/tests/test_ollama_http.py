@@ -11,7 +11,7 @@ from patyhub import ollama_setup as setup
 class OllamaHTTPTests(unittest.TestCase):
  def test_status_then_approved_start_cancel_no_registration(self):
   with tempfile.TemporaryDirectory() as temp:
-   e=Engine(Store(temp));server=HubServer(e,Path(__file__).resolve().parents[1]/"web")
+   e=Engine(Store(temp));server=HubServer(e,Path(__file__).resolve().parents[1]/"web",account_verifier=lambda:True)
    threading.Thread(target=server.serve_forever,daemon=True).start()
    def req(path,data=None,code=200):
     h={"X-Paty-Token":server.token}

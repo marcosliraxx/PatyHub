@@ -16,7 +16,7 @@ class DeleteChatTest(unittest.TestCase):
     def test_delete_authorization_scope_and_active_job_guards(self):
         with tempfile.TemporaryDirectory() as tmp:
             engine=Engine(Store(Path(tmp)/"db"))
-            server=HubServer(engine,WEB)
+            server=HubServer(engine,WEB,account_verifier=lambda:True)
             thread=threading.Thread(target=server.serve_forever,daemon=True)
             thread.start()
             try:

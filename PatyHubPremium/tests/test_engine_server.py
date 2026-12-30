@@ -76,7 +76,7 @@ class EngineServerTest(unittest.TestCase):
         (self.web/"index.html").write_text('<meta name="paty-token" content="__PATY_TOKEN__">')
         (self.web/"app.js").write_text("console.log('test')")
         (self.web/"style.css").write_text("body {}")
-        self.server=HubServer(self.engine,self.web);self.thread=serve(self.server)
+        self.server=HubServer(self.engine,self.web,account_verifier=lambda:True);self.thread=serve(self.server)
     def tearDown(self):
         self.engine.shutdown()
         self.server.shutdown();self.server.server_close()

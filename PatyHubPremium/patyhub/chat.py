@@ -1,6 +1,7 @@
 """Private local conversation records, opt-in profile and explicitly approved inference."""
 from __future__ import annotations
 import copy,hashlib,hmac,json,re,threading,time
+from .access_gate import account_allowed,MESSAGE as ACCESS_MESSAGE
 from .store import uid,now,StoreError
 from .providers import ProviderError
 
@@ -172,6 +173,7 @@ class ChatService:
         return hashlib.sha256(json.dumps([recent,text],ensure_ascii=False).encode("utf-8")).hexdigest()
     def prepare(self,id,text=None):
         with self.engine.lock,self.lock:
+            if not account_allowed(self.engine):raise ChatError(ACCESS_MESSAGE)
             if self.closed or self.engine.closing:raise ChatError("A Central está encerrando.")
             c=self.store.get("chat",id)
             if text is not None:text=_text(text,MAX_TEXT)
@@ -204,6 +206,7 @@ class ChatService:
         if not text:raise ChatError("Digite sua mensagem.")
         if data.get("approve_egress") is not True and data.get("standing") is not True:raise ChatError("Autorize os provedores e possíveis custos antes de enviar.")
         with self.engine.lock,self.lock:
+            if not account_allowed(self.engine):raise ChatError(ACCESS_MESSAGE)
             if self.closed or self.engine.closing:raise ChatError("A Central está encerrando.")
             if id in self.active or self.workers>=4:raise ChatError("Aguarde a resposta atual ou cancele; há conversas em andamento.")
             c=self.store.get("chat",id)
@@ -263,6 +266,7 @@ class ChatService:
                 model_snapshot=self.engine.model_pool.snapshot(pairs)
                 signature=self.engine._route_signature(pairs)
                 def route_gate():
+                    if not account_allowed(self.engine):raise ProviderError(ACCESS_MESSAGE,kind="cancelled")
                     with self.engine.lock:
                         try:
                             latest=[self.engine._provider_snapshot(p["id"]) for p,_ in pairs]

@@ -115,7 +115,7 @@
       '<label for="patyHostedSetup">Chave privada de instalação</label><input id="patyHostedSetup" type="password" autocomplete="off"></div>'+
       '<div id="patyHostedBody" role="status">Conferindo configuração...</div>'+
       '<p class="small muted">O computador deve estar ligado e a Central em execução. O servidor recebe somente as tarefas remotas e seus resultados. Permissões locais continuam valendo. A tela, senhas, conversas anteriores e arquivos pessoais não são enviados automaticamente.</p>'+
-      '<p class="small muted">A conta online e o login deste aplicativo são independentes. Tu pode deixar o aplicativo local sem senha e continuar com a conta online autenticada.</p>'+
+      '<p class="small muted">Uma conta online com licença ativa é obrigatória. Se quiser proteção adicional neste computador, configure também a senha local.</p>'+
       '<button class="secondary" type="button" data-action="security-open">Configurar login local opcional</button>'+
       '<button type="button" class="secondary" id="patyLegacyMobile">Outra opção: conexão Tailscale</button></div>');
     const target=document.getElementById("patyHostedBody"),
@@ -187,7 +187,7 @@
   function showLocalSecurity(root,state){
     const enabled=state.enabled===true, badge=enabled?"Login local ativo":"Aplicativo sem senha";
     const current=enabled?field("Senha atual","current_password","","password",'autocomplete="current-password" required'):"";
-    const body='<div class="config-status"><strong>'+badge+'</strong><p>Escolhe se quer exigir um login ao abrir o aplicativo. A conta online usa a própria autenticação e continua independente.</p></div>'+
+    const body='<div class="config-status"><strong>'+badge+'</strong><p>Escolhe se quer exigir um login ao abrir o aplicativo. A conta online ativa continua obrigatória. Esta senha oferece proteção adicional neste computador.</p></div>'+
       '<form id="patyLocalForm"><div class="fieldgrid single">'+current+
       field("Nome de usuário local","username",state.username||"","text",'autocomplete="username" required maxlength="80" minlength="2"')+
       field("Nova senha local","new_password","","password",'autocomplete="new-password" required')+
@@ -195,7 +195,7 @@
       '<div class="buttonset"><button class="primary" type="submit">'+(enabled?"Salvar alteração":"Ativar login local")+'</button>'+
       (enabled?'<button class="secondary" type="button" id="patyLocalLogout">Sair da Central</button><button class="dangerbutton" type="button" id="patyLocalDisable">Desativar login local</button>':"")+'</div></form>'+
       '<p class="small muted mt10">Não existe senha padrão. A senha local não será enviada ao portal.</p><div id="patyLocalConfirm"></div>';
-    pageLayout(root,"Login local opcional","Controle a proteção da Central sem desvincular tua Conta PatyHub.",body);
+    pageLayout(root,"Login local opcional","Proteção local adicional à conta PatyHub obrigatória.",body);
     const form=root.querySelector("#patyLocalForm"),confirmBox=root.querySelector("#patyLocalConfirm");
     form.onsubmit=async e=>{
       e.preventDefault();const submit=form.querySelector('button[type="submit"]');if(submit.disabled)return;submit.disabled=true;
@@ -210,7 +210,7 @@
     const disable=root.querySelector("#patyLocalDisable"),logout=root.querySelector("#patyLocalLogout");
     if(disable)disable.onclick=()=>{
       confirmBox.className="config-confirm";
-      confirmBox.innerHTML='<h3>Desativar login local</h3><p>O aplicativo passará a abrir sem senha neste computador. A conta online continuará vinculada. Informe tua senha local para confirmar.</p><form id="patyDisableForm">'+field("Senha atual","current_password","","password",'autocomplete="current-password" required')+'<div class="buttonset"><button class="dangerbutton" type="submit">Confirmar desativação</button><button class="secondary" type="button" id="patyCancelDisable">Voltar</button></div></form>';
+      confirmBox.innerHTML='<h3>Desativar login local</h3><p>A proteção por senha local adicional será desativada. A conta online ativa continua obrigatória. Informe tua senha local para confirmar.</p><form id="patyDisableForm">'+field("Senha atual","current_password","","password",'autocomplete="current-password" required')+'<div class="buttonset"><button class="dangerbutton" type="submit">Confirmar desativação</button><button class="secondary" type="button" id="patyCancelDisable">Voltar</button></div></form>';
       const f=confirmBox.querySelector("form");
       confirmBox.querySelector("#patyCancelDisable").onclick=()=>{confirmBox.replaceChildren();confirmBox.className=""};
       f.onsubmit=async e=>{

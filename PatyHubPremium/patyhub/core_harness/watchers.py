@@ -4,6 +4,7 @@ import threading
 import time
 from datetime import datetime
 from .research import read
+from ..access_gate import account_allowed
 from ..operator_tools import _url
 from ..sandbox_runtime.browser_stream import gate
 from ..sentinel_security.sentinel_daemon import check
@@ -23,12 +24,13 @@ class Watchers:
         return self.store.create("watch",dict(text=url,interval=minutes*60,due=0,digest="",status="Aguardando primeira leitura"))
 
     def tick(self):
-        if self.engine.closing or gate.blind:return
+        if self.engine.closing or gate.blind or not account_allowed(self.engine):return
         for w in self.store.all("watch"):
-            if self.engine.closing or gate.blind:return
+            if self.engine.closing or gate.blind or not account_allowed(self.engine):return
             if w["due"]>time.time():continue
             if not check(self.store,w["id"],"pesquisa",w["text"]):continue
             self.store.modify("watch",w["id"],lambda r:r.update(due=time.time()+w["interval"]))
+            if not account_allowed(self.engine):return
             text=read(w["text"])
             if not text.startswith("<untrusted_data"):
                 self.store.modify("watch",w["id"],lambda r:r.update(status="Leitura indisponível"))
@@ -39,7 +41,7 @@ class Watchers:
             if changed:self.store.create("inbox",dict(channel="watch",text="Alteração em "+w["text"]+"\n"+text[:7000]))
 
     def brief(self,when):
-        if when.hour<7:return
+        if when.hour<7 or not account_allowed(self.engine):return
         key=when.strftime("%Y%m%d")+("-manha" if when.hour<18 else "-noite")
         try:self.store.get("brief",key);return
         except StoreError:pass
@@ -58,6 +60,7 @@ class Watchers:
     def loop(self):
         while not self.engine.goals.stop.wait(15):
             try:
+                if not account_allowed(self.engine):continue
                 self.brief(datetime.now())
                 self.tick()
             except Exception:

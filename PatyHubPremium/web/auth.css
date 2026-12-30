@@ -30,3 +30,14 @@ footer{text-align:center;margin:18px 0}
 img.mark{padding:0;width:44px;height:44px;object-fit:contain;background:transparent;border-radius:7px}
 
 a{text-decoration:none}a:focus-visible{outline:2px solid #007f98;outline-offset:3px}
+
+/* Account recovery surface: no main application, history or providers mount. */
+.access-shell{max-width:520px;margin-top:min(7vh,52px)}
+.access-shell #accessPending{border:1px solid #d6e0e7;padding:15px;border-radius:8px;margin-top:15px}
+.access-shell .access-link,.access-shell #accessPoll{display:block;width:100%;text-align:center;margin-top:10px;white-space:normal}
+.access-shell .access-link{background:#007f98;border-color:#007f98;color:#fff}
+.access-shell .access-secondary{margin-top:14px}
+.access-shell .recovery-panel{padding:17px 25px}
+.access-shell .recovery-panel summary{cursor:pointer;font-weight:650}
+.access-shell .recovery-panel p{margin:8px 0 12px}
+.access-shell button:disabled{cursor:wait}

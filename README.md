@@ -1,4 +1,4 @@
-# PatyHub Premium 4.0.3 — Central unificada
+# PatyHub Premium 4.0.4 — Central unificada
 
 Projeto Windows em homologação, derivado da versão 3.0 do Codex. Este canal público preserva o canal anterior ArcMod.
 

@@ -125,31 +125,25 @@ class InstallerAccountTests(unittest.TestCase):
         self.assertNotIn("avatar",self.mobile.settings()["account"])
         for bad in ("https://other.example/avatar.png","data:image/svg+xml;base64,PHN2Zz4=","data:image/jpeg;base64,invalid##","data:image/jpeg;base64,"+"A"*180000):
             self.assertNotIn("avatar",safe_account({**IDENTITY,"avatar":bad}))
-    def test_anonymous_input_entrypoint_confirmed_only_and_does_not_echo(self):
-        def run(data,mode="link"):
-            return handle(mode,io.BytesIO(json.dumps(data).encode()),directory=self.tmp.name,mobile_factory=self.make_mobile)
-        self.assertEqual(run({},"status"),{"ok":True,"existing":False})
-        data={"email":EMAIL,"password":FAKE_PASSWORD,"device_name":"Casa","confirmed":False}
-        self.assertFalse(run(data)["ok"]);self.assertEqual(self.calls,[])
-        data["confirmed"]=True
-        receipt=run(data)
-        self.assertTrue(receipt["ok"]);self.assertNotIn(FAKE_PASSWORD,str(receipt))
-        self.assertEqual(run({},"status"),{"ok":True,"existing":True})
-        self.assert_no_password_saved()
+    def test_password_pipe_entrypoint_removed(self):
+        payload={"email":EMAIL,"password":FAKE_PASSWORD,"device_name":"Casa","confirmed":True}
+        result=handle("link",io.BytesIO(json.dumps(payload).encode()),directory=self.tmp.name,mobile_factory=self.make_mobile)
+        self.assertFalse(result["ok"]);self.assertEqual(self.calls,[])
+        self.assertNotIn(FAKE_PASSWORD,str(result))
     def test_status_respects_running_central_lock(self):
         lock=InstanceLock(self.tmp.name)
         try:
             self.assertFalse(handle("status",io.BytesIO(b""),directory=self.tmp.name,mobile_factory=self.make_mobile)["ok"])
         finally:lock.close()
-    def test_installer_uses_no_password_argument_and_preserves_offline(self):
+    def test_installer_browser_only_no_password_or_offline_bypass(self):
         source=(Path(__file__).resolve().parents[1]/"Instalador.ps1").read_text(encoding="utf-8-sig")
-        self.assertIn("-E -s -X utf8 -m patyhub.account_enrollment link",source)
+        self.assertIn("-E -s -X utf8 -m patyhub.account_enrollment ",source)
         self.assertIn(".StandardInput.BaseStream.Write($bytes",source)
-        self.assertIn("$secret.UseSystemPasswordChar=$true",source)
-        self.assertIn("$secret.Clear()",source)
-        self.assertIn("Continuar localmente",source)
+        self.assertIn("Autorizar no portal",source)
+        self.assertIn("if(!$accountReady)",source)
         self.assertIn("Connect-PatyHubAccount $venv",source)
-        self.assertIn("Associação PatyHub existente preservada",source)
-        self.assertIn("$info.Arguments='-E -s -X utf8 -m patyhub.account_enrollment link'",source)
+        self.assertNotIn("UseSystemPasswordChar",source)
+        self.assertNotIn("Continuar localmente",source)
+        self.assertNotIn("Invoke-AccountLink",source)
 
 if __name__=="__main__":unittest.main()

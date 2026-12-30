@@ -69,7 +69,7 @@ def server_ready(record):
         opener.add_handler(NoRedirect())
         with opener.open(record["url"]+"/",timeout=3) as response:
             data=response.read(200000)
-            return response.status==200 and (b'paty-token' in data or b'paty-login-page' in data)
+            return response.status==200 and (b'paty-token' in data or b'paty-login-page' in data or b'paty-access-page' in data)
     except Exception:
         return False
 

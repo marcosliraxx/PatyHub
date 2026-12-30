@@ -12,7 +12,7 @@ class RealtimeHTTP(unittest.TestCase):
    s=Store(temp);p=next(p for p in s.all("provider") if p["name"]=="OpenAI")
    s.set_secret(p["id"],"sk-fixture-only")
    e=Engine(s);op=FakeOpener();e.realtime.opener=op
-   server=HubServer(e,Path(__file__).resolve().parents[1]/"web")
+   server=HubServer(e,Path(__file__).resolve().parents[1]/"web",account_verifier=lambda:True)
    threading.Thread(target=server.serve_forever,daemon=True).start()
    def req(path,data=None,code=200):
     headers={"X-Paty-Token":server.token}

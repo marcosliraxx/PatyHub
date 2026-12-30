@@ -29,7 +29,7 @@ const icons={
   sparkle:'<path d="m12 2 2.7 7.3L22 12l-7.3 2.7L12 22l-2.7-7.3L2 12l7.3-2.7L12 2Z"/>'
 };
 function ico(name){return '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">'+(icons[name]||icons.info)+'</svg>'}
-const VERSION = document.querySelector("meta[name=paty-version]")?.content||"4.0.3";
+const VERSION = document.querySelector("meta[name=paty-version]")?.content||"4.0.4";
 const TOKEN = $('meta[name="paty-token"]').content;
 let data={providers:[],catalogue:[],agents:[],missions:[],settings:{},platform:{},chats:[],assistant_profile:{}}, mission=null, page=window.PatyHubWorkspace.initial||"chat", missionId=null, missionTab="runs";
 const chatFollow=new Set(),deletedChats=new Set();
@@ -69,6 +69,7 @@ function toast(message,error=false){
   d.querySelector(".close").addEventListener("click",()=>d.remove());$("#toastStack").append(d);
   setTimeout(()=>d.remove(),error?8500:4500);
 }
+function lockAccountShell(){const shell=$("#shell");if(shell)shell.hidden=true;try{$("#modal")?.close()}catch(e){}location.replace("/access");}
 function setOnline(ok){online=ok;const health=$("#health"),label=$("#connection"),description=ok?"Central local conectada":"Central local sem conexão";health.className="connection-dot "+(ok?"online":"offline");health.title=description;if(label.textContent!==description)label.textContent=description;}
 async function api(path,method="GET",payload=undefined,signal=undefined){
   const opts={method,headers:{"X-Paty-Token":TOKEN,"Accept":"application/json"},cache:"no-store",signal};
@@ -76,6 +77,7 @@ async function api(path,method="GET",payload=undefined,signal=undefined){
   let response;
   try{response=await fetch(path,opts)}catch(e){if(signal?.aborted)throw Error("Tempo de espera encerrado.");setOnline(false);throw Error("Não foi possível conectar à central local. Verifique se o PatyHub está em execução.")}
   let result;try{result=await response.json()}catch(e){throw Error("Resposta inválida da central local.")}
+  if(result?.account_required===true){lockAccountShell();throw Error("Confirme tua conta PatyHub para continuar.");}
   if(response.status===401&&result?.login_required===true){location.replace("/login");throw Error("Faça login na Central.");}
   if(!response.ok||result?.ok===false){throw Error(str(result?.error)||("A central retornou o código "+response.status))}
   setOnline(true);
@@ -1105,5 +1107,16 @@ $("#menuToggle").addEventListener("click",()=>$("#shell").classList.toggle("menu
 $("#refreshButton").addEventListener("click",()=>window.openGitHubUpdate());
 if(window.PatyHubWorkspace.initial)render(true);
 refresh(true,true);interval=setInterval(()=>{if(!document.hidden&&!modal.open)refresh(false,false)},2500);
-document.addEventListener("visibilitychange",()=>{if(document.hidden){stopVoiceConversation();stopDictation();}else if(!modal.open)refresh(false,false)});window.addEventListener("pagehide",()=>{stopVoiceConversation();stopDictation();realtimeStop();});
+// Do not leave previously visible work on screen after entitlement loss just
+// because a dialog is open or the usual app refresh is temporarily paused.
+let accountLeaseBusy=false;
+async function checkAccountLease(){
+  if(accountLeaseBusy)return;accountLeaseBusy=true;
+  const ctl=new AbortController(),timer=setTimeout(()=>ctl.abort(),4000);
+  try{await api("/api/session/status","GET",undefined,ctl.signal)}
+  catch(e){lockAccountShell()}
+  finally{clearTimeout(timer);accountLeaseBusy=false}
+}
+setInterval(checkAccountLease,3000);
+document.addEventListener("visibilitychange",()=>{if(document.hidden){stopVoiceConversation();stopDictation();}else{checkAccountLease();if(!modal.open)refresh(false,false)}});window.addEventListener("pagehide",()=>{stopVoiceConversation();stopDictation();realtimeStop();});
 

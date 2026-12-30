@@ -1,3 +1,10 @@
+PATYHUB 4.0.4
+
+- Acesso obrigatório mediante conta cliente ativa, com autorização segura pelo portal.
+- Computadores em uma página única: busca, filtro, download e cartões.
+- Controle de cada computador conectado, pausa e retomada de envios remotos.
+- A Central não executa tarefas sem autorização válida.
+
 PATYHUB 4.0.3
 
 - Cabeçalho com atalhos em ícones e avatar autenticado; conexão no rodapé.

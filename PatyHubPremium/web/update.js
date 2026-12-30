@@ -58,7 +58,7 @@
             const response=await fetch("/",{cache:"no-store"});
             if(response.ok){
               const doc=new DOMParser().parseFromString(await response.text(),"text/html");
-              if(doc.querySelector('meta[name="paty-login-page"]')){location.reload();return;}
+              if(doc.querySelector('meta[name="paty-login-page"],meta[name="paty-access-page"]')){location.reload();return;}
               const token=doc.querySelector('meta[name="paty-token"]')?.content;
               const version=doc.querySelector('meta[name="paty-version"]')?.content;
               if(version===result.target&&token&&token!==document.querySelector('meta[name="paty-token"]')?.content){

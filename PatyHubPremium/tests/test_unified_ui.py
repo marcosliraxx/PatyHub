@@ -40,7 +40,7 @@ class UnifiedUITest(unittest.TestCase):
     def test_local_http_routes_and_fact_round_trip(self):
         with tempfile.TemporaryDirectory() as tmp:
             engine = Engine(Store(Path(tmp) / "db"))
-            server = HubServer(engine, WEB)
+            server = HubServer(engine, WEB,account_verifier=lambda:True)
             thread = threading.Thread(target=server.serve_forever, daemon=True)
             thread.start()
             try:

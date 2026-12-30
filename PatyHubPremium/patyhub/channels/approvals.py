@@ -8,6 +8,7 @@ from urllib.request import Request,build_opener,ProxyHandler
 from .whatsapp_telegram import card
 from ..providers import _NoRedirect
 from ..store import StoreError
+from ..access_gate import account_allowed
 from ..storage.audit_trail import log
 from ..sentinel_security.injection_guard import AUTH,LINK
 
@@ -41,7 +42,9 @@ def send_pending(db):
         if not json.load(response).get("messages"):raise ValueError()
 
 def consume(engine):
+    if not account_allowed(engine):return
     for doc in engine.store.all("approval"):
+        if not account_allowed(engine):return
         state=doc["state"]
         if state not in ("approved","denied"):continue
         def claim(row):

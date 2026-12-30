@@ -41,7 +41,7 @@ class ChatHTTPTest(unittest.TestCase):
         self.pa=self.engine.provider_save({"name":"Gateway A","url":self.a.url,"model":"A","adapter":"openai","secret":"fake-key-a"})
         self.pb=self.engine.provider_save({"name":"Gateway B","url":self.b.url,"model":"B","adapter":"openai","secret":"fake-key-b"})
         self.store.modify("provider",self.pa,lambda p:p.update(connection_tested_at="2026-12-28",connection_tested_model="A",model_cost="free"))
-        self.server=HubServer(self.engine,Path(__file__).resolve().parents[1]/"web",0)
+        self.server=HubServer(self.engine,Path(__file__).resolve().parents[1]/"web",0,account_verifier=lambda:True)
         threading.Thread(target=self.server.serve_forever,daemon=True).start()
     def tearDown(self):
         for g in (self.a,self.b):g.release.set()

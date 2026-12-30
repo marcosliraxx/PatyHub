@@ -180,7 +180,7 @@ class AutonomyTest(unittest.TestCase):
         from urllib.request import Request,urlopen,ProxyHandler,build_opener
         from urllib.error import HTTPError
         from patyhub.server import HubServer
-        server=HubServer(self.engine,Path(__file__).resolve().parents[1]/"web")
+        server=HubServer(self.engine,Path(__file__).resolve().parents[1]/"web",account_verifier=lambda:True)
         thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
         client=build_opener(ProxyHandler({}))
         def req(path,data=None,auth=True):

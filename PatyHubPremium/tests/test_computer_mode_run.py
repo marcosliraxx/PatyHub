@@ -28,7 +28,7 @@ class ComputerModeTest(unittest.TestCase):
   def fixture(scope,cancel):
    s=ComputerFixture(scope,cancel);self.sessions.append(s);return s
   self.engine.operator.computer_factory=fixture
-  self.server=HubServer(self.engine,Path(__file__).resolve().parents[1]/"web")
+  self.server=HubServer(self.engine,Path(__file__).resolve().parents[1]/"web",account_verifier=lambda:True)
   threading.Thread(target=self.server.serve_forever,daemon=True).start()
   self.cid=self.req("/api/chat/create",{})["id"]
  def tearDown(self):

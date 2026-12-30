@@ -17,6 +17,7 @@ import threading
 import time
 
 from .engine import Cancelled, EngineError
+from .access_gate import account_allowed,MESSAGE as ACCESS_MESSAGE
 from .store import StoreError, now, uid
 
 POLICY_ID = "unattended-work"
@@ -184,7 +185,7 @@ class AutonomyService:
 
     def _update_awake(self):
         p=self._policy()
-        enabled=bool(p.get("enabled") and self._workstation().get("keep_awake") and any(
+        enabled=bool(account_allowed(self.engine) and p.get("enabled") and self._workstation().get("keep_awake") and any(
                 j["status"] not in JOB_TERMINAL for j in self.store.all(KIND)))
         if enabled!=self.awake_active:
             success=_set_awake(enabled)
@@ -289,6 +290,7 @@ class AutonomyService:
         }
 
     def enqueue(self,data):
+        if not account_allowed(self.engine):raise EngineError(ACCESS_MESSAGE)
         objective = data.get("objective")
         kind = data.get("kind","mission")
         rid = data.get("request_id")
@@ -680,7 +682,7 @@ class AutonomyService:
         """Single deterministic scheduling cycle; can be unit-tested without threads."""
         if self.stop_event.is_set():return
         with self.engine.lock:
-            if self.engine.closing or self.stop_event.is_set():return
+            if self.engine.closing or self.stop_event.is_set() or not account_allowed(self.engine):return
             p=self._policy()
             jobs=self.store.all(KIND)
             for j in jobs:
@@ -714,6 +716,7 @@ class AutonomyService:
                     if j.get("progress")!="Aguardando desktop interativo desbloqueado":
                         self._change(j["id"],None,"A sessão interativa está bloqueada ou indisponível.",progress="Aguardando desktop interativo desbloqueado")
                     continue
+                if not account_allowed(self.engine):return
                 self._dispatch(j,p,rows)
                 break
 

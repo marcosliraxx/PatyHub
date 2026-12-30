@@ -7,7 +7,7 @@ from __future__ import annotations
 import base64, binascii, hashlib, json, re, secrets, threading, time, ssl, socket
 from urllib.request import Request, build_opener, HTTPRedirectHandler, ProxyHandler
 from urllib.error import HTTPError, URLError
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, urlencode
 from .remote_dashboard import RemoteError, _job, _submit_allowed
 from .store import StoreError, protect, unprotect
 
@@ -15,6 +15,13 @@ CONFIG = "hosted-mobile"
 DEFAULT_ORIGIN = "https://patyhub.digital.log.br"
 ACCOUNT_ENDPOINT = DEFAULT_ORIGIN + "/index.php?account_api=1"
 ACCOUNT_DEVICES = DEFAULT_ORIGIN + "/?view=devices"
+NATIVE_AUTHORIZATION = DEFAULT_ORIGIN + "/index.php?device_authorization=1"
+NATIVE_TOKEN = DEFAULT_ORIGIN + "/index.php?device_token=1"
+NATIVE_VERIFICATION = DEFAULT_ORIGIN + "/?view=native_authorize&request="
+NATIVE_CLIENT = "patyhub-windows"
+NATIVE_GRANT = "urn:ietf:params:oauth:grant-type:device_code"
+NATIVE_UA = "PatyHubPremium/4.0.4 (native device authorization)"
+
 
 def account_mode(rec):
     return rec.get("mode") == "account"
@@ -27,6 +34,7 @@ def safe_account(value):
     if not name or len(name)>120 or not re.fullmatch(r"[^@\s]{1,128}@[^@\s]{1,128}",email):return None
     if any(ord(ch)<32 or ord(ch)==127 for ch in name+email):return None
     out={"name":name,"email":email}
+    if type(value.get("id")) is int and 0<value["id"]<2**63:out["id"]=value["id"]
     avatar=value.get("avatar")
     prefix="data:image/jpeg;base64,"
     # No untrusted URL, SVG, HTML, custom MIME type or oversized images.
@@ -60,10 +68,10 @@ def origin(value):
     return "https://"+p.hostname
 
 class HostedMobile:
-    def __init__(self,engine,request=None,seal=protect,unseal=unprotect,start=True):
+    def __init__(self,engine,request=None,seal=protect,unseal=unprotect,start=True,oauth_request=None):
         self.engine=engine; self.store=engine.store; self.request=request or self._request
-        self.seal=seal; self.unseal=unseal; self.lock=threading.RLock()
-        self.stop=threading.Event();self.wake=threading.Event();self.connected=False;self.identity_confirmed=False
+        self.seal=seal; self.unseal=unseal; self.lock=threading.RLock();self.oauth_request=oauth_request or self._oauth_request
+        self.stop=threading.Event();self.wake=threading.Event();self.connected=False;self.identity_confirmed=False;self.licensed=False
         self.message="Computador não conectado.";self.last=0
         self.thread=threading.Thread(target=self._loop,name="PatyHub-HostedMobile",daemon=True)
         if start:self.thread.start()
@@ -77,12 +85,20 @@ class HostedMobile:
         except StoreError:self.store.create("remote",rec)
 
     def _request(self,url,data):
-        body=json.dumps(data,ensure_ascii=False).encode()
-        if len(body)>800000:raise RemoteError("Mensagem muito grande.")
         endpoint=ACCOUNT_ENDPOINT if url==ACCOUNT_ENDPOINT else origin(url)+"/index.php?api=1"
         if data.get("action")=="enroll_account" and endpoint!=ACCOUNT_ENDPOINT:
             raise RemoteError("Servidor de conta inválido.")
-        req=Request(endpoint,data=body,headers={"Content-Type":"application/json","Accept":"application/json","Cache-Control":"no-store"},method="POST")
+        payload=dict(data)
+        headers={"Content-Type":"application/json","Accept":"application/json","Cache-Control":"no-store","User-Agent":NATIVE_UA}
+        # Uniform standard bearer authentication for native account requests.
+        # This is never a fallback/retry of the legacy JSON-body credential.
+        if endpoint==ACCOUNT_ENDPOINT and payload.get("action") in ("activate","verify","poll","ack","disable"):
+            token=payload.pop("device_token",None)
+            if not isinstance(token,str) or not TOKEN.fullmatch(token):raise RemoteError("Credencial local inválida.")
+            headers["Authorization"]="Bearer "+token
+        body=json.dumps(payload,ensure_ascii=False).encode()
+        if len(body)>800000:raise RemoteError("Mensagem muito grande.")
+        req=Request(endpoint,data=body,headers=headers,method="POST")
         allowed={
             "Chave de instalação inválida.", "Servidor já associado a um computador.",
             "Código de ativação inválido ou expirado.", "Código de ativação inválido.", "Plano não autorizado.",
@@ -134,13 +150,150 @@ class HostedMobile:
             raise RemoteError("Servidor próprio recusou a solicitação.")
         return result
 
+    def _oauth_request(self,url,data):
+        """Explicit HTTPS form protocol for native browser consent and grant
+        exchange, not a proxy/fallback for the JSON API. No redirected request,
+        no browser-UA impersonation, and no secret in URL or diagnostics.
+        """
+        if url not in (NATIVE_AUTHORIZATION,NATIVE_TOKEN):raise RemoteError("Servidor de conta inválido.")
+        body=urlencode(data).encode("ascii")
+        if len(body)>8192:raise RemoteError("Solicitação de conta inválida.")
+        req=Request(url,data=body,headers={"Content-Type":"application/x-www-form-urlencoded",
+            "Accept":"application/json","Cache-Control":"no-store","User-Agent":NATIVE_UA},method="POST")
+        try:
+            with build_opener(NoRedirect(),ProxyHandler({})).open(req,timeout=12) as res:
+                raw=res.read(8001)
+                if len(raw)>8000:raise RemoteError("Resposta de autorização muito grande.")
+                result=json.loads(raw)
+        except HTTPError as exc:
+            if exc.code in (301,302,303,307,308):raise RemoteError("O portal redirecionou a autorização. Confira o HTTPS oficial.") from None
+            # Never reinterpret an infrastructure 406 as OAuth pending.
+            if exc.code==406:raise RemoteError("Servidor retornou HTTP 406 na autorização. Confira a hospedagem; nenhuma regra foi contornada.") from None
+            if exc.code in (400,429):
+                try:result=json.loads(exc.read(8001))
+                except Exception:result=None
+                allowed={"authorization_pending","slow_down","expired_token","access_denied","invalid_grant","invalid_request","device_limit"}
+                if isinstance(result,dict) and result.get("ok") is False and result.get("error") in allowed:
+                    return result
+            raise RemoteError(f"Servidor retornou HTTP {exc.code} na autorização. Confira a hospedagem.") from None
+        except RemoteError:raise
+        except (URLError,OSError,ValueError,UnicodeError):
+            raise RemoteError("Falha de conexão HTTPS na autorização. Tente novamente ou confira o portal.") from None
+        if not isinstance(result,dict) or type(result.get("ok")) is not bool:
+            raise RemoteError("O portal não entregou a resposta esperada de autorização.")
+        return result
+
+    def _browser_pending(self,rec):
+        try:
+            p=json.loads(self.unseal(rec.get("browser_authorization","")))
+            if (not isinstance(p,dict) or not TOKEN.fullmatch(p.get("code",""))
+                or not TOKEN.fullmatch(p.get("verifier",""))
+                or not RID.fullmatch(p.get("generation","")) or not isinstance(p.get("url"),str)
+                or not p["url"].startswith(NATIVE_VERIFICATION)
+                or not RID.fullmatch(p["url"][len(NATIVE_VERIFICATION):])
+                or not isinstance(p.get("expires"),(int,float))):return None
+            return p
+        except Exception:return None
+
+    def _save_browser(self,rec,pending):
+        rec["browser_authorization"]=self.seal(json.dumps(pending,ensure_ascii=False)) if pending else ""
+        self._write(rec)
+
+    def _browser_receipt(self,p,message):
+        return {"ok":True,"pending":True,"verification_url":p["url"],"expires_in":max(0,int(p["expires"]-time.time())),
+                "retry_after":max(0,int(p.get("next_poll",0)-time.time()+1)),"interval":p["interval"],
+                "account_verified":self.access_verified(),"message":message}
+
+    def start_browser_enrollment(self,email,name,confirmed=False):
+        if confirmed is not True:raise RemoteError("Confirme a conexão deste computador.")
+        if not isinstance(email,str):raise RemoteError("Informe o e-mail da conta.")
+        email=email.strip().lower()
+        if not re.fullmatch(r"[^@\s]{1,128}@[^@\s]{1,128}",email) or len(email.encode("utf-8"))>254:
+            raise RemoteError("Informe o e-mail da conta.")
+        name=device_name(name)
+        with self.lock:
+            rec=self._record()
+            binding=self._binding(rec)
+            if binding is False:raise RemoteError("O perfil local está vinculado a outra conta ou precisa de recuperação.")
+            if isinstance(binding,dict) and "id" not in binding and binding["email"].lower()!=email:
+                raise RemoteError("Este perfil local pertence a outra conta. Use a conta anterior.")
+            pending=self._browser_pending(rec)
+            if pending and pending["expires"]>time.time() and pending.get("email")==email and pending.get("name")==name:
+                return self._browser_receipt(pending,"Abra o portal e autorize este computador.")
+            verifier=secrets.token_urlsafe(48)
+            challenge=base64.urlsafe_b64encode(hashlib.sha256(verifier.encode("ascii")).digest()).rstrip(b"=").decode("ascii")
+            answer=self.oauth_request(NATIVE_AUTHORIZATION,{"client_id":NATIVE_CLIENT,"scope":"device.connect","email":email,
+                "device_name":name,"code_challenge_method":"S256","code_challenge":challenge})
+            if not isinstance(answer,dict) or answer.get("ok") is not True:raise RemoteError("O portal recusou a solicitação de autorização.")
+            url=answer.get("verification_uri_complete")
+            if not isinstance(url,str) or not url.startswith(NATIVE_VERIFICATION) or not RID.fullmatch(url[len(NATIVE_VERIFICATION):]):
+                raise RemoteError("O portal retornou um endereço de autorização inválido.")
+            code=answer.get("device_code");ttl=answer.get("expires_in");interval=answer.get("interval")
+            if (not isinstance(code,str) or not TOKEN.fullmatch(code) or type(ttl) is not int or not 30<=ttl<=600
+                or type(interval) is not int or not 5<=interval<=60):
+                raise RemoteError("O portal retornou uma autorização inválida.")
+            now=time.time()
+            p={"code":code,"verifier":verifier,"generation":secrets.token_hex(16),
+               "email":email,"name":name,"url":url,"expires":now+ttl,"interval":interval,"next_poll":now+interval}
+            self._save_browser(rec,p)
+            self.message="Abra o portal e autorize este computador."
+            return self._browser_receipt(p,self.message)
+
+    def poll_browser_enrollment(self):
+        with self.lock:
+            rec=self._record();p=self._browser_pending(rec)
+            if not p: return {"ok":False,"pending":False,"account_verified":self.access_verified(),"message":"Inicie uma autorização no portal."}
+            now=time.time()
+            if p["expires"]<=now:
+                self._save_browser(rec,None)
+                return {"ok":False,"pending":False,"account_verified":False,"message":"Autorização expirada. Inicie outra."}
+            if p.get("next_poll",0)>now:return self._browser_receipt(p,"Aguardando confirmação no portal.")
+            p["next_poll"]=now+p["interval"];self._save_browser(rec,p)
+            answer=self.oauth_request(NATIVE_TOKEN,{"client_id":NATIVE_CLIENT,"grant_type":NATIVE_GRANT,
+                "device_code":p["code"],"code_verifier":p["verifier"],"generation":p["generation"]})
+            if not isinstance(answer,dict):raise RemoteError("Resposta de autorização inválida.")
+            if answer.get("ok") is not True:
+                code=answer.get("error")
+                if code in ("authorization_pending","slow_down"):
+                    if code=="slow_down":p["interval"]=min(60,p["interval"]+5)
+                    given=answer.get("interval")
+                    if type(given) is int and 5<=given<=60:p["interval"]=max(p["interval"],given)
+                    p["next_poll"]=time.time()+p["interval"];self._save_browser(rec,p)
+                    return self._browser_receipt(p,"Aguardando confirmação no portal.")
+                self._save_browser(rec,None)
+                msg={"expired_token":"Autorização expirada. Inicie outra.","access_denied":"Autorização recusada ou conta sem licença ativa.",
+                     "device_limit":"Limite de computadores da conta atingido.","invalid_grant":"Autorização inválida. Inicie outra."}
+                return {"ok":False,"pending":False,"account_verified":False,"message":msg.get(code,"O portal recusou a autorização.")}
+            ident=safe_account(answer.get("account"));token=answer.get("access_token")
+            if (not isinstance(token,str) or not TOKEN.fullmatch(token) or answer.get("token_type")!="Bearer" or type(answer.get("device_id")) is not int or answer["device_id"]<=0 or not ident or "id" not in ident
+                or ident["email"].lower()!=p["email"] or not self._binding_matches(rec,ident)):
+                self._save_browser(rec,None)
+                raise RemoteError("O servidor não confirmou a mesma conta licenciada deste perfil.")
+            candidate={"id":CONFIG,"origin":DEFAULT_ORIGIN,"mode":"account","device_name":p["name"],
+                "sealed":self.seal(token),"enabled":False,"jobs":{},"generation":p["generation"]}
+            # Existing JSON activation remains the authentic operational path.
+            # A 406 here is a blocker, not grounds for alternate/spoofed traffic.
+            response=self._call(candidate,"activate",generation=p["generation"])
+            identity=safe_account(response.get("account")) if isinstance(response,dict) and response.get("ok") is True else None
+            if (not identity or response.get("licensed") is not True or identity.get("id")!=ident["id"]
+                or identity["email"].lower()!=p["email"] or not self._binding_matches(rec,identity)):
+                raise RemoteError("O portal não confirmou a licença ativa deste computador.")
+            candidate.update(enabled=True,sealed_account=self.seal(json.dumps(identity,ensure_ascii=False)),
+                bound_account=self._bound_seal(identity),browser_authorization="",pending_origin="",pending_sealed="",
+                pending_mode="",pending_digest="",pending_generation="",enrollment_digest="",
+                pending_login_identity="",pending_login_token="",pending_login_generation="")
+            self._write(candidate)
+            self.licensed=True;self.identity_confirmed=True;self.connected=True;self.last=time.monotonic();self.wake.set()
+            self.message="Computador vinculado e conta licenciada confirmada."
+            return {"ok":True,"pending":False,"account_verified":True,"licensed":True,"message":self.message}
+
     def _call(self,rec,action,**payload):
         token=self.unseal(rec["sealed"])
         if not TOKEN.fullmatch(token):raise RemoteError("Credencial local inválida.")
-        if account_mode(rec) and action in ("activate","poll"):
+        if account_mode(rec) and action in ("activate","poll","verify"):
             # Backwards-compatible capability; old clients never download a
             # photo. A cached image digest avoids retransmission every poll.
-            payload["avatar_v"]=1
+            payload["avatar_v"]=1;payload["identity_v"]=2
             current=self._identity(rec)
             if current and current.get("avatar"):
                 payload["avatar_etag"]=hashlib.sha256(base64.b64decode(current["avatar"].split(",",1)[1])).hexdigest()
@@ -151,29 +304,99 @@ class HostedMobile:
         try:return safe_account(json.loads(self.unseal(rec["sealed_account"])))
         except Exception:return None
 
+    def _required(self):
+        return bool(getattr(self.engine,"account_access_required",False))
+
+    def access_verified(self):
+        """Nonblocking gate check: only a fresh genuine licensed response."""
+        return bool(self.licensed and self.identity_confirmed and self.connected and
+                    0<=time.monotonic()-self.last<30 and not self.stop.is_set())
+
+    def _binding(self,rec):
+        # Separate from the link token: disconnect cannot let a different
+        # account unlock this Windows profile's previous local work. Legacy
+        # 4.0.3 verified identity migrates to the stable id on first verification.
+        if rec.get("bound_account"):
+            try:
+                b=json.loads(self.unseal(rec["bound_account"]))
+                if not isinstance(b,dict) or not isinstance(b.get("email"),str) or not b["email"]:
+                    return False
+                if "id" in b and (type(b["id"]) is not int or b["id"]<=0):return False
+                return b
+            except Exception:return False
+        return self._identity(rec)
+
+    def _binding_matches(self,rec,identity):
+        prior=self._binding(rec)
+        if prior is False:return False
+        if not prior:return True
+        if "id" in prior and "id" in identity:return prior["id"]==identity["id"]
+        return prior["email"].lower()==identity["email"].lower()
+
+    def _bound_seal(self,identity):
+        b={"email":identity["email"]}
+        if "id" in identity:b["id"]=identity["id"]
+        return self.seal(json.dumps(b,ensure_ascii=False))
+
     def _account_from_response(self,rec,response):
-        # Only a successful authenticated first-party activate/poll may verify
-        # account identity. Local labels, enrollment codes and user input never do.
-        if not account_mode(rec):self.identity_confirmed=False;return
+        # A genuine server entitlement result, never a local label, is required
+        # when gating the local profile. Preserve compatibility for old callers.
+        if not account_mode(rec):self.licensed=False;self.identity_confirmed=False;return
         raw=response.get("account") if isinstance(response,dict) and response.get("ok") is True else None
         identity=safe_account(raw)
         prior=self._identity(rec)
+        licensed=bool(identity and response.get("licensed") is True and "id" in identity)
+        if identity and not self._binding_matches(rec,identity):identity=None;licensed=False
+        if self._required() and not licensed:identity=None
         if identity and not identity.get("avatar") and prior and prior.get("avatar") and identity["email"]==prior["email"]:
             digest=hashlib.sha256(base64.b64decode(prior["avatar"].split(",",1)[1])).hexdigest()
             if raw.get("avatar_same")==digest:identity["avatar"]=prior["avatar"]
         self.identity_confirmed=bool(identity)
-        if identity and identity!=prior:
-            rec["sealed_account"]=self.seal(json.dumps(identity,ensure_ascii=False))
-            self._write(rec)
+        self.licensed=bool(identity and licensed)
+        if identity:
+            changed=False
+            if identity!=prior:
+                rec["sealed_account"]=self.seal(json.dumps(identity,ensure_ascii=False));changed=True
+            # Do not downgrade an existing stable-id binding to email only.
+            binding=self._binding(rec)
+            desired={"email":identity["email"],**({"id":identity["id"]} if "id" in identity else {})}
+            if "id" not in desired and isinstance(binding,dict) and "id" in binding:
+                desired["id"]=binding["id"]
+            if not rec.get("bound_account") or not isinstance(binding,dict) or any(binding.get(k)!=v for k,v in desired.items()):
+                rec["bound_account"]=self.seal(json.dumps(desired,ensure_ascii=False));changed=True
+            if changed:self._write(rec)
+
+    def verify_entitlement(self):
+        """Check a bound account before any job/snapshot transfer."""
+        with self.lock:
+            rec=self._record()
+            self.licensed=False;self.identity_confirmed=False;self.connected=False
+            if not account_mode(rec) or not rec.get("enabled") or not rec.get("sealed"):
+                self.message="Entre com uma conta cliente ativa no portal PatyHub."
+                return self.settings()
+            try:
+                answer=self._call(rec,"verify",generation=rec["generation"])
+                self._account_from_response(rec,answer)
+                self.connected=bool(self.licensed);self.last=time.monotonic()
+                self.message="Conta PatyHub verificada." if self.licensed else "O servidor não confirmou a licença desta conta."
+            except RemoteError as exc:
+                self.message=str(exc)
+            except Exception:
+                self.message="Não foi possível confirmar a licença no portal."
+            return self.settings()
 
     def settings(self):
         with self.lock:
             rec=self._record()
+            pending=self._browser_pending(rec)
             return {"enabled":bool(rec.get("enabled")),"configured":bool(rec.get("sealed")),"origin":rec.get("origin",DEFAULT_ORIGIN),
                     "mode":rec.get("mode") or ("legacy" if rec.get("sealed") else "account"),
                     "device_name":rec.get("device_name","Computador PatyHub"),"account_url":ACCOUNT_DEVICES,
-                    "account":self._identity(rec),
-                    "account_verified":bool(rec.get("enabled") and self.connected and self.identity_confirmed and time.monotonic()-self.last<30 and self._identity(rec)),
+                    "account":self._identity(rec) if not self._required() or self.access_verified() else None,
+                    "licensed":self.access_verified(),
+                    "pending_authorization":bool(pending and pending["expires"]>time.time()),
+                    "verification_url":pending["url"] if pending and pending["expires"]>time.time() else "",
+                    "account_verified":bool(rec.get("enabled") and self.connected and self.identity_confirmed and time.monotonic()-self.last<30 and self._identity(rec) and (not self._required() or self.access_verified())),
                     "connected":bool(rec.get("enabled") and self.connected and time.monotonic()-self.last<30),
                     "message":self.message,"raw_screen":False}
 
@@ -233,12 +456,15 @@ class HostedMobile:
             except RemoteError as exc:
                 raise RemoteError("Ativação: "+str(exc)) from None
             identity=safe_account(response.get("account")) if isinstance(response,dict) and response.get("ok") is True else None
-            if not identity or identity["email"].lower()!=email:
+            if (not identity or identity["email"].lower()!=email or not self._binding_matches(rec,identity) or
+                (self._required() and (response.get("licensed") is not True or "id" not in identity))):
                 raise RemoteError("O servidor não confirmou a identidade da conta.")
             candidate.update(enabled=True,sealed_account=self.seal(json.dumps(identity,ensure_ascii=False)),
+                bound_account=self._bound_seal(identity),
                 pending_origin="",pending_sealed="",pending_mode="",pending_digest="",pending_generation="",
                 enrollment_digest="",pending_login_identity="",pending_login_token="",pending_login_generation="")
             self._write(candidate)
+            self.licensed=bool(response.get("licensed") is True and "id" in identity)
             self.identity_confirmed=True;self.connected=True;self.last=time.monotonic()
             self.message="Computador conectado à Conta PatyHub. Entre na mesma conta pelo celular."
             self.wake.set()
@@ -252,7 +478,10 @@ class HostedMobile:
             if action=="refresh":return self.settings()
             if action=="disable":
                 # Local revocation is immediate even when the relay is offline.
-                rec["enabled"]=False;rec["generation"]="";rec["jobs"]={};self._write(rec);self.connected=False;self.identity_confirmed=False
+                prior=self._identity(rec)
+                if prior and not rec.get("bound_account"):rec["bound_account"]=self._bound_seal(prior)
+                rec["enabled"]=False;rec["generation"]="";rec["jobs"]={};rec["browser_authorization"]=""
+                self._write(rec);self.connected=False;self.identity_confirmed=False;self.licensed=False
                 revocation_confirmed=False
                 try:
                     self._call(rec,"disable")
@@ -267,6 +496,7 @@ class HostedMobile:
                 else:self.message="Acesso próprio desativado neste computador."
                 return self.settings()
             if action=="enable":
+                if self._required():raise RemoteError("Conecte a conta pelo portal PatyHub na tela de acesso.")
                 if data.get("confirmed") is not True:raise RemoteError("Confirme o acesso remoto neste computador.")
                 # Legacy callers retain their historical mode; account clients opt
                 # in explicitly. Activation codes are accepted only for fixed first-party HTTPS.
@@ -393,6 +623,11 @@ class HostedMobile:
         with self.lock:
             rec=self._record()
             if not rec.get("enabled") or self.stop.is_set():return
+            if self._required():
+                if not account_mode(rec):self.licensed=False;self.identity_confirmed=False;self.connected=False;return
+                if not self.access_verified():
+                    self.verify_entitlement()
+                    if not self.access_verified():return
             try:
                 answer=self._call(rec,"poll",generation=rec["generation"],snapshot=self._snapshot(rec))
                 current=self._record()
@@ -400,11 +635,14 @@ class HostedMobile:
                 self._account_from_response(rec,answer)
                 self.connected=True;self.last=time.monotonic();self.message="Computador conectado à Conta PatyHub." if account_mode(rec) else "Servidor próprio conectado."
                 command=answer.get("command")
+                if self._required() and not self.access_verified():return
                 if command:
                     ack=self._process(rec,command)
                     if ack:self._call(rec,"ack",generation=rec["generation"],ack=ack)
+            except RemoteError as exc:
+                self.connected=False;self.identity_confirmed=False;self.licensed=False;self.message=str(exc)
             except Exception:
-                self.connected=False;self.identity_confirmed=False;self.message="Conta PatyHub indisponível. Confira a conta e a fila local antes de reenviar tarefas." if account_mode(rec) else "Servidor próprio indisponível. Confira a fila local antes de reenviar tarefas."
+                self.connected=False;self.identity_confirmed=False;self.licensed=False;self.message="Conta PatyHub indisponível. Confira a conta e a fila local antes de reenviar tarefas." if account_mode(rec) else "Servidor próprio indisponível. Confira a fila local antes de reenviar tarefas."
 
     def _loop(self):
         while not self.stop.is_set():

@@ -32,7 +32,7 @@ class OperatorTest(unittest.TestCase):
         def factory(scope,cancel):
             s=Session(scope,cancel);self.sessions.append(s);return s
         self.engine.operator.factory=factory
-        self.server=HubServer(self.engine,Path(__file__).resolve().parents[1]/"web")
+        self.server=HubServer(self.engine,Path(__file__).resolve().parents[1]/"web",account_verifier=lambda:True)
         threading.Thread(target=self.server.serve_forever,daemon=True).start()
         self.cid=self.req("/api/chat/create",{})["id"]
     def tearDown(self):

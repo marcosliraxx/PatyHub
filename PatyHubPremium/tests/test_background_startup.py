@@ -15,9 +15,9 @@ class BackgroundTest(unittest.TestCase):
                     if proc.poll() is not None:self.fail("Server exited before readiness.")
                     time.sleep(.05)
                 record=json.loads(marker.read_text())
-                with urlopen(record["url"]+"/favicon.svg",timeout=3) as response:
+                with urlopen(record["url"]+"/brand/icon.ico",timeout=3) as response:
                     self.assertEqual(response.status,200)
-                    self.assertIn("image/svg+xml",response.headers.get("Content-Type",""))
+                    self.assertIn("image/x-icon",response.headers.get("Content-Type",""))
                 result=subprocess.run([sys.executable,str(root/"app.py"),"--stop","--data-dir",tmp],capture_output=True,timeout=20)
                 self.assertEqual(result.returncode,0,result.stderr)
                 self.assertEqual(proc.wait(timeout=5),0)
@@ -43,7 +43,10 @@ class BackgroundTest(unittest.TestCase):
                     self.assertEqual(record["url"],expected)
                     with urlopen(expected+"/",timeout=3) as response:
                         import re
-                        tokens.append(re.search(rb'name="paty-token" content="([^"]+)"',response.read()).group(1))
+                        html=response.read()
+                        self.assertIn(b"paty-access-page",html)
+                        self.assertNotIn(b'name="paty-token"',html)
+                        tokens.append(re.search(rb'name="paty-access-token" content="([^"]+)"',html).group(1))
                     duplicate=subprocess.run(command,capture_output=True,timeout=12)
                     self.assertEqual(duplicate.returncode,0,duplicate.stderr)
                     self.assertEqual(json.loads(marker.read_text()),record)
@@ -83,15 +86,19 @@ class BackgroundTest(unittest.TestCase):
                     time.sleep(.05)
                 url=json.loads(marker.read_text())["url"]
                 with urlopen(url+"/",timeout=3) as response:html=response.read()
-                self.assertIn(b'paty-login-page',html);self.assertNotIn(b'name="paty-token"',html)
+                self.assertIn(b'paty-access-page',html);self.assertNotIn(b'name="paty-token"',html)
                 with self.assertRaises(HTTPError) as exc:urlopen(url+"/api/state",timeout=3)
-                self.assertEqual(exc.exception.code,401)
-                nonce=re.search(rb'name="paty-login-nonce" content="([^"]+)"',html).group(1).decode()
+                self.assertEqual(exc.exception.code,403)
+                self.assertTrue(json.loads(exc.exception.read())["account_required"])
+                # A prior correct local password may not unlock an unlicensed
+                # profile. The local security record remains intact.
                 body=json.dumps({"username":"dono","password":"senha-de-teste-123"}).encode()
-                with urlopen(Request(url+"/api/security/login",data=body,headers={"Content-Type":"application/json","Origin":url,"X-Paty-Login":nonce}),timeout=3) as response:
-                    cookie=response.headers["Set-Cookie"].split(";",1)[0]
-                with urlopen(Request(url+"/",headers={"Cookie":cookie}),timeout=3) as response:
-                    self.assertIn(b'name="paty-token"',response.read())
+                with self.assertRaises(HTTPError) as exc:
+                    urlopen(Request(url+"/api/security/login",data=body,headers={"Content-Type":"application/json","Origin":url}),timeout=3)
+                self.assertEqual(exc.exception.code,403)
+                self.assertTrue(json.loads(exc.exception.read())["account_required"])
+                self.assertTrue(auth.settings()["enabled"])
+                self.assertEqual(auth.settings()["username"],"dono")
                 result=subprocess.run([sys.executable,str(root/"app.py"),"--stop","--data-dir",tmp],capture_output=True,timeout=20)
                 self.assertEqual(result.returncode,0,result.stderr)
                 self.assertEqual(proc.wait(timeout=5),0)

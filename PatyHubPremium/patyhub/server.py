@@ -2,6 +2,7 @@
 from __future__ import annotations
 import hmac
 import os
+import re
 import socket
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 import json
@@ -18,8 +19,12 @@ from .github_update import GitHubUpdater,UpdateError
 from .remote_dashboard import RemoteError
 from .realtime_voice import RealtimeError,MODEL,VOICE,MAX_SESSION_SECONDS
 from .local_auth import LocalAuth,LocalAuthError,LoginRateLimited
+from .access_gate import MESSAGE as ACCESS_MESSAGE
 
 MAX_BODY=2_000_000
+ACCESS_PREFIX="/api/access/"
+ACCESS_GET={"status","update/state"}
+ACCESS_POST={"connect","poll","retry","disconnect","update/check","update/install"}
 class HubServer(ThreadingHTTPServer):
     daemon_threads=True
     allow_reuse_address=os.name!="nt"
@@ -30,10 +35,13 @@ class HubServer(ThreadingHTTPServer):
             self.socket.setsockopt(socket.SOL_SOCKET,socket.SO_EXCLUSIVEADDRUSE,1)
         super().server_bind()
 
-    def __init__(self,engine,web_dir,port=0):
+    def __init__(self,engine,web_dir,port=0,*,account_verifier=None):
         self.engine=engine
         self.web_dir=Path(web_dir)
         self.token=secrets.token_urlsafe(40)
+        self.access_token=secrets.token_urlsafe(40)
+        self._account_verifier=account_verifier
+        self._access_cache={"configured":False,"pending":False}
         self.local_auth=LocalAuth(engine.store)
         from .branding import Branding
         self.branding=Branding(engine.store.directory,self.web_dir)
@@ -48,6 +56,44 @@ class HubServer(ThreadingHTTPServer):
             autonomy=getattr(engine,"autonomy",None)
             return bool(autonomy and any(j.get("status") in {"dispatching","running","paused","cancelling"} for j in autonomy.status().get("jobs",[])))
         self.github_update=GitHubUpdater(engine,self.web_dir.parent,self.server_port,busy_extra=busy_extra)
+        # All normal supported entrypoints require online entitlement. A
+        # verifier argument is a dependency-injection seam for isolated tests,
+        # not a command-line setting or an externally callable bypass.
+        engine.account_access_required=True
+        engine.account_access=self.account_verified
+
+    def account_verified(self):
+        try:
+            if self._account_verifier is not None:
+                return self._account_verifier() is True
+            hosted=getattr(self.engine,"hosted_mobile",None)
+            return bool(hosted and hosted.access_verified() is True)
+        except Exception:
+            return False
+
+    def access_status(self):
+        hosted=getattr(self.engine,"hosted_mobile",None)
+        # The relay may hold its lock while awaiting a bounded HTTPS response.
+        # The recovery page and startup readiness must never wait on that lock.
+        lock=getattr(hosted,"lock",None)
+        acquired=not lock or lock.acquire(blocking=False)
+        if acquired:
+            try:
+                state=hosted.settings() if hosted else {}
+                pending=bool(state.get("pending_authorization"))
+                url=state.get("verification_url")
+                if not isinstance(url,str) or not re.fullmatch(r"https://patyhub\.digital\.log\.br/\?view=native_authorize&request=[a-f0-9]{32}",url):url=""
+                self._access_cache={"configured":bool(state.get("configured") or state.get("enabled")),
+                                    "pending":pending,"verification_url":url if pending else "",
+                                    "message":str(state.get("message") or ACCESS_MESSAGE)[:500]}
+            except Exception:pass
+            finally:
+                if lock:lock.release()
+        verified=self.account_verified()
+        # Do not expose cached identity, email, avatar, tokens or queue data
+        # to the unauthenticated recovery screen.
+        return {"ok":True,"verified":verified,**self._access_cache,"busy":not acquired,
+                "message":("Conta confirmada." if verified else self._access_cache.get("message",ACCESS_MESSAGE))}
 
 class Handler(BaseHTTPRequestHandler):
     server:HubServer
@@ -85,6 +131,9 @@ class Handler(BaseHTTPRequestHandler):
     def _guard(self,api=False):
         if not self._origin_guard():
             return False
+        if not self.server.account_verified():
+            self._access_denied()
+            return False
         if not self.server.local_auth.authenticated(self.headers):
             self._json(401,{"ok":False,"error":"Faça login na Central.","login_required":True})
             return False
@@ -103,7 +152,7 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
     def _auth_static(self,file,ctype,marker=None,replacement=None):
         text=(self.server.web_dir/file).read_text(encoding="utf-8")
-        if file in ("auth-login.html","auth-security.html"):
+        if file in ("auth-login.html","auth-security.html","access.html"):
             import html
             text=text.replace("__PATY_BRAND_NAME__",html.escape(self.server.branding.current()["name"]))
         if marker:
@@ -112,6 +161,76 @@ class Handler(BaseHTTPRequestHandler):
         body=text.encode("utf-8")
         self._headers(200,len(body),ctype)
         self.wfile.write(body)
+    def _access_denied(self):
+        self._json(403,{"ok":False,"error":ACCESS_MESSAGE,"account_required":True})
+
+    def _access_guard(self,post=False):
+        if not self._origin_guard(required=post):return False
+        tokens=self.headers.get_all("X-Paty-Access") or []
+        if len(tokens)!=1 or not hmac.compare_digest(tokens[0].encode("utf-8"),self.server.access_token.encode("utf-8")):
+            self._json(403,{"ok":False,"error":"Sessão de recuperação inválida. Reabra a Central."})
+            return False
+        return True
+
+    def _access_page(self):
+        self._auth_static("access.html","text/html; charset=utf-8","__PATY_ACCESS_TOKEN__",self.server.access_token)
+
+    def _access_get(self,path):
+        if not self._access_guard():return
+        action=path[len(ACCESS_PREFIX):]
+        if action not in ACCESS_GET:
+            self._json(404,{"ok":False,"error":"Operação de recuperação não encontrada."});return
+        if action=="status":
+            self._json(200,self.server.access_status())
+        elif action=="update/state":
+            self._json(200,self.server.github_update.state())
+
+    def _access_post(self,path):
+        if not self._access_guard(post=True):return
+        action=path[len(ACCESS_PREFIX):]
+        if action not in ACCESS_POST:
+            self._json(404,{"ok":False,"error":"Operação de recuperação não encontrada."});return
+        try:
+            d=self._body()
+            hosted=getattr(self.server.engine,"hosted_mobile",None)
+            if action.startswith("update/"):
+                if action=="update/check" and not d:
+                    value=self.server.github_update.check()
+                elif action=="update/install" and set(d)=={"challenge","commit","version"}:
+                    value=self.server.github_update.install(d)
+                else:raise EngineError("Dados de atualização inválidos.")
+            else:
+                if not hosted:raise EngineError("Serviço de conta indisponível. Reabra a Central.")
+                if action=="connect" and set(d)=={"email","device_name","confirmed"} and d["confirmed"] is True:
+                    if self.server.account_verified():raise EngineError("A conta já está confirmada. Gerencie a conexão dentro da Central.")
+                    state=hosted.settings()
+                    if state.get("configured") or state.get("enabled"):
+                        raise EngineError("Já existe uma associação. Verifique o acesso ou autorize novamente.")
+                    value=hosted.start_browser_enrollment(d["email"],d["device_name"],confirmed=True)
+                elif action=="poll" and not d:
+                    value=self.server.access_status() if self.server.account_verified() else hosted.poll_browser_enrollment()
+                elif action=="retry" and not d:
+                    if not self.server.account_verified():hosted.verify_entitlement()
+                    value=self.server.access_status()
+                elif action=="disconnect" and set(d)=={"confirmed"} and d["confirmed"] is True:
+                    if self.server.account_verified():raise EngineError("Para desconectar a conta ativa, entre na Central.")
+                    hosted.configure({"action":"disable"})
+                    value=self.server.access_status()
+                else:raise EngineError("Operação de recuperação inválida.")
+                if not isinstance(value,dict):raise EngineError("Resposta de conexão inválida.")
+                # Expose only the narrow browser authorization receipt. No
+                # credentials, account data, or device tokens reach this page.
+                value={k:v for k,v in value.items() if k in
+                    {"ok","pending","verification_url","expires_in","interval","retry_after","account_verified","verified","configured","busy","message"}}
+                if value.get("verification_url") and not re.fullmatch(r"https://patyhub\.digital\.log\.br/\?view=native_authorize&request=[a-f0-9]{32}",str(value["verification_url"])):
+                    raise EngineError("Endereço de autorização inválido.")
+            self._json(200,{"ok":True,**value})
+        except (EngineError,RemoteError,UpdateError) as exc:
+            self._json(400,{"ok":False,"error":str(exc)})
+        except (BrokenPipeError,ConnectionResetError):pass
+        except Exception:
+            self._json(500,{"ok":False,"error":"Não foi possível confirmar a conta. Confira a conexão e tente novamente."})
+
     def do_OPTIONS(self):
         self._json(405,{"ok":False,"error":"Método não permitido."})
     def do_GET(self):
@@ -127,6 +246,12 @@ class Handler(BaseHTTPRequestHandler):
                 body=self.server.branding.asset("icon" if is_icon else "logo").read_bytes()
                 self._headers(200,len(body),"image/x-icon" if is_icon else "image/png")
                 self.wfile.write(body);return
+            if path.startswith(ACCESS_PREFIX):
+                self._access_get(path);return
+            if path=="/access.js":
+                self._auth_static("access.js","text/javascript; charset=utf-8");return
+            if path=="/access" or (path in ("/","/index.html","/memory.html","/login","/security") and not self.server.account_verified()):
+                self._access_page();return
             if path in ("/auth.css","/auth-login.js"):
                 file,ctype=("auth.css","text/css; charset=utf-8") if path=="/auth.css" else ("auth-login.js","text/javascript; charset=utf-8")
                 self._auth_static(file,ctype);return
@@ -141,6 +266,8 @@ class Handler(BaseHTTPRequestHandler):
         if not self._guard(api):
             return
         try:
+            if path=="/api/session/status":
+                self._json(200,{"ok":True,"verified":True});return
             if path=="/api/branding":
                 self._json(200,{"ok":True,**self.server.branding.public()});return
             if path=="/manifest.json":
@@ -241,7 +368,7 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError()
             length=int(self.headers["Content-Length"])
             path=urlsplit(self.path).path
-            limit=16_000_000 if path=="/api/chat/profile" else MAX_BODY
+            limit=16_000_000 if path=="/api/chat/profile" else 16000 if path.startswith(ACCESS_PREFIX) else MAX_BODY
             if not 0<length<=limit:
                 raise ValueError()
         except (KeyError,ValueError,TypeError):
@@ -255,8 +382,11 @@ class Handler(BaseHTTPRequestHandler):
             raise EngineError("JSON inválido.") from None
     def do_POST(self):
         path=urlsplit(self.path).path
+        if path.startswith(ACCESS_PREFIX):
+            self._access_post(path);return
         if path=="/api/security/login":
             if not self._origin_guard(required=True):return
+            if not self.server.account_verified():self._access_denied();return
             try:
                 d=self._body()
                 nonce=self.headers.get_all("X-Paty-Login") or []
@@ -275,6 +405,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         try:
             d=self._body()
+            if not self.server.account_verified():self._access_denied();return
             e=self.server.engine
             value={"ok":True}
             if e.closing:raise EngineError("A Central está encerrando para atualizar; aguarde sua reabertura.")

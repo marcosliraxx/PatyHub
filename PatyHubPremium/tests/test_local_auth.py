@@ -28,7 +28,7 @@ class LocalLoginTests(unittest.TestCase):
         self._start()
 
     def _start(self):
-        self.server=HubServer(self.engine,WEB)
+        self.server=HubServer(self.engine,WEB,account_verifier=lambda:True)
         self.server.local_auth.clock=lambda:self.clock
         self.thread=threading.Thread(target=self.server.serve_forever,daemon=True)
         self.thread.start()

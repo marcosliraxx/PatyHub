@@ -17,7 +17,7 @@ import urllib.request
 import webbrowser
 
 ROOT=Path(__file__).resolve().parent
-VERSION="4.0.3"
+VERSION="4.0.4"
 DEFAULT_PORT=8766
 def log(code, exc=None):
     # Deliberately no exception message, paths, URLs, API keys, prompts or tracebacks.
@@ -37,25 +37,25 @@ def log(code, exc=None):
         pass
 
 def readiness(server):
-    # Bypass proxies; verify actual protected API and all three UI assets.
+    # The recovery screen is the entry point until the online account is
+    # authenticated. Readiness must not wait on the network or bypass the gate.
     client=urllib.request.build_opener(urllib.request.ProxyHandler({}))
-    with server.local_auth.readiness_cookie() as cookie:
-        deadline=time.monotonic()+5
-        while time.monotonic()<deadline:
-            try:
-                for path in ("/","/app.js","/style.css","/favicon.svg","/autonomy.js","/update.js","/ollama_inapp.js","/remote-settings.js","/hub.js","/hub.css","/manifest.json","/api/state","/api/autonomy","/api/github-update/state","/api/v3","/api/branding","/brand/icon.ico","/brand/logo.png"):
-                    req=urllib.request.Request(server.origin+path,headers={"X-Paty-Token":server.token,**({"Cookie":cookie} if cookie else {})})
-                    with client.open(req,timeout=2) as f:
-                        body=f.read()
-                        if f.status!=200 or not body:raise RuntimeError("response")
-                        if path=="/api/state" and "providers" not in json.loads(body):raise RuntimeError("api")
-                        if path=="/api/autonomy" and "jobs" not in json.loads(body):raise RuntimeError("autonomy")
-                        if path=="/api/v3" and "facts" not in json.loads(body):raise RuntimeError("workbench")
-                        if path=="/api/github-update/state" and json.loads(body).get("version")!=VERSION:raise RuntimeError("version")
-                return
-            except Exception:
-                time.sleep(.15)
-        raise RuntimeError("readiness")
+    deadline=time.monotonic()+5
+    while time.monotonic()<deadline:
+        try:
+            for path in ("/access","/access.js","/auth.css","/api/access/status",
+                         "/api/access/update/state","/brand/icon.ico","/brand/logo.png"):
+                req=urllib.request.Request(server.origin+path,headers={"X-Paty-Access":server.access_token})
+                with client.open(req,timeout=2) as f:
+                    body=f.read()
+                    if f.status!=200 or not body:raise RuntimeError("response")
+                    if path=="/access" and b"paty-access-page" not in body:raise RuntimeError("access")
+                    if path=="/api/access/status" and type(json.loads(body).get("verified")) is not bool:raise RuntimeError("api")
+                    if path=="/api/access/update/state" and json.loads(body).get("version")!=VERSION:raise RuntimeError("version")
+            return
+        except Exception:
+            time.sleep(.15)
+    raise RuntimeError("readiness")
 
 def dialog(message,title="PatyHub Premium"):
     if os.name=="nt":
@@ -79,7 +79,7 @@ def reopen(directory,show_browser=True,force_browser=False):
         client=urllib.request.build_opener(urllib.request.ProxyHandler({}))
         with client.open(rec["url"],timeout=2) as response:
             body=response.read(200000)
-            if response.status!=200 or not (b"paty-token" in body or b"paty-login-page" in body):return False
+            if response.status!=200 or not (b"paty-token" in body or b"paty-login-page" in body or b"paty-access-page" in body):return False
         if show_browser:launch_central(rec["url"],directory,force_browser)
         return True
     except Exception:return False
@@ -184,7 +184,7 @@ def main():
     if not 0<=port<=65535:parser.error("Porta deve estar entre 0 e 65535.")
     log("PYTHON_OK_"+ ".".join(map(str,sys.version_info[:3])))
     required=["patyhub/store.py","patyhub/engine.py","patyhub/chat.py","patyhub/providers.py","patyhub/actions.py","patyhub/server.py","web/index.html","web/app.js","web/style.css","web/favicon.svg","patyhub/autonomy.py","patyhub/github_update.py","patyhub/github_apply.py","patyhub/ollama_inapp.py","patyhub/remote_dashboard.py","web/autonomy.js","web/update.js","web/ollama_inapp.js","web/remote-settings.js","web/remote.html","web/remote.css","web/remote.js"]
-    required.extend(["patyhub/account_enrollment.py","patyhub/branding.py","web/brand-default.ico","web/brand-default.png","patyhub/desktop_window.py","web/memory.html","web/manifest.json","web/hub.js","web/hub.css","web/avatar_stage.js",
+    required.extend(["patyhub/account_enrollment.py","patyhub/access_gate.py","web/access.html","web/access.js","patyhub/branding.py","web/brand-default.ico","web/brand-default.png","patyhub/desktop_window.py","web/memory.html","web/manifest.json","web/hub.js","web/hub.css","web/avatar_stage.js",
                      "patyhub/workbench.py","patyhub/core_harness/goals_daemon.py","patyhub/sentinel_security/sentinel_daemon.py"])
     missing=[x for x in required if not (ROOT/x).is_file()]
     if missing:
@@ -211,7 +211,7 @@ def main():
         return desktop_main(directory)
     if os.name=="nt":
         os.environ.setdefault("PLAYWRIGHT_BROWSERS_PATH",str(default_dir()/"browsers"))
-    temp=None; lock=None; server=None; engine=None; thread=None; remote=None; hosted=None; phase="DADOS";nonce=None
+    temp=None; lock=None; server=None; engine=None; thread=None; remote=None; hosted=None; access_thread=None; access_stop=threading.Event(); phase="DADOS";nonce=None
     try:
         if args.check and not args.data_dir:
             temp=tempfile.TemporaryDirectory(prefix="PatyHub Check ")
@@ -259,13 +259,17 @@ def main():
             remote=RemoteDashboard(engine,ROOT/"web")
             engine.remote_dashboard=remote
             from patyhub.hosted_mobile import HostedMobile
-            hosted=HostedMobile(engine)
+            hosted=HostedMobile(engine,start=False)
             engine.hosted_mobile=hosted
+            hosted.thread.start()
+            from patyhub.access_gate import monitor
+            access_thread=threading.Thread(target=monitor,args=(engine,access_stop),name="PatyHubAccountAccess",daemon=True)
+            access_thread.start()
         thread=threading.Thread(target=server.serve_forever,daemon=True)
         thread.start()
         phase="RESPOSTA_LOCAL"
         readiness(server)
-        log("CENTRAL_PRONTA")
+        log("CENTRAL_PRONTA" if server.account_verified() else "ACESSO_AGUARDANDO_CONTA")
         if not args.check:engine.autonomy.start()
         if args.check:
             if os.name=="nt":
@@ -284,7 +288,7 @@ def main():
                         if page.title()!="PatyHub":raise RuntimeError("browser")
                     finally:browser.close()
                 log("CHROMIUM_OK")
-            print("DIAGNOSTICO OK: servidor, banco, API e interface responderam; nenhuma chamada paga.",flush=True)
+            print("DIAGNOSTICO OK: servidor, banco, recuperação e interface responderam; o acesso à Central exige conta ativa. Nenhuma chamada paga.",flush=True)
             return 0
         nonce=secrets.token_hex(16)
         directory=Path(directory);record=directory/"running.json"
@@ -348,6 +352,8 @@ def main():
         if sys.stdout is None:dialog(message)
         return 5
     finally:
+        access_stop.set()
+        if access_thread:access_thread.join(timeout=2)
         if server:
             if thread and thread.is_alive():
                 server.shutdown()

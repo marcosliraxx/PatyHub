@@ -2,6 +2,7 @@
 import threading
 import time
 from ..autonomy import JOB_TERMINAL,KIND
+from ..access_gate import account_allowed
 from ..store import StoreError
 from ..storage.audit_trail import log
 
@@ -23,7 +24,7 @@ class Goals:
 
     def tick(self):
         with self.engine.lock:
-            if self.engine.closing:return
+            if self.engine.closing or not account_allowed(self.engine):return
             for g in self.store.all("goal"):
                 if not g["enabled"]:continue
                 def save(**data):
@@ -55,6 +56,7 @@ class Goals:
     def loop(self):
         while not self.stop.wait(5):
             try:
+                if not account_allowed(self.engine):continue
                 from ..channels.approvals import consume
                 consume(self.engine)
                 self.tick()

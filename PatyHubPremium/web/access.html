@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <meta name="paty-access-page" content="1">
+  <meta name="paty-access-token" content="__PATY_ACCESS_TOKEN__">
+  <title>Acesso à Central · __PATY_BRAND_NAME__</title>
+  <link rel="stylesheet" href="/auth.css">
+  <link rel="icon" type="image/x-icon" href="/brand/icon.ico">
+  <script defer src="/access.js"></script>
+</head>
+<body>
+  <main class="shell login-shell access-shell">
+    <header class="brand"><img class="mark" src="/brand/logo.png" alt=""><div><h1>__PATY_BRAND_NAME__ <span>PRO</span></h1><p>Empresa digital · Central local</p></div></header>
+    <section class="panel">
+      <h2>Entre na tua conta</h2>
+      <p class="muted">A Central precisa confirmar uma conta com plano ativo. Tuas conversas e configurações ficam preservadas neste computador enquanto o acesso estiver bloqueado.</p>
+      <p class="status" id="accessStatus" role="status" aria-live="polite">Conferindo autorização...</p>
+      <form id="accessForm" hidden>
+        <label for="accessEmail">E-mail da conta</label>
+        <input id="accessEmail" type="email" autocomplete="username" autocapitalize="none" spellcheck="false" required maxlength="254">
+        <label for="accessName">Apelido deste computador</label>
+        <input id="accessName" value="Computador PatyHub" autocomplete="off" required maxlength="80">
+        <p class="muted">A senha é digitada apenas na página oficial do portal, no navegador.</p>
+        <button class="primary" type="submit" id="accessConnect">Autorizar pelo portal</button>
+      </form>
+      <section id="accessPending" hidden>
+        <p>Abra o portal oficial e autorize este computador com a tua conta. Volta aqui após autorizar.</p>
+        <a class="button primary access-link" id="accessOpen" target="_blank" rel="noopener noreferrer" hidden>Abrir autorização no portal</a>
+        <button type="button" id="accessPoll">Conferir autorização</button>
+      </section>
+      <div class="controls">
+        <button id="accessRetry" type="button">Verificar acesso</button>
+        <a href="https://patyhub.digital.log.br/" target="_blank" rel="noopener noreferrer" class="button">Abrir portal</a>
+      </div>
+      <div id="accessReconnect" hidden>
+        <button class="danger access-secondary" type="button" id="accessDisconnect">Autorizar novamente</button>
+        <div id="accessConfirm" class="warning" hidden>
+          <p>Encerrar a associação local e solicitar uma nova autorização da mesma conta? As conversas e configurações serão preservadas. A autorização remota anterior deixa de valer neste computador.</p>
+          <div class="controls"><button class="danger" type="button" id="accessConfirmDisconnect">Confirmar</button><button type="button" id="accessCancelDisconnect">Voltar</button></div>
+        </div>
+      </div>
+    </section>
+    <details class="panel recovery-panel">
+      <summary>Atualizações e recuperação</summary>
+      <p>Atualize pelo canal oficial mesmo sem acesso à conta. A Central só será liberada após a confirmação online.</p>
+      <button type="button" id="accessUpdate">Verificar atualização</button>
+      <button type="button" class="primary" id="accessInstall" hidden>Instalar atualização</button>
+      <p class="status" id="accessUpdateStatus" role="status" aria-live="polite"></p>
+    </details>
+    <footer>Autenticação online · Controle local preservado</footer>
+  </main>
+</body>
+</html>

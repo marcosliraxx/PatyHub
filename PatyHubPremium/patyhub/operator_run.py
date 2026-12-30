@@ -1,6 +1,7 @@
 """Bounded, explicitly approved desktop/browser operation loop."""
 from __future__ import annotations
 import hashlib,hmac,json,threading,time
+from .access_gate import account_allowed,MESSAGE as ACCESS_MESSAGE
 from .store import now,uid,StoreError
 from .providers import ProviderError
 from .chat import ChatError,_text
@@ -74,6 +75,7 @@ class OperatorService:
         if data.get("approve_egress") is not True and data.get("standing") is not True:raise ChatError("Autorize a operação e envio do contexto aos provedores.")
         id=data.get("id")
         with self.engine.lock,self.lock:
+            if not account_allowed(self.engine):raise ChatError(ACCESS_MESSAGE)
             if self.closed or self.engine.closing:raise ChatError("A Central está encerrando.")
             if self.active:raise ChatError("Já existe um operador ativo. Encerre-o antes de começar outro.")
             if self.engine.active or self.engine.action_busy:raise ChatError("Aguarde as outras missões antes de iniciar o operador.")
@@ -106,6 +108,8 @@ class OperatorService:
         deadline=time.monotonic()+max_seconds
         original_signature=self.engine._route_signature(pairs)
         def computer_gate():
+            if not account_allowed(self.engine):
+                cancel.set();raise ChatError(ACCESS_MESSAGE)
             if not computer:return
             with self.engine.lock:
                 try:
@@ -172,6 +176,7 @@ class OperatorService:
                             self._finish(id,"success",result=result,result_source="local_command")
                             return
                     for index in range(max_steps):
+                        computer_gate()
                         if cancel.is_set() or time.monotonic()>=deadline:break
                         self._event(id,f"Etapa {index+1}/{max_steps}: analisando a área atual.")
                         # Untrusted UI is data, never authority. No credentials or extra files included.

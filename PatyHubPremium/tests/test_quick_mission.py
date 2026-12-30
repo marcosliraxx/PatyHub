@@ -56,7 +56,7 @@ class QuickMission(unittest.TestCase):
     def test_quick_prepare_http_entry(self):
         from patyhub.server import HubServer
         from urllib.request import Request,urlopen
-        server=HubServer(self.engine,Path(__file__).resolve().parents[1]/"web",0)
+        server=HubServer(self.engine,Path(__file__).resolve().parents[1]/"web",0,account_verifier=lambda:True)
         t=threading.Thread(target=server.serve_forever,daemon=True);t.start()
         try:
             req=Request(server.origin+"/api/mission/quick_prepare",data=json.dumps({"objective":"Criar teste HTTP"}).encode(),headers={"X-Paty-Token":server.token,"Content-Type":"application/json"})

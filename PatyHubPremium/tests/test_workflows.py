@@ -187,7 +187,7 @@ class WorkflowTest(unittest.TestCase):
     def test_owner_http_routes_require_token_and_css_is_served(self):
         from patyhub.server import HubServer
         self.grant()
-        server=HubServer(self.engine,Path(__file__).resolve().parents[1]/"web")
+        server=HubServer(self.engine,Path(__file__).resolve().parents[1]/"web",account_verifier=lambda:True)
         thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
         client=build_opener(ProxyHandler({}))
         def req(path,data=None,auth=True,origin=None):

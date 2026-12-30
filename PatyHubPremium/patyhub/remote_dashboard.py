@@ -22,6 +22,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
 from .store import StoreError, now
+from .access_gate import account_allowed,MESSAGE as ACCESS_MESSAGE
 
 SERVICE_PORT = 8765
 HTTPS_PORT = 8443
@@ -389,6 +390,7 @@ class RemoteDashboard:
             return {**self.settings(),"pairing_code":token,"pairing_expires_seconds":PAIR_TTL}
 
     def _access(self, handler):
+        if not account_allowed(self.engine):raise RemoteError(ACCESS_MESSAGE)
         rec=self._record()
         if not rec.get("enabled"):
             raise RemoteError("O painel móvel está desativado.")
