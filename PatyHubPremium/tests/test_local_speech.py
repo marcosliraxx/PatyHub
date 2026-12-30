@@ -93,6 +93,20 @@ class SpeechTest(unittest.TestCase):
             svc.cancel({'job_id':'b'*32});self.assertEqual(workers[0].poll(),-1);self.assertIsNone(svc._speech_cache)
             svc.close()
 
+    def test_supported_portuguese_voice_selection(self):
+        from patyhub.voice_catalog import LOCAL_VOICES
+        with tempfile.TemporaryDirectory() as tmp:
+            root=pathlib.Path(tmp);calls=[]
+            def factory(args,**kw):
+                proc=MockProcess(args,**kw);calls.append(proc);return proc
+            svc=LocalVoice(root,speech_runtime=lambda _:(root/'python',root/'model',root/'voices'),process_factory=factory)
+            for i,voice in enumerate(LOCAL_VOICES,1):
+                result=svc.synthesize({**payload(str(i)*32),"voice":voice})
+                self.assertEqual(result['voice'],voice)
+                self.assertEqual(calls[-1].contents.get('voice','pf_dora'),voice)
+            with self.assertRaisesRegex(LocalVoiceError,'voz neural brasileira'):svc.synthesize({**payload(),"voice":"af_heart"})
+            self.assertEqual(len(calls),3)
+
     def test_native_windows_playback_wait_cancel_and_cleanup(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=pathlib.Path(tmp);started=threading.Event();paths=[]

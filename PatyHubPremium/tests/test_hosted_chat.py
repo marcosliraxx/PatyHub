@@ -57,6 +57,29 @@ class HostedChatTests(unittest.TestCase):
         self.assertEqual(len(self.engine.chat.detail(chat)["messages"]),2)
         rec["generation"]="e"*32
         self.assertFalse(self.mobile._snapshot(rec)["policy"]["chat"])
+    def test_sync_existing_and_continue_exact_chat_id(self):
+        original=self.engine.chat.create("Conversa pessoal")
+        self.engine.chat.instant(original,"Que horas são?")
+        old=self.mobile._snapshot(self.rec)
+        self.assertNotIn("chat_sync",old)
+        self.mobile.configure({"action":"remote_chat","enabled":True,"sync_history":True,"confirmed":True})
+        rec=self.mobile._record()
+        snapshot=self.mobile._snapshot(rec)
+        self.assertTrue(snapshot["policy"]["history"])
+        self.assertEqual(snapshot["chat_sync"]["catalog"][0]["id"],original)
+        self.assertEqual(len(snapshot["chat_sync"]["page"]["messages"]),2)
+        self.mobile.chat_mirror.ack(rec["generation"])
+        res=self.mobile._process(rec,{**self.command(),"chat_id":original})
+        self.assertTrue(res["accepted"]);self.assertEqual(res["chat_id"],original)
+        self.assertEqual(len(self.engine.chat.detail(original)["messages"]),4)
+        self.assertEqual(len(self.engine.store.all("chat")),1)
+        self.assertEqual(self.mobile._process(rec,{**self.command(),"chat_id":original})["chat_id"],original)
+        self.assertEqual(len(self.engine.chat.detail(original)["messages"]),4)
+        snap=self.mobile._snapshot(rec)
+        self.assertEqual(snap["chat_sync"]["page"]["offset"],2)
+        self.mobile.configure({"action":"remote_chat","enabled":False})
+        self.assertNotIn("chat_sync",self.mobile._snapshot(self.mobile._record()))
+
     def test_noninstant_uses_only_local_route_and_real_receipt(self):
         rec=self.authorize()
         with patch.object(self.engine.chat,"prepare",return_value={"local_only":True,"consent_key":"receipt","providers":[{"id":"local","url":"http://127.0.0.1:11434/v1","model":"qwen3.5:2b","adapter":"openai"}]}) as prepare,patch.object(self.engine.chat,"send",return_value="localjob") as send,patch.object(self.engine.chat,"status",return_value={"status":"success","message":{"text":"Oi, tudo bem!"}}):

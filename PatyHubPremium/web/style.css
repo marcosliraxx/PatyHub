@@ -357,7 +357,7 @@ img.brandmark{display:block;object-fit:contain;background:transparent;padding:0;
 #shell[data-companion-mode=focus] .topbar .iconbutton{background:#102a35;color:#a6e6e0;border-color:#28525d}
 #shell[data-companion-mode=focus] #content{padding:16px 22px;overflow:auto;background:transparent}
 #shell[data-companion-mode=focus] .chat-layout{height:100%;max-width:none;min-height:470px;overflow:visible}
-#shell[data-companion-mode=focus] .chat-board{height:100%;min-height:470px;display:grid;grid-template-columns:minmax(220px,28%) minmax(250px,1fr) minmax(190px,23%);grid-template-rows:minmax(0,1fr) auto;gap:14px;border:0;border-radius:0;background:transparent;color:var(--neural-text);overflow:visible}
+#shell[data-companion-mode=focus] .chat-board{height:100%;min-height:470px;display:grid;grid-template-columns:minmax(255px,37%) minmax(220px,1fr) minmax(170px,21%);grid-template-rows:minmax(0,1fr) auto;gap:14px;border:0;border-radius:0;background:transparent;color:var(--neural-text);overflow:visible}
 #shell[data-companion-mode=focus] .neural-head{display:contents}
 #shell[data-companion-mode=focus] .neural-center{grid-column:2;grid-row:1;min-height:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:13px;padding:8px;color:#d0fff7;position:relative;text-align:center}
 .neural-eyebrow{font-family:Consolas,monospace;font-size:11px;letter-spacing:.23em;color:#90eee0;font-weight:700}
@@ -618,3 +618,8 @@ body:has(#shell[data-companion-mode=focus]) #modal.update-screen .modal-inner,bo
 /* The transcript remains scrollable by wheel, touch and keyboard without a visible rail. */
 #shell .chat-log{scrollbar-width:none!important;-ms-overflow-style:none}
 #shell .chat-log::-webkit-scrollbar{display:none!important;width:0!important;height:0!important}
+
+/* Long conversations stay readable without an outer scrollbar. */
+#shell[data-companion-mode=focus] .chat-bubble{font-size:13px;overflow-wrap:anywhere;white-space:pre-wrap;max-height:none}
+#shell .chat-working>span:last-child{white-space:pre-wrap;overflow-wrap:anywhere;min-width:0;max-width:100%;line-height:1.55}
+#shell .chat-incomplete{color:#e7b96c;margin-top:10px;font-size:11px}

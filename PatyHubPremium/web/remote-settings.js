@@ -124,10 +124,10 @@
       target.append(card);
       if(d.enabled&&d.mode==="account"){
         const share=el("div",null,"config-status");
-        share.append(el("strong","Conversa pelo portal"),el("p",d.remote_chat?"Autorizada neste computador":"Desativada neste computador","small"),el("p","Apenas conversas iniciadas pelo portal serão sincronizadas. A IA local responde neste computador, sem enviar texto para provedores online. O portal recebe as mensagens e respostas remotas.","small muted"));
-        const grant=el("button",d.remote_chat?"Desativar conversa pelo portal":"Autorizar conversa pelo portal",d.remote_chat?"secondary compact":"primary compact");
-        grant.type="button";grant.disabled=!d.remote_chat&&!d.licensed;
-        grant.onclick=async()=>{if(busy)return;busy=true;grant.disabled=true;try{render(await timedPost("/api/hosted-mobile/settings",{action:"remote_chat",enabled:!d.remote_chat,confirmed:true},30000));}catch(e){addPageError(root,e)}finally{busy=false;grant.disabled=false}};
+        share.append(el("strong","Conversas e histórico no portal"),el("p",d.sync_history?"Sincronização autorizada neste computador":"Sincronização desativada","small"),el("p","As conversas de texto deste computador, inclusive o histórico anterior, serão copiadas ao portal privado da tua conta. A IA local continua respondendo neste computador. Arquivos, chaves e imagens da tela não são sincronizados.","small muted"));
+        const grant=el("button",d.sync_history?"Desativar sincronização":"Sincronizar conversas com o portal",d.sync_history?"secondary compact":"primary compact");
+        grant.type="button";grant.disabled=!d.sync_history&&!d.licensed;
+        grant.onclick=async()=>{if(busy)return;busy=true;grant.disabled=true;try{render(await timedPost("/api/hosted-mobile/settings",{action:"remote_chat",enabled:!d.sync_history,sync_history:!d.sync_history,confirmed:true},30000));}catch(e){addPageError(root,e)}finally{busy=false;grant.disabled=false}};
         share.append(grant);target.append(share);
       }
       const group=el("div",null,"buttonset"),refresh=el("button","Conferir conexão","secondary compact");

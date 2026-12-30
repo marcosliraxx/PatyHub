@@ -1,3 +1,10 @@
+PATYHUB 4.0.15
+- Sincronização opcional de conversas locais e portal por conta/computador, com histórico textual, continuação e exclusão sincronizada.
+- Conversa local com contexto ampliado e respostas de até 2.048 tokens por trecho; continuação automática quando o modelo atinge o teto, preservando respostas parciais em caso de limite físico, cancelamento ou falha.
+- Mensagens de até 64 mil caracteres na Central; o modelo local possui limite de contexto de 24 KB por entrada, explicitado sem truncar a entrada. Histórico mais amplo e espaço de conversa ampliado.
+- Vozes neurais locais Dora, Alex e Santa, ajustes de ritmo e estilo; opções Realtime disponíveis com conta API e autorização.
+- Entrada mobile com QR Code para a conversa do computador autorizado, reutilizando a conta e o vínculo da Central; áudio e tela ainda locais.
+
 PATYHUB 4.0.13
 - Reprodução local no Windows pelo áudio do sistema, independente do visual Nuvem/Humanoide e sem leitor do navegador.
 - Menor uso do renderizador durante conversa e modelo de texto local mantido quente durante os turnos.

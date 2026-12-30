@@ -9,22 +9,23 @@ declare(strict_types=1);
 final class Redirected extends RuntimeException {}
 final class Result {
     public function __construct(private mixed $value=false){}
+    public function fetchAll(): array {return is_array($this->value)?$this->value:[];}
     public function fetch(): mixed {return $this->value;}
     public function fetchColumn(): mixed {return $this->value;}
 }
 final class FixtureDb {
-    public array $users=[], $codes=[], $devices=[], $jobs=[], $grants=[], $plans=[1=>1,2=>1];
+    public array $users=[], $codes=[], $devices=[], $jobs=[], $grants=[], $chats=[], $messages=[], $plans=[1=>1,2=>1];
     private ?array $backup=null;
     public int $last=0;
     public function beginTransaction(): bool {
         if ($this->backup!==null) throw new LogicException('nested transaction');
-        $this->backup=[$this->users,$this->codes,$this->devices,$this->jobs,$this->last,$this->grants,$this->plans];
+        $this->backup=[$this->users,$this->codes,$this->devices,$this->jobs,$this->last,$this->grants,$this->plans,$this->chats,$this->messages];
         return true;
     }
     public function commit(): bool {$this->backup=null;return true;}
     public function rollBack(): bool {
         if($this->backup===null)throw new LogicException('no transaction');
-        [$this->users,$this->codes,$this->devices,$this->jobs,$this->last,$this->grants,$this->plans]=$this->backup;
+        [$this->users,$this->codes,$this->devices,$this->jobs,$this->last,$this->grants,$this->plans,$this->chats,$this->messages]=$this->backup;
         $this->backup=null;return true;
     }
     public function lastInsertId(): string {return (string)$this->last;}
@@ -104,16 +105,16 @@ function q(string $sql,array $p=[]): Result {
     if(str_starts_with($s,'insert into ph_devices')){
         $id=++$d->last;
         $d->devices[$id]=['id'=>$id,'user_id'=>(int)$p[0],'name'=>$p[1],'token_hash'=>$p[2],'generation'=>$p[3],
-            'active'=>0,'revoked'=>0,'paused'=>0,'last_seen'=>0,'allow_mission'=>0,'allow_computer'=>0,'allow_chat'=>0,'client_version'=>''];
+            'active'=>0,'revoked'=>0,'paused'=>0,'last_seen'=>0,'allow_mission'=>0,'allow_computer'=>0,'allow_chat'=>0,'allow_history'=>0,'client_version'=>''];
         return new Result;
     }
     if(str_starts_with($s,'update ph_devices set active=0')){
-        $id=(int)$p[0];$v=['active'=>0,'last_seen'=>0,'allow_mission'=>0,'allow_computer'=>0,'allow_chat'=>0,'client_version'=>'','generation'=>''];
+        $id=(int)$p[0];$v=['active'=>0,'last_seen'=>0,'allow_mission'=>0,'allow_computer'=>0,'allow_chat'=>0,'allow_history'=>0,'client_version'=>'','generation'=>''];
         if(str_contains($s,'revoked=1'))$v['revoked']=1;
         $d->devices[$id]=array_replace($d->devices[$id],$v);return new Result;
     }
     if(str_starts_with($s,'update ph_devices set generation=?,active=1')){
-        $id=(int)$p[2];$d->devices[$id]=array_replace($d->devices[$id],['generation'=>$p[0],'active'=>1,'last_seen'=>$p[1],'allow_mission'=>0,'allow_computer'=>0,'allow_chat'=>0,'client_version'=>'']);return new Result;
+        $id=(int)$p[2];$d->devices[$id]=array_replace($d->devices[$id],['generation'=>$p[0],'active'=>1,'last_seen'=>$p[1],'allow_mission'=>0,'allow_computer'=>0,'allow_chat'=>0,'allow_history'=>0,'client_version'=>'']);return new Result;
     }
     if(str_starts_with($s,'update ph_devices set last_seen=?')){
         $id=(int)$p[5];$d->devices[$id]=array_replace($d->devices[$id],['last_seen'=>$p[0],'allow_mission'=>$p[1],'allow_computer'=>$p[2],'allow_chat'=>$p[3],'client_version'=>$p[4]]);return new Result;
@@ -122,7 +123,7 @@ function q(string $sql,array $p=[]): Result {
         $d->devices[(int)$p[1]]['name']=$p[0];return new Result;
     }
     if(str_starts_with($s,'select ')&&str_contains($s,'from ph_device_jobs where id=? and device_id=?')){
-        $r=$d->jobs[$p[0]]??null;return new Result($r&&$r['device_id']==(int)$p[1]?$r:false);
+        $r=$d->jobs[$p[0]]??null;if(str_starts_with($s,'select chat_id '))return new Result($r&&$r['device_id']==(int)$p[1]&&$r['generation']===$p[2]?($r['chat_id']??false):false);return new Result($r&&$r['device_id']==(int)$p[1]?$r:false);
     }
     if(str_starts_with($s,'update ph_device_jobs set delivery=cancelled')){
         foreach($d->jobs as &$j)if($j['device_id']==(int)$p[0]&&in_array($j['delivery'],['pending','sent'],true))$j['delivery']='cancelled';
@@ -138,9 +139,22 @@ function q(string $sql,array $p=[]): Result {
     if(str_starts_with($s,'insert into ph_device_jobs')){
         if(isset($d->jobs[$p[0]]))throw new RuntimeException('duplicate id');
         [$id,$device,$gen,$kind,$objective,$created]=$p;
-        $d->jobs[$id]=['id'=>$id,'device_id'=>(int)$device,'generation'=>$gen,'kind'=>$kind,'objective'=>$objective,'created'=>$created,'sent'=>0,'delivery'=>'pending','message'=>'','job_status'=>'','progress'=>'','result'=>'','error'=>''];
+        $d->jobs[$id]=['id'=>$id,'device_id'=>(int)$device,'generation'=>$gen,'kind'=>$kind,'chat_id'=>$p[6]??null,'objective'=>$objective,'created'=>$created,'sent'=>0,'delivery'=>'pending','message'=>'','job_status'=>'','progress'=>'','result'=>'','error'=>''];
         return new Result;
     }
+    if(str_starts_with($s,'update ph_devices set allow_history=?')){$d->devices[(int)$p[1]]['allow_history']=$p[0];return new Result;}
+    if(str_starts_with($s,'insert into ph_device_chats')){$d->chats[implode(':',array_slice($p,0,3))]=array_combine(['device_id','generation','chat_id','title','updated_at','status','total'],$p);return new Result;}
+    if(str_starts_with($s,'insert into ph_device_chat_messages')){$d->messages[implode(':',array_slice($p,0,4))]=array_combine(['device_id','generation','chat_id','position','id','role','text','time','provider','model'],$p);return new Result;}
+    if(str_starts_with($s,'select chat_id from ph_device_chats')||str_starts_with($s,'select total from ph_device_chats')){
+       if(count($p)===3){$c=$d->chats[implode(':',$p)]??null;return new Result(!$c?false:(str_starts_with($s,'select total')?$c['total']:$c['chat_id']));}
+       return new Result(array_values(array_filter($d->chats,fn($c)=>$c['device_id']===$p[0]&&$c['generation']===$p[1])));
+    }
+    if(str_starts_with($s,'delete from ph_device_chat_messages')||str_starts_with($s,'delete from ph_device_chats')){
+       $k=str_contains($s,'messages')?'messages':'chats';foreach($d->$k as $key=>$v)if($v['device_id']===$p[0]&&(count($p)<2||$v['generation']===$p[1])&&(count($p)<3||$v['chat_id']===$p[2])&&(count($p)<4||$v['position']>=$p[3]))unset($d->{$k}[$key]);return new Result;
+    }
+    if(str_starts_with($s,'delete from ph_device_jobs where device_id')&&(str_contains($s,'chat_id is not null')||str_contains($s,'chat_id=?'))){foreach($d->jobs as $key=>$v)if($v['device_id']===$p[0]&&$v['kind']==='chat'&&isset($v['chat_id'])&&(count($p)<3||($v['generation']===$p[1]&&$v['chat_id']===$p[2])))unset($d->jobs[$key]);return new Result;}
+    if(str_starts_with($s,'update ph_device_jobs set chat_id=?')){if(isset($d->jobs[$p[1]])&&$d->jobs[$p[1]]['device_id']===$p[2]&&$d->jobs[$p[1]]['generation']===$p[3]&&isset($d->jobs[$p[1]]['chat_id'])&&in_array($d->jobs[$p[1]]['chat_id'],['',$p[4]],true))$d->jobs[$p[1]]['chat_id']=$p[0];return new Result;}
+
     if(str_starts_with($s,'delete from ph_device_jobs where device_id')){
         foreach($d->jobs as $id=>$j)if($j['device_id']==(int)$p[0]&&$j['created']<$p[1])unset($d->jobs[$id]);
         return new Result;
@@ -184,7 +198,7 @@ function rejects(callable $fn,string $label): void {
     try{$fn();}catch(DomainException){check(true,$label);return;}throw new RuntimeException("FAIL: denied operation accepted: ".$label);
 }
 function submit(array $u,int $device,string $rid,string $kind='mission',string $obj='Fixture'): void {
-    $_POST=['device'=>(string)$device,'request_id'=>$rid,'kind'=>$kind,'objective'=>$obj];
+    $_POST=['device'=>(string)$device,'request_id'=>$rid,'kind'=>$kind,'chat_id'=>$p[6]??null,'objective'=>$obj];
     try{acc_web_action('device_submit',$u);}catch(Redirected $r){if($r->getMessage()==='operation')return;throw $r;}
 }
 function code(array $u): string {
@@ -254,6 +268,24 @@ device($ta,$ga,'poll',['snapshot'=>['policy'=>['chat'=>true,'mission'=>true],'jo
 check($db->jobs[$chatid]['result']==='Resposta local QA','real chat result recorded');
 $chatid2=str_repeat('8',32);submit($a,$ida,$chatid2,'chat');
 check(device($ta,$ga,'poll',$policy)['command']===null&&!$db->devices[$ida]['allow_chat']&&$db->devices[$ida]['client_version']==='','old client or revocation never receives chat');
+$cid=str_repeat('c',32);$cid2=str_repeat('d',32);$msgid=str_repeat('f',32);$stamp='2026-12-30T03:00:00+00:00';
+$c=['id'=>$cid,'title'=>'Conversa privada A','updated_at'=>$stamp,'status'=>'idle','total'=>1];$c2=['id'=>$cid2,'title'=>'Conversa privada B','updated_at'=>$stamp,'status'=>'idle','total'=>1];
+$m=['id'=>$msgid,'role'=>'user','text'=>str_repeat('🙂',64000),'time'=>$stamp,'provider'=>'','model'=>''];
+$h=['policy'=>['history'=>true,'chat'=>true,'mission'=>true],'chat_sync'=>['catalog'=>[$c],'catalog_complete'=>true,'page'=>['chat_id'=>$cid,'offset'=>0,'messages'=>[$m]]]];
+$old=$h;$old['policy']['history']=false;device($ta,$ga,'poll',['snapshot'=>$old]);check(!$db->chats&&!$db->messages,'history opt-out ignores payload');
+device($ta,$ga,'poll',['snapshot'=>$h]);check(count($db->chats)===1&&count($db->messages)===1&&strlen(array_values($db->messages)[0]['text'])===256000,'history preserves long Unicode and private catalog');
+device($ta,$ga,'poll',['snapshot'=>$h]);check(count($db->messages)===1,'page replay idempotent');
+$hb=$h;$hb['chat_sync']['catalog']=[$c2];$hb['chat_sync']['page']['chat_id']=$cid2;device($tb,$gb,'poll',['snapshot'=>$hb]);check(count($db->chats)===2&&count($db->messages)===2,'device catalogs isolated');
+rejects(fn()=>device($ta,$ga,'poll',['snapshot'=>['policy'=>['history'=>true],'chat_sync'=>['catalog'=>[],'catalog_complete'=>false,'page'=>['chat_id'=>$cid2,'offset'=>0,'messages'=>[$m]]]]]),'foreign chat page denied');
+$rhist=str_repeat('9',32);$_POST=['device'=>(string)$ida,'request_id'=>$rhist,'kind'=>'chat','objective'=>'Continue conversa','chat_id'=>$cid2];rejects(fn()=>acc_web_action('device_submit',$a),'foreign chat id cannot be submitted');
+$_POST['chat_id']=$cid;try{acc_web_action('device_submit',$a);}catch(Redirected){};$cmd=device($ta,$ga,'poll',['snapshot'=>$h])['command'];check($cmd['chat_id']===$cid&&$cmd['kind']==='chat','existing local chat id delivered with exact authorized target');
+device($ta,$ga,'ack',['ack'=>['id'=>$rhist,'accepted'=>true,'chat_id'=>$cid]]);
+$rnew=str_repeat('a',32);$_POST=['device'=>(string)$ida,'request_id'=>$rnew,'kind'=>'chat','objective'=>'Nova conversa','chat_id'=>''];try{acc_web_action('device_submit',$a);}catch(Redirected){};$cmd=device($ta,$ga,'poll',['snapshot'=>$h])['command'];check($cmd['chat_id']===''&&$cmd['kind']==='chat','new chat command has explicit empty id');
+device($ta,$ga,'ack',['ack'=>['id'=>$rnew,'accepted'=>true,'chat_id'=>$cid]]);check($db->jobs[$rnew]['chat_id']===$cid,'ack maps new conversation to local id');
+$partial=$h;$partial['chat_sync']=['catalog'=>[],'catalog_complete'=>false];device($ta,$ga,'poll',['snapshot'=>$partial]);check(count($db->chats)===2,'partial catalog never deletes existing history');
+$del=$h;$del['chat_sync']=['catalog'=>[],'catalog_complete'=>false,'deleted'=>[$cid]];device($ta,$ga,'poll',['snapshot'=>$del]);check(count($db->chats)===1&&count($db->messages)===1,'explicit deletion prunes only owned device history');
+device($ta,$ga,'poll',['snapshot'=>$h]);$complete=$h;$complete['chat_sync']=['catalog'=>[],'catalog_complete'=>true];device($ta,$ga,'poll',['snapshot'=>$complete]);check(count($db->chats)===1,'full catalog deletes departed chats only on current device');
+device($ta,$ga,'poll',['snapshot'=>$h]);device($ta,$ga,'poll',$policy);check(count($db->chats)===1&&count($db->messages)===1&&!$db->devices[$ida]['allow_history'],'history opt-out purges synced contents');
 $rid3=str_repeat('3',32);submit($a,$ida,$rid3);
 device($ta,$gc,'activate');
 check($db->jobs[$rid3]['delivery']==='cancelled','generation change retires pending tasks');

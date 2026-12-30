@@ -30,7 +30,7 @@ const icons={
   sparkle:'<path d="m12 2 2.7 7.3L22 12l-7.3 2.7L12 22l-2.7-7.3L2 12l7.3-2.7L12 2Z"/>'
 };
 function ico(name){return '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">'+(icons[name]||icons.info)+'</svg>'}
-const VERSION = document.querySelector("meta[name=paty-version]")?.content||"4.0.13";
+const VERSION = document.querySelector("meta[name=paty-version]")?.content||"4.0.15";
 const TOKEN = $('meta[name="paty-token"]').content;
 let data={providers:[],catalogue:[],agents:[],missions:[],settings:{},platform:{},chats:[],assistant_profile:{}}, mission=null, page=window.PatyHubWorkspace.initial||"chat", missionId=null, missionTab="runs";
 const chatFollow=new Set(),deletedChats=new Set();
@@ -625,7 +625,7 @@ function missionCard(message){
 }
 function chatMessage(m){
   const isUser=m.role==="user",role=isUser?"user":m.role==="assistant"?"assistant":"system";
-  return '<article data-entry="message-'+esc(m.id)+'" class="chat-message '+role+'"><div class="chat-avatar">'+(isUser?'<span>EU</span>':ico(role==="assistant"?"sparkle":"info"))+'</div><div class="chat-message-main"><div class="chat-message-meta"><strong>'+esc(isUser?"Você":role==="assistant"?assistantName():"Sistema")+'</strong><time>'+esc(fmt(m.time))+'</time></div><div class="chat-bubble">'+ (role==="assistant"?chatTextMarkup(m.text):esc(m.text??""))+(role==="assistant"?missionCard(m):"")+'</div>'+(role==="assistant"&&(m.provider||m.model||m.text)?'<div class="chat-message-tools">'+(m.provider||m.model?'<span class="small muted">'+esc([m.provider,m.model].filter(Boolean).join(" · "))+'</span>':"")+'</div>':"")+'</div></article>';
+  return '<article data-entry="message-'+esc(m.id)+'" class="chat-message '+role+'"><div class="chat-avatar">'+(isUser?'<span>EU</span>':ico(role==="assistant"?"sparkle":"info"))+'</div><div class="chat-message-main"><div class="chat-message-meta"><strong>'+esc(isUser?"Você":role==="assistant"?assistantName():"Sistema")+'</strong><time>'+esc(fmt(m.time))+'</time></div><div class="chat-bubble">'+ (role==="assistant"?chatTextMarkup(m.text):esc(m.text??""))+(m.incomplete?'<p class="small chat-incomplete">Resposta parcial. O conteúdo recebido foi preservado; peça para continuar.</p>':"")+(role==="assistant"?missionCard(m):"")+'</div>'+(role==="assistant"&&(m.provider||m.model||m.text)?'<div class="chat-message-tools">'+(m.provider||m.model?'<span class="small muted">'+esc([m.provider,m.model].filter(Boolean).join(" · "))+'</span>':"")+'</div>':"")+'</div></article>';
 }
 const operatorStatuses={prepared:"Preparado",running:"Em execução",success:"Concluído",partial:"Parcial",failed:"Falhou",cancelled:"Cancelado",interrompida:"Interrompido",timeout:"Tempo encerrado"};
 async function copyOperatorDiagnostic(id){
@@ -813,12 +813,26 @@ function companionState(){
 function syncPresence(){window.PatyCompanion?.sync?.();if(typeof paintNeuralTelemetry==="function")paintNeuralTelemetry()}
 let brainMode="local";try{const saved=localStorage.getItem("patyhub-brain-mode");if(["auto","local","online"].includes(saved))brainMode=saved}catch(e){}
 let bootstrapInfo={};
-let appearance={theme:"teal",look:"orb",voice:"",voiceMode:"local",rate:1.0};try{const v=JSON.parse(localStorage.getItem("patyhub-appearance")||"{}");if(["teal","blue","violet","amber","rose"].includes(v.theme))appearance.theme=v.theme;if(["orb","humanoid"].includes(v.look))appearance.look=v.look;if(typeof v.voice==="string")appearance.voice=v.voice.slice(0,200);if(["local","realtime"].includes(v.voiceMode))appearance.voiceMode=v.voiceMode;if(Number.isFinite(v.rate)&&v.rate>=.75&&v.rate<=1.5)appearance.rate=v.rate;}catch(e){}
+const localVoiceOptions=[["pf_dora","Dora · feminina"],["pm_alex","Alex · masculina"],["pm_santa","Santa · masculina"]];
+const realtimeVoiceOptions=["marin","cedar","alloy","ash","ballad","coral","echo","sage","shimmer","verse"].map(v=>[v,v[0].toUpperCase()+v.slice(1)]);
+const voiceStyleOptions=[["natural","Natural"],["warm","Acolhedora"],["calm","Calma"],["direct","Direta"],["energetic","Animada"]];
+const voiceMaturityOptions=[["neutral","Neutra"],["young_adult","Adulto jovem"],["mature_adult","Adulto maduro"]];
+let appearance={theme:"teal",look:"orb",voice:"",voiceMode:"local",rate:1.0,localVoice:"pf_dora",realtimeVoice:"marin",voiceStyle:"natural",voiceMaturity:"neutral"};
+try{
+  const v=JSON.parse(localStorage.getItem("patyhub-appearance")||"{}");
+  if(["teal","blue","violet","amber","rose"].includes(v.theme))appearance.theme=v.theme;
+  if(["orb","humanoid"].includes(v.look))appearance.look=v.look;
+  if(["local","realtime"].includes(v.voiceMode))appearance.voiceMode=v.voiceMode;
+  if(Number.isFinite(v.rate)&&v.rate>=.75&&v.rate<=1.5)appearance.rate=v.rate;
+  for(const [key,choices] of [["localVoice",localVoiceOptions],["realtimeVoice",realtimeVoiceOptions],["voiceStyle",voiceStyleOptions],["voiceMaturity",voiceMaturityOptions]])if(choices.some(([id])=>id===v[key]))appearance[key]=v[key];
+}catch(e){}
 function applyAppearance(){const shell=$("#shell");if(shell){shell.dataset.patyTheme=appearance.theme;shell.dataset.patyLook=appearance.look;}}
 function saveAppearance(){try{localStorage.setItem("patyhub-appearance",JSON.stringify(appearance))}catch(e){}applyAppearance();}
-window.PatyVoicePrefs={rate:()=>appearance.rate};
+window.PatyVoicePrefs={rate:()=>appearance.rate,localVoice:()=>appearance.localVoice,realtimeVoice:()=>appearance.realtimeVoice,style:()=>appearance.voiceStyle,maturity:()=>appearance.voiceMaturity};
+function voiceChoices(id,label,options,value){return '<label class="field"><span>'+esc(label)+'</span><select id="'+esc(id)+'">'+options.map(([k,t])=>'<option value="'+esc(k)+'"'+(k===value?' selected':'')+'>'+esc(t)+'</option>').join("")+'</select></label>';}
 function appearancePanel(){
- return '<section class="drawer-section"><h2>APARÊNCIA E VOZ</h2><div class="drawer-choice-list look-picks">'+[["orb","Nuvem neural"],["humanoid","Humanoide holográfico"]].map(([k,t])=>'<button type="button" class="drawer-choice '+(appearance.look===k?"active":"")+'" data-action="paty-look" data-look="'+k+'" aria-pressed="'+(appearance.look===k)+'"><strong>'+t+'</strong></button>').join("")+'</div><div class="theme-picks" aria-label="Cor da Paty">'+[["teal","Turquesa"],["blue","Azul"],["violet","Violeta"],["amber","Âmbar"],["rose","Rosa"]].map(([k,t])=>'<button type="button" class="theme-pick theme-'+k+'" title="'+t+'" aria-label="'+t+'" aria-pressed="'+(appearance.theme===k)+'" data-action="paty-theme" data-theme="'+k+'"></button>').join("")+'</div><h3>Modo de voz</h3><div class="drawer-choice-list">'+[["local","Voz local","Funciona offline; voz neural Dora."],["realtime","Conversar em tempo real","Voz natural OpenAI; requer conta API própria e autorização."]].map(([k,t,d])=>'<button type="button" class="drawer-choice '+(appearance.voiceMode===k?"active":"")+'" data-action="paty-voice-mode" data-mode="'+k+'" aria-pressed="'+String(appearance.voiceMode===k)+'"><strong>'+t+'</strong><small>'+d+'</small></button>').join("")+'</div><label class="field"><span>Velocidade da voz <strong id="voiceRateValue">'+appearance.rate.toFixed(2)+'×</strong></span><input type="range" id="patyVoiceRate" min="0.75" max="1.5" step="0.05" value="'+appearance.rate+'"></label><button type="button" class="secondary compact" data-action="voice-preview">Ouvir voz local</button></section>';
+ const local=appearance.voiceMode==="local",selected=local?appearance.localVoice:appearance.realtimeVoice;
+ return '<section class="drawer-section"><h2>APARÊNCIA E VOZ</h2><div class="drawer-choice-list look-picks">'+[["orb","Nuvem neural"],["humanoid","Humanoide holográfico"]].map(([k,t])=>'<button type="button" class="drawer-choice '+(appearance.look===k?"active":"")+'" data-action="paty-look" data-look="'+k+'" aria-pressed="'+(appearance.look===k)+'"><strong>'+t+'</strong></button>').join("")+'</div><div class="theme-picks" aria-label="Cor da Paty">'+[["teal","Turquesa"],["blue","Azul"],["violet","Violeta"],["amber","Âmbar"],["rose","Rosa"]].map(([k,t])=>'<button type="button" class="theme-pick theme-'+k+'" title="'+t+'" aria-label="'+t+'" aria-pressed="'+(appearance.theme===k)+'"></button>'.replace(' aria-pressed',' data-action="paty-theme" data-theme="'+k+'" aria-pressed')).join("")+'</div><h3>Modo de voz</h3><div class="drawer-choice-list">'+[["local","Voz local","Funciona offline; três vozes brasileiras."],["realtime","Conversar em tempo real","Voz OpenAI; exige conta API direta e autorização."]].map(([k,t,d])=>'<button type="button" class="drawer-choice '+(appearance.voiceMode===k?"active":"")+'" data-action="paty-voice-mode" data-mode="'+k+'" aria-pressed="'+String(appearance.voiceMode===k)+'"><strong>'+t+'</strong><small>'+d+'</small></button>').join("")+'</div>'+voiceChoices("patyVoiceChoice","Voz",local?localVoiceOptions:realtimeVoiceOptions,selected)+voiceChoices("patyVoiceStyle","Tom de conversa",voiceStyleOptions,appearance.voiceStyle)+voiceChoices("patyVoiceMaturity","Estilo adulto (linguagem)",voiceMaturityOptions,appearance.voiceMaturity)+'<p class="small muted">O estilo ajusta a conversa; não simula idade real nem altera o timbre escolhido.</p><label class="field"><span>Velocidade da voz <strong id="voiceRateValue">'+appearance.rate.toFixed(2)+'×</strong></span><input type="range" id="patyVoiceRate" min="0.75" max="1.5" step="0.05" value="'+appearance.rate+'"></label><button type="button" class="secondary compact" data-action="voice-preview">'+(local?"Ouvir amostra local":"Ouvir amostra OpenAI")+'</button></section>';
 }
 
 function getBrainMode(){return brainMode;}
@@ -859,7 +873,7 @@ function chatPage(){
   const messages=safeData(chat?.messages),running=chat?.status==="running"||(chatJobs.has(chatKey())&&chat?.status!=="success");
   const error=chatErrors.get(chatKey())||chat?.error||"";
   const microphone=Boolean(window.SpeechRecognition||window.webkitSpeechRecognition),voiceCapable=microphone&&("speechSynthesis" in window);
-  return '<div class="chat-layout">'+chatHistory()+'<section class="chat-board">'+companionHead()+'<div class="chat-log" id="chatLog" data-chat="'+esc(chatKey())+'" role="log" aria-live="polite" aria-label="Conversa">'+chatTimeline(messages,safeData(chat?.operators))+(running||chatPreparing?'<div data-entry="working" class="chat-working"><span class="spinner"></span><span>'+esc(chatJobs.get(chatKey())?.voicePartial|| (chatPreparing?"Preparando a conversa…":assistantName()+" está pensando…"))+'</span></div>':"")+(error?'<div data-entry="error" class="chat-error" role="alert">'+ico("alert")+'<span>'+esc(error)+'</span></div>':"")+'</div><div class="chat-compose-shell"><div class="chat-composer"><div id="voiceStatus" class="voice-status-slot">'+voiceStatusMarkup()+'</div><textarea id="chatInput" aria-label="Mensagem para a assistente" rows="2" maxlength="12000" placeholder="'+(pilotMode?"Diga o que quer que eu faça…":"Fala comigo…")+'"'+(voiceSession?" readonly":"")+'>'+esc(chatDraft())+'</textarea><div class="chat-compose-actions"><span class="sr-only">Enter envia · Shift+Enter quebra linha</span><div class="buttonset">'+ib(window.PatyLocalVoice?.busy?.()?"Encerrar conversa":"Conversar por voz",window.PatyLocalVoice?.busy?.()?"stop":"mic","companion-local-conversation")+(running&&!window.PatyLocalVoice?.busy?.()?button("Parar resposta","stop","chat-cancel","secondary compact"):'<button id="chatSend" class="primary compact" type="button" data-action="chat-send"'+(voiceSession||!chatDraft().trim()||chatPreparing?' disabled':'')+' title="Enviar" aria-label="Enviar">'+ico("send")+'</button>')+'</div></div></div><p class="chat-privacy sr-only">'+ico("shield")+' Não envie senhas. A conversa usa apenas IA autorizada.'+'</p></div></section></div>';
+  return '<div class="chat-layout">'+chatHistory()+'<section class="chat-board">'+companionHead()+'<div class="chat-log" id="chatLog" data-chat="'+esc(chatKey())+'" role="log" aria-live="polite" aria-label="Conversa">'+chatTimeline(messages,safeData(chat?.operators))+(running||chatPreparing?'<div data-entry="working" class="chat-working"><span class="spinner"></span><span>'+esc(chatJobs.get(chatKey())?.voicePartial|| (chatPreparing?"Preparando a conversa…":assistantName()+" está pensando…"))+'</span></div>':"")+(error?'<div data-entry="error" class="chat-error" role="alert">'+ico("alert")+'<span>'+esc(error)+'</span></div>':"")+'</div><div class="chat-compose-shell"><div class="chat-composer"><div id="voiceStatus" class="voice-status-slot">'+voiceStatusMarkup()+'</div><textarea id="chatInput" aria-label="Mensagem para a assistente" rows="2" maxlength="64000" placeholder="'+(pilotMode?"Diga o que quer que eu faça…":"Fala comigo…")+'"'+(voiceSession?" readonly":"")+'>'+esc(chatDraft())+'</textarea><div class="chat-compose-actions"><span class="sr-only">Enter envia · Shift+Enter quebra linha</span><div class="buttonset">'+ib(window.PatyLocalVoice?.busy?.()?"Encerrar conversa":"Conversar por voz",window.PatyLocalVoice?.busy?.()?"stop":"mic","companion-local-conversation")+(running&&!window.PatyLocalVoice?.busy?.()?button("Parar resposta","stop","chat-cancel","secondary compact"):'<button id="chatSend" class="primary compact" type="button" data-action="chat-send"'+(voiceSession||!chatDraft().trim()||chatPreparing?' disabled':'')+' title="Enviar" aria-label="Enviar">'+ico("send")+'</button>')+'</div></div></div><p class="chat-privacy sr-only">'+ico("shield")+' Não envie senhas. A conversa usa apenas IA autorizada.'+'</p></div></section></div>';
 }
 async function openChat(id){
   if(deletedChats.has(String(id)))return;
@@ -956,12 +970,12 @@ function trackChatJob(id,jobId,session=null){
   const key=chatKey(id),job={id:jobId};chatJobs.set(key,job);
   if(page==="chat"&&String(chatId)===String(id))render(true);
   (async()=>{
-    let terminal=false,resultStatus="",reply=null;const deadline=Date.now()+180000;
+    let terminal=false,resultStatus="",reply=null;const deadline=Date.now()+330000;
     try{
       while(chatJobs.get(key)===job&&Date.now()<deadline){
         await sleep(1100);if(chatJobs.get(key)!==job)return;
         const r=await timedPost("/api/chat/status",{id,job_id:jobId},12000);
-        if(r.status==="running"){if(page==="chat"&&String(chatId)===String(id))await refresh(false);continue;}
+        if(r.status==="running"){if(typeof r.partial==="string"&&r.partial!==job.voicePartial){job.voicePartial=r.partial;if(page==="chat"&&String(chatId)===String(id))render(false);}if(page==="chat"&&String(chatId)===String(id))await refresh(false);continue;}
         terminal=true;resultStatus=r.status;reply=r.message;if(r.status!=="success"&&r.status!=="cancelled")chatErrors.set(key,r.error||r.message||"A resposta não foi concluída.");
         break;
       }
@@ -1005,7 +1019,7 @@ function recognitionText(event){let text="";for(let i=0;i<event.results.length;i
 function startDictation(Speech){
  if(page!=="chat"||voiceSession)return;const key=chatKey(),rec=new Speech(),prefix=chatDraft();let finished=false;
  rec.lang="pt-BR";rec.continuous=false;rec.interimResults=true;
- rec.onresult=e=>{if(chatRecognition!==rec||chatKey()!==key)return;const spoken=recognitionText(e);const combined=prefix+(prefix&&spoken?" ":"")+spoken;setChatDraft(combined.slice(0,12000),false);};
+ rec.onresult=e=>{if(chatRecognition!==rec||chatKey()!==key)return;const spoken=recognitionText(e);const combined=prefix+(prefix&&spoken?" ":"")+spoken;setChatDraft(combined,false);};
  const finish=()=>{if(finished)return;finished=true;if(chatRecognition!==rec)return;chatRecognition=null;dictationState="";syncChatComposer();};
  rec.onend=finish;rec.onerror=e=>{if(e.error!=="aborted")toast(e.error==="not-allowed"?"O navegador não autorizou o microfone.":"Não foi possível concluir o ditado.",true);finish();};
  try{chatRecognition=rec;dictationState="listening";rec.start();syncChatComposer();}catch(e){chatRecognition=null;dictationState="";syncChatComposer();toast("Não foi possível iniciar o microfone.",true);}
@@ -1023,8 +1037,8 @@ function listenVoice(v){
  if(voiceSession!==v||page!=="chat")return;clearTimeout(v.timer);v.jobId=null;v.state="starting";setChatDraft("",false);
  const rec=new v.Speech();chatRecognition=rec;let finalText="",finished=false;
  rec.lang="pt-BR";rec.continuous=false;rec.interimResults=true;
- rec.onresult=e=>{if(voiceSession!==v||chatRecognition!==rec)return;const spoken=recognitionText(e);setChatDraft(spoken.slice(0,12000),false);let text="";for(let i=0;i<e.results.length;i++)if(e.results[i].isFinal)text+=(text?" ":"")+String(e.results[i][0].transcript||"").trim();finalText=text.trim();};
- const finish=()=>{if(finished)return;finished=true;if(voiceSession!==v||chatRecognition!==rec)return;clearTimeout(v.timer);chatRecognition=null;if(!finalText){toast("Nenhuma fala foi reconhecida. Inicie novamente ou use o microfone de ditado.");stopVoiceConversation();return;}setChatDraft(finalText.slice(0,12000),false);v.state="processing";syncChatComposer();submitChat(v).catch(err=>{toast(err.message,true);stopVoiceConversation();});};
+ rec.onresult=e=>{if(voiceSession!==v||chatRecognition!==rec)return;const spoken=recognitionText(e);setChatDraft(spoken,false);let text="";for(let i=0;i<e.results.length;i++)if(e.results[i].isFinal)text+=(text?" ":"")+String(e.results[i][0].transcript||"").trim();finalText=text.trim();};
+ const finish=()=>{if(finished)return;finished=true;if(voiceSession!==v||chatRecognition!==rec)return;clearTimeout(v.timer);chatRecognition=null;if(!finalText){toast("Nenhuma fala foi reconhecida. Inicie novamente ou use o microfone de ditado.");stopVoiceConversation();return;}setChatDraft(finalText,false);v.state="processing";syncChatComposer();submitChat(v).catch(err=>{toast(err.message,true);stopVoiceConversation();});};
  rec.onstart=()=>{if(voiceSession===v){v.state="listening";syncVoiceUi();}};rec.onend=finish;
  rec.onerror=e=>{if(voiceSession!==v)return;if(e.error!=="aborted")toast(e.error==="not-allowed"?"O microfone não foi autorizado.":"A voz foi interrompida pelo navegador.",true);stopVoiceConversation();};
  try{rec.start();syncChatComposer();v.timer=setTimeout(()=>{if(voiceSession===v&&chatRecognition===rec){try{rec.stop()}catch(e){stopVoiceConversation();}}},45000);}catch(e){toast("Não foi possível iniciar o microfone.",true);stopVoiceConversation();}
@@ -1051,33 +1065,34 @@ async function realtimePlay(v){
  const audio=$("#realtimeAudio");if(!audio||realtimeSession!==v)return;
  try{await audio.play();if(realtimeSession===v){v.audioBlocked=false;syncRealtimeUi();}}catch(e){if(realtimeSession===v){v.audioBlocked=true;syncRealtimeUi();toast("Clique em Ativar áudio para ouvir a Paty.",true);}}
 }
-async function realtimeToggle(){
+async function realtimeToggle(previewOnly=false){
  if(realtimeSession){await realtimeStop("Ligação encerrada.");return;}
- if(!realtimeCapable()){modalOpen("Ligação indisponível",note("Este navegador não oferece microfone/WebRTC. Use texto ou voz por turnos, se disponível.",true),null,"","VOZ");return;}
+ if((!previewOnly&&!realtimeCapable())||(previewOnly&&!window.RTCPeerConnection)){modalOpen("Ligação indisponível",note("Este navegador não oferece microfone/WebRTC. Use texto ou voz por turnos, se disponível.",true),null,"","VOZ");return;}
  let cfg=await api("/api/realtime/accounts"),accounts=safeData(cfg.accounts);
  if(!accounts.length){modalOpen("Ligação em tempo real",note("A ligação usa uma conta OpenAI direta com Realtime. A chave do OpenRouter não oferece essa integração. Continue usando a voz local sem chave. Para voz em tempo real, configure a conta OpenAI.",true),async()=>navigate("providers"),"Configurar OpenAI","VOZ");return;}
- modalOpen("Ligar para a Paty",select("Conta de voz","provider_id",accounts.map(p=>'<option value="'+esc(p.id)+'">'+esc(p.name)+'</option>').join(""),"",null,true)+note("A ligação transmite o microfone diretamente à OpenAI e pode gerar custos. Duração máxima de 15 minutos. O histórico e o conteúdo de arquivos da Central não são enviados nesta ligação; nenhuma ação no computador é autorizada automaticamente. Você pode continuar acompanhando o trabalho enquanto fala.",true),async fd=>{
+ const prefs={voice:appearance.realtimeVoice,rate:appearance.rate,style:appearance.voiceStyle,maturity:appearance.voiceMaturity};
+ modalOpen(previewOnly?"Ouvir amostra OpenAI":"Ligar para a Paty",select("Conta de voz","provider_id",accounts.map(p=>'<option value="'+esc(p.id)+'">'+esc(p.name)+'</option>').join(""),"",null,true)+note((previewOnly?"A amostra usa a voz selecionada e pode gerar custos da API OpenAI. O microfone permanece desligado.":"A ligação transmite o microfone diretamente à OpenAI e pode gerar custos. Duração máxima de 15 minutos.")+" As preferências de voz selecionadas serão enviadas; histórico e arquivos não serão enviados e nenhuma ação será executada.",true),async fd=>{
   const selected=accounts.find(x=>String(x.id)===String(fd.get("provider_id")));if(!selected)throw Error("Escolha a conta de voz.");
-  const epoch=modalEpoch,preview=await timedPost("/api/realtime/prepare",{provider_id:selected.id},10000);if(epoch!==modalEpoch||!modal.open)return;
+  const epoch=modalEpoch,preview=await timedPost("/api/realtime/prepare",{provider_id:selected.id,preferences:prefs},10000);if(epoch!==modalEpoch||!modal.open)return;
   if(!preview.consent_key||String(preview.provider?.id)!==String(selected.id))throw Error("Não foi possível preparar a ligação.");
-  stopVoiceConversation();stopDictation();modalClose();await realtimeStart(selected.id,preview);
- },"Iniciar ligação","VOZ EM TEMPO REAL");
+  stopVoiceConversation();stopDictation();modalClose();await realtimeStart(selected.id,preview,previewOnly);
+ },previewOnly?"Ouvir amostra":"Iniciar ligação","VOZ EM TEMPO REAL");
 }
-async function realtimeStart(providerId,preview){
+async function realtimeStart(providerId,preview,previewOnly=false){
  const v={id:++realtimeSequence,state:"connecting",abort:new AbortController(),sessionId:null,stream:null,peer:null,dc:null,timer:null,connectTimer:null,audioBlocked:false};realtimeSession=v;syncRealtimeUi();syncPresence();if(page==="chat")render(true);
  // Limit both setup and call. The stop button is visible outside the chat.
  v.connectTimer=setTimeout(()=>{if(realtimeSession===v)realtimeStop("A ligação não conectou no tempo esperado.",true);},45000);
  try{
-   const stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true},video:false});
-   if(realtimeSession!==v){stream.getTracks().forEach(t=>t.stop());return;}v.stream=stream;
+   if(!previewOnly){const stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true},video:false});
+   if(realtimeSession!==v){stream.getTracks().forEach(t=>t.stop());return;}v.stream=stream;}
    const setup=await timedPost("/api/realtime/start",{provider_id:providerId,consent_key:preview.consent_key,approve:true},20000);
    if(realtimeSession!==v){if(setup.session_id)timedPost("/api/realtime/stop",{session_id:setup.session_id},8000).catch(()=>{});return;}
    v.sessionId=setup.session_id;if(!setup.client_secret||!v.sessionId)throw Error("O serviço de voz não retornou a sessão.");
-   const peer=new RTCPeerConnection();v.peer=peer;v.stream.getAudioTracks().forEach(t=>peer.addTrack(t,v.stream));
+   const peer=new RTCPeerConnection();v.peer=peer;if(previewOnly)peer.addTransceiver("audio",{direction:"recvonly"});else v.stream.getAudioTracks().forEach(t=>peer.addTrack(t,v.stream));
    peer.ontrack=e=>{if(realtimeSession!==v)return;const audio=$("#realtimeAudio");if(audio){audio.srcObject=e.streams?.[0]||new MediaStream([e.track]);realtimePlay(v);}};
-   peer.onconnectionstatechange=()=>{if(realtimeSession!==v)return;const state=peer.connectionState;if(state==="connected"){clearTimeout(v.connectTimer);realtimeUpdate(v,"listening");}else if(["failed","closed"].includes(state)){realtimeStop("A ligação foi interrompida. Tente novamente.",true);}};
-   const dc=peer.createDataChannel("oai-events");v.dc=dc;dc.onopen=()=>{clearTimeout(v.connectTimer);realtimeUpdate(v,"listening");};
-   dc.onmessage=e=>{if(realtimeSession!==v)return;let x;try{x=JSON.parse(e.data);}catch(err){return;}switch(x.type){case "input_audio_buffer.speech_started":realtimeUpdate(v,"listening");break;case "input_audio_buffer.speech_stopped":case "response.created":realtimeUpdate(v,"processing");break;case "response.output_audio.delta":case "output_audio_buffer.started":case "response.output_audio_transcript.delta":realtimeUpdate(v,"speaking");break;case "response.done":if(x.response?.status==="failed"){realtimeStop("A resposta de áudio falhou. Confira a conta e os créditos.",true);}else realtimeUpdate(v,"listening");break;case "error":realtimeStop("O serviço Realtime retornou um erro. Confira a conta e tente novamente.",true);break;}};
+   peer.onconnectionstatechange=()=>{if(realtimeSession!==v)return;const state=peer.connectionState;if(state==="connected"){clearTimeout(v.connectTimer);realtimeUpdate(v,previewOnly?"processing":"listening");}else if(["failed","closed"].includes(state)){realtimeStop("A ligação foi interrompida. Tente novamente.",true);}};
+   const dc=peer.createDataChannel("oai-events");v.dc=dc;dc.onopen=()=>{clearTimeout(v.connectTimer);if(previewOnly){realtimeUpdate(v,"processing");dc.send(JSON.stringify({type:"response.create",response:{instructions:"Diga somente: Olá! Eu sou a Paty. Esta é uma amostra da minha voz em português brasileiro.",output_modalities:["audio"]}}));}else realtimeUpdate(v,"listening");};
+   dc.onmessage=e=>{if(realtimeSession!==v)return;let x;try{x=JSON.parse(e.data);}catch(err){return;}switch(x.type){case "input_audio_buffer.speech_started":realtimeUpdate(v,"listening");break;case "input_audio_buffer.speech_stopped":case "response.created":realtimeUpdate(v,"processing");break;case "response.output_audio.delta":case "output_audio_buffer.started":case "response.output_audio_transcript.delta":realtimeUpdate(v,"speaking");break;case "output_audio_buffer.stopped":if(previewOnly)realtimeStop(v.audioBlocked?"O navegador não reproduziu a amostra. Autorize o áudio e tente novamente.":"Amostra reproduzida.",v.audioBlocked);break;case "response.done":if(x.response?.status==="failed"){realtimeStop("A resposta de áudio falhou. Confira a conta e os créditos.",true);}else if(!previewOnly)realtimeUpdate(v,"listening");break;case "error":realtimeStop("O serviço Realtime retornou um erro. Confira a conta e tente novamente.",true);break;}};
    dc.onerror=()=>{if(realtimeSession===v)realtimeStop("A comunicação de voz falhou.",true);};
    const offer=await peer.createOffer();if(realtimeSession!==v)return;await peer.setLocalDescription(offer);
    const response=await fetch("https://api.openai.com/v1/realtime/calls",{method:"POST",headers:{Authorization:"Bearer "+setup.client_secret,"Content-Type":"application/sdp"},body:offer.sdp,signal:v.abort.signal,cache:"no-store",redirect:"error"}); // ephemeral credential only
@@ -1085,7 +1100,7 @@ async function realtimeStart(providerId,preview){
    const answer=await response.text();if(realtimeSession!==v)return;if(!answer||answer.length>500000)throw Error("Resposta de áudio inválida.");
    await peer.setRemoteDescription({type:"answer",sdp:answer});
    if(realtimeSession!==v)return;
-   v.timer=setTimeout(()=>{if(realtimeSession===v)realtimeStop("A ligação atingiu seu limite de duração.");},Math.min(900,Math.max(1,Number(setup.max_session_seconds)||900))*1000);
+   v.timer=setTimeout(()=>{if(realtimeSession===v)realtimeStop("A ligação atingiu seu limite de duração.");},Math.min(previewOnly?30:900,Math.max(1,Number(setup.max_session_seconds)||900))*1000);
  }catch(e){if(realtimeSession===v){await realtimeStop(e?.name==="NotAllowedError"?"O microfone não foi autorizado.":"Não foi possível iniciar a ligação em tempo real.",true);throw Error("Ligação não iniciada. Confira microfone, rede e a conta OpenAI.");}}
 }
 
@@ -1215,7 +1230,7 @@ async function handle(btn){
        if(window.PatyLocalVoice?.busy?.()||realtimeSession){toast("Encerre a conversa antes de trocar o modo de voz.",true);break;}
        appearance.voiceMode=btn.dataset.mode;saveAppearance();render(true);syncLocalVoiceControl();
      }break;
-   case "voice-preview":if(window.PatyLocalVoice?.preview)await window.PatyLocalVoice.preview();else navigate("resources");break;
+   case "voice-preview":if(window.PatyLocalVoice?.busy?.()||realtimeSession){toast("Encerre a conversa antes de ouvir outra voz.",true);break;}if(appearance.voiceMode==="realtime"){await realtimeToggle(true);break;}if(window.PatyLocalVoice?.preview)await window.PatyLocalVoice.preview();else navigate("resources");break;
    case "bootstrap-toggle":bootstrapInfo=await api("/api/ollama/bootstrap","POST",{enabled:bootstrapInfo.enabled===false});render(true);break;
    case "brain-mode":if(["auto","local","online"].includes(btn.dataset.mode)){brainMode=btn.dataset.mode;try{localStorage.setItem("patyhub-brain-mode",brainMode)}catch(e){}render(true)}break;
    case "companion-realtime":if(page!=="chat")navigate("chat");window.PatyLocalVoice?.stop?.();await realtimeToggle();break;
@@ -1302,7 +1317,7 @@ document.addEventListener("click",e=>{
 });
 document.addEventListener("input",e=>{if(e.target.id==="missionSearch"){searchTerm=e.target.value;$("#missionResults").innerHTML=missionResults()}if(e.target.id==="chatInput"){if(chatRecognition&&!voiceSession)stopDictation();chatDrafts.set(chatKey(),e.target.value);syncChatComposer()}});
 document.addEventListener("keydown",e=>{if(e.key==="Escape"&&page!=="chat"&&!modal.open){e.preventDefault();navigate("chat");return;}if(e.target.id==="chatInput"&&!voiceSession&&e.key==="Enter"&&!e.shiftKey&&!e.isComposing){e.preventDefault();submitChat().catch(err=>toast(err.message,true));}});
-document.addEventListener("change",e=>{if(e.target.id==="patyVoiceChoice"){appearance.voice=e.target.value;saveAppearance()}if(e.target.id==="patyVoiceRate"){appearance.rate=Number(e.target.value);saveAppearance();const label=$("#voiceRateValue");if(label)label.textContent=appearance.rate.toFixed(2)+"×"}if(e.target.id==="missionFilter"){missionFilter=e.target.value;$("#missionResults").innerHTML=missionResults()}});
+document.addEventListener("change",e=>{if(e.target.id==="patyVoiceChoice"||e.target.id==="patyVoiceStyle"||e.target.id==="patyVoiceMaturity"||e.target.id==="patyVoiceRate"){if(window.PatyLocalVoice?.busy?.()||realtimeSession){toast("Encerre a conversa antes de alterar a voz.",true);render(true);return;}}if(e.target.id==="patyVoiceChoice"){const key=appearance.voiceMode==="local"?"localVoice":"realtimeVoice",options=appearance.voiceMode==="local"?localVoiceOptions:realtimeVoiceOptions;if(options.some(([id])=>id===e.target.value)){appearance[key]=e.target.value;saveAppearance()}}if(e.target.id==="patyVoiceStyle"&&voiceStyleOptions.some(([id])=>id===e.target.value)){appearance.voiceStyle=e.target.value;saveAppearance()}if(e.target.id==="patyVoiceMaturity"&&voiceMaturityOptions.some(([id])=>id===e.target.value)){appearance.voiceMaturity=e.target.value;saveAppearance()}if(e.target.id==="patyVoiceRate"){appearance.rate=Number(e.target.value);saveAppearance();const label=$("#voiceRateValue");if(label)label.textContent=appearance.rate.toFixed(2)+"×"}if(e.target.id==="missionFilter"){missionFilter=e.target.value;$("#missionResults").innerHTML=missionResults()}});
 $("#menuToggle").innerHTML=ico("menu");$("#refreshButton").innerHTML=ico("refresh");$("#closeModal").innerHTML=ico("close");$("#quickMission").innerHTML=ico("plus");
 $("#menuToggle").addEventListener("click",()=>navigate(page==="chat"?"control":"chat"));$("#scrim").addEventListener("click",()=>$("#shell").classList.remove("menu-open"));
 $("#refreshButton").addEventListener("click",()=>window.openGitHubUpdate());
@@ -1358,7 +1373,7 @@ window.PatyLocalVoiceTransport={async send(text,{active,onChat,onJob,onPartial,s
   const instant=await timedPost("/api/chat/instant",{id,text},8000);check();
   if(instant.handled){clearAccepted();chatFollow.add(chatKey(id));await refresh(true);return String(instant.message?.text||"");}
   const voiceBrain=brainMode==="online"?"online":"local";
-  const prepared=await timedPost("/api/chat/prepare",{id,text,brain:voiceBrain,voice:true},65000);check();
+  const prepared=await timedPost("/api/chat/prepare",{id,text,brain:voiceBrain,voice:true,voice_style:appearance.voiceStyle,voice_maturity:appearance.voiceMaturity},65000);check();
   if(voiceBrain==="local"&&prepared.local_only!==true)throw Error("Nenhuma IA local pronta. Prepare o recurso IA local ou escolha o modo online.");
   const providers=safeData(prepared.providers),key=String(prepared.consent_key||"");
   if(!providers.length||!key)throw Error("A Paty ainda não tem uma IA pronta.");
@@ -1379,11 +1394,12 @@ window.PatyLocalVoiceTransport={async send(text,{active,onChat,onJob,onPartial,s
   if(result.job_id==null)throw Error("A resposta não foi iniciada.");
   job={id:result.job_id};chatJobs.set(chatKey(id),job);onJob?.(id,result.job_id);clearAccepted();chatFollow.add(chatKey(id));
   check();await refresh(true);
-  const deadline=Date.now()+180000;
+  const deadline=Date.now()+330000;
   while(Date.now()<deadline){
     check();const r=await timedPost("/api/chat/status",{id,job_id:result.job_id},12000);check();
-    if(r.status==="running"&&localOnly&&typeof r.partial==="string"&&r.partial.length<=12000&&r.partial!==job.voicePartial){job.voicePartial=r.partial;onPartial?.(r.partial);render(false);}
-    if(r.status==="success"){
+    if(r.status==="running"&&localOnly&&typeof r.partial==="string"&&r.partial.length<=128000&&r.partial!==job.voicePartial){job.voicePartial=r.partial;onPartial?.(r.partial);render(false);}
+    if(r.status==="success"||r.status==="partial"&&r.message?.text){
+      if(r.status==="partial")chatErrors.set(chatKey(id),r.error||"Resposta parcial; o conteúdo foi preservado.");
       delete job.voicePartial;
       let reply=typeof r.message==="string"?r.message:r.message?.text;
       if(!reply)throw Error("Resposta vazia.");

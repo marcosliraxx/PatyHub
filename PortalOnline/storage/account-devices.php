@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/chat-sync.php';
 const ACCOUNT_API_LIMIT=800000;
 function entitlement(array $u): bool {return ($u['status']??'')==='active'&&(($u['role']??'')==='client'&&!empty($u['plan_id'])&&(!array_key_exists('plan_active',$u)||(bool)$u['plan_active']));}
 function acc_secret(mixed $v): bool {return is_string($v)&&preg_match('/^[A-Za-z0-9_-]{32,128}$/D',$v)===1;}
@@ -29,7 +30,7 @@ function acc_identity(array $u,array $p=[]): array {
     return $out;
 }
 function acc_owned(int $uid,int $id,bool $lock=false): array {
-    $d=q('SELECT id,user_id,name,generation,active,revoked,paused,last_seen,allow_mission,allow_computer,allow_chat,client_version FROM ph_devices WHERE id=? AND user_id=?'.($lock?' FOR UPDATE':''),[$id,$uid])->fetch();
+    $d=q('SELECT id,user_id,name,generation,active,revoked,paused,last_seen,allow_mission,allow_computer,allow_chat,allow_history,client_version FROM ph_devices WHERE id=? AND user_id=?'.($lock?' FOR UPDATE':''),[$id,$uid])->fetch();
     if(!$d)throw new DomainException('Computador não encontrado.');return $d;
 }
 function acc_retire(int $id): void {
@@ -53,7 +54,7 @@ function acc_web_action(string $a,array $u): never {
     if($a!=='device_revoke'&&!entitlement($u))throw new DomainException('Ative um plano antes de usar a Central.');
     $id=(int)txt('device',20);
     if($a==='device_revoke'){
-        acc_tx(function()use($u,$id){q('SELECT id FROM ph_users WHERE id=? FOR UPDATE',[$u['id']]);acc_owned((int)$u['id'],$id,true);q('UPDATE ph_devices SET active=0,revoked=1,last_seen=0,allow_mission=0,allow_computer=0,allow_chat=0,client_version="",generation="" WHERE id=?',[$id]);acc_retire($id);});
+        acc_tx(function()use($u,$id){q('SELECT id FROM ph_users WHERE id=? FOR UPDATE',[$u['id']]);acc_owned((int)$u['id'],$id,true);q('UPDATE ph_devices SET active=0,revoked=1,last_seen=0,allow_mission=0,allow_computer=0,allow_chat=0,allow_history=0,client_version="",generation="" WHERE id=?',[$id]);acc_retire($id);history_clear($id);});
         notice('Computador desconectado. Tarefas já recebidas devem ser gerenciadas na Central.');go('devices');
     }
     if($a==='device_pause'||$a==='device_resume'){
@@ -75,20 +76,22 @@ function acc_web_action(string $a,array $u): never {
         notice('Envio cancelado.');go('operation',$id);
     }
     if($a==='device_submit'){
-        $kind=txt('kind',20);$obj=txt('objective',12000);$rid=txt('request_id',32);
+        $kind=txt('kind',20);$obj=txt('objective',$kind==='chat'?24000:12000);$rid=txt('request_id',32);$chat=$kind==='chat'?txt('chat_id',32,false):'';if($chat!==''&&!history_id($chat))throw new DomainException('Conversa inválida.');
         if(!in_array($kind,['mission','computer','chat'],true)||!acc_id($rid))throw new DomainException('Tarefa inválida.');
-        acc_tx(function()use($u,$id,$kind,$obj,$rid){
+        acc_tx(function()use($u,$id,$kind,$obj,$rid,$chat){
             acc_lock_user((int)$u['id']);$d=acc_owned((int)$u['id'],$id,true);
             if(!acc_online($d))throw new DomainException('Computador offline. Abra a Central antes de enviar.');
             if(!empty($d['paused']))throw new DomainException('Envios remotos pausados neste computador.');
             if(empty($d['allow_'.$kind]))throw new DomainException('Autorize este modo na Central local.');
-            $existing=q('SELECT id,kind,objective,generation,delivery FROM ph_device_jobs WHERE id=? AND device_id=?',[$rid,$id])->fetch();
-            if($existing){if($existing['generation']!==$d['generation']||in_array($existing['delivery'],['cancelled','expired'],true))throw new DomainException('Atualize a página e gere um novo pedido.');if($existing['kind']!==$kind||$existing['objective']!==$obj)throw new DomainException('Identificador reutilizado.');return;}
+            if($chat!==''&&($kind!=='chat'||empty($d['allow_history'])||!history_chat_exists($id,$d['generation'],$chat)))throw new DomainException('Conversa indisponível neste computador.');
+            $existing=q('SELECT id,kind,objective,generation,delivery,chat_id FROM ph_device_jobs WHERE id=? AND device_id=?',[$rid,$id])->fetch();
+            if($existing){if($existing['generation']!==$d['generation']||in_array($existing['delivery'],['cancelled','expired'],true))throw new DomainException('Atualize a página e gere um novo pedido.');if($existing['kind']!==$kind||$existing['objective']!==$obj||($existing['chat_id']??'')!==$chat)throw new DomainException('Identificador reutilizado.');return;}
             q("UPDATE ph_device_jobs SET delivery='expired',message='Sem confirmação; confira a fila local.' WHERE device_id=? AND delivery IN ('pending','sent') AND created<?",[$id,time()-90]);
             if((int)q("SELECT COUNT(*) FROM ph_device_jobs WHERE device_id=? AND delivery IN ('pending','sent')",[$id])->fetchColumn()>=10)throw new DomainException('Fila de envio cheia.');
-            q('INSERT INTO ph_device_jobs (id,device_id,generation,kind,objective,created) VALUES (?,?,?,?,?,?)',[$rid,$id,$d['generation'],$kind,$obj,time()]);
+            if($kind==='chat'&&!empty($d['allow_history']))q('INSERT INTO ph_device_jobs (id,device_id,generation,kind,objective,created,chat_id) VALUES (?,?,?,?,?,?,?)',[$rid,$id,$d['generation'],$kind,$obj,time(),$chat]);
+            else q('INSERT INTO ph_device_jobs (id,device_id,generation,kind,objective,created) VALUES (?,?,?,?,?,?)',[$rid,$id,$d['generation'],$kind,$obj,time()]);
         });
-        notice('Tarefa enviada à Central. Acompanhe o retorno aqui.');go('operation',$id);
+        notice('Tarefa enviada à Central. Acompanhe o retorno aqui.');if($kind==='chat'&&($chat!==''||($_POST['sync_chat']??'')==='1')){go('operation',$id,$chat,$chat===''?$rid:'');}go('operation',$id);
     }
     throw new DomainException('Operação inválida.');
 }
@@ -169,13 +172,13 @@ function acc_device(array $p): array {
         if(!$d||$d['revoked'])throw new DomainException('Dispositivo não autorizado.');
         $id=(int)$d['id'];$g=$p['generation']??null;
         if($a==='disable'){
-            q('UPDATE ph_devices SET active=0,last_seen=0,allow_mission=0,allow_computer=0,allow_chat=0,client_version="",generation="" WHERE id=?',[$id]);acc_retire($id);return ['ok'=>true];
+            q('UPDATE ph_devices SET active=0,last_seen=0,allow_mission=0,allow_computer=0,allow_chat=0,allow_history=0,client_version="",generation="" WHERE id=?',[$id]);acc_retire($id);history_clear($id);return ['ok'=>true];
         }
         if(!acc_id($g))throw new DomainException('Solicitação recusada.');
         if($a==='activate'){
             if($d['generation']!==$g||!$d['active']){
-                acc_retire($id);
-                q('UPDATE ph_devices SET generation=?,active=1,last_seen=?,allow_mission=0,allow_computer=0,allow_chat=0,client_version="" WHERE id=?',[$g,time(),$id]);
+                acc_retire($id);history_clear($id);
+                q('UPDATE ph_devices SET generation=?,active=1,last_seen=?,allow_mission=0,allow_computer=0,allow_chat=0,allow_history=0,client_version="" WHERE id=?',[$g,time(),$id]);
             }
             return ['ok'=>true,'licensed'=>true,'account'=>$account];
         }
@@ -184,20 +187,27 @@ function acc_device(array $p): array {
         if($a==='ack'){
             $ack=$p['ack']??null;if(!is_array($ack)||!acc_id($ack['id']??null)||!is_bool($ack['accepted']??null))throw new DomainException('Solicitação recusada.');
             q("UPDATE ph_device_jobs SET delivery=?,message=? WHERE id=? AND device_id=? AND generation=? AND delivery IN ('pending','sent','expired')",[$ack['accepted']?'accepted':'rejected',acc_str($ack['message']??'',500),$ack['id'],$id,$g]);
+            if(!empty($d['allow_history'])&&$ack['accepted']&&history_id($ack['chat_id']??null))q("UPDATE ph_device_jobs SET chat_id=? WHERE id=? AND device_id=? AND generation=? AND kind='chat' AND chat_id IS NOT NULL AND (chat_id='' OR chat_id=?)",[$ack['chat_id'],$ack['id'],$id,$g,$ack['chat_id']]);
             return ['ok'=>true];
         }
         $s=$p['snapshot']??[];if(!is_array($s))throw new DomainException('Solicitação recusada.');
         $pol=$s['policy']??[];if(!is_array($pol))$pol=[];
         $version=$s['client_version']??'';$version=is_string($version)&&preg_match('/^v?\d+\.\d+\.\d+(?:[-+][a-zA-Z0-9.-]{1,20})?$/D',$version)&&strlen($version)<=32?$version:'';
         q('UPDATE ph_devices SET last_seen=?,allow_mission=?,allow_computer=?,allow_chat=?,client_version=? WHERE id=?',[time(),($pol['mission']??false)===true?1:0,($pol['computer']??false)===true?1:0,($pol['chat']??false)===true?1:0,$version,$id]);
+        $history=($pol['history']??false)===true;
+        if($history!==!empty($d['allow_history']))q('UPDATE ph_devices SET allow_history=? WHERE id=?',[$history?1:0,$id]);
+        if(!$history){if(!empty($d['allow_history']))history_clear($id);}
+        elseif(isset($s['chat_sync']))history_apply($id,$g,$s['chat_sync']);
         if(is_array($s['jobs']??null))foreach(array_slice($s['jobs'],0,30) as $j){
             if(!is_array($j)||!acc_id($j['request_id']??null))continue;
             q("UPDATE ph_device_jobs SET delivery='accepted',job_status=?,progress=?,result=?,error=? WHERE id=? AND device_id=? AND generation=? AND delivery IN ('sent','accepted','expired')",[acc_str($j['status']??'',60),acc_str($j['progress']??'',1200),acc_str($j['result']??'',12000),acc_str($j['error']??'',2000),$j['request_id'],$id,$g]);
+            if($history&&history_id($j['chat_id']??null))q("UPDATE ph_device_jobs SET chat_id=? WHERE id=? AND device_id=? AND generation=? AND kind='chat' AND chat_id IS NOT NULL AND (chat_id='' OR chat_id=?)",[$j['chat_id'],$j['request_id'],$id,$g,$j['chat_id']]);
         }
         q("UPDATE ph_device_jobs SET delivery='expired',message='Sem confirmação; confira a fila local.' WHERE device_id=? AND delivery IN ('pending','sent') AND created<?",[$id,time()-90]);
         q('DELETE FROM ph_device_jobs WHERE device_id=? AND created<?',[$id,time()-2592000]); // 30 days
         $j=!empty($d['paused'])?false:q("SELECT id,kind,objective FROM ph_device_jobs WHERE device_id=? AND generation=? AND (delivery='pending' OR (delivery='sent' AND sent<?)) ORDER BY created,id LIMIT 1",[$id,$g,time()-10])->fetch();
         if($j&&($pol[$j['kind']]??false)!==true){q("UPDATE ph_device_jobs SET delivery='rejected',message='Permissão local não disponível.' WHERE id=? AND device_id=?",[$j['id'],$id]);$j=false;}
+        if($j&&$j['kind']==='chat'&&$history){$j['chat_id']=(string)(q('SELECT chat_id FROM ph_device_jobs WHERE id=? AND device_id=? AND generation=?',[$j['id'],$id,$g])->fetchColumn()??'');}
         if($j){q("UPDATE ph_device_jobs SET delivery='sent',sent=? WHERE id=? AND device_id=?",[time(),$j['id'],$id]);$j['generation']=$g;}
         return ['ok'=>true,'licensed'=>true,'command'=>$j?:null,'account'=>$account];
     });

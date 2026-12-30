@@ -8,9 +8,9 @@ from .providers import ProviderError
 PROFILE_ID="local-profile"
 DEFAULT_PROFILE={"id":PROFILE_ID,"name":"Paty","tone":"Natural, acolhedora e objetiva; português brasileiro.",
                  "instructions":"","preferences":"","memory_enabled":False,"memory":[]}
-MAX_MESSAGES=500
-MAX_TEXT=12000
-MAX_REPLY=18000
+MAX_MESSAGES=10000
+MAX_TEXT=64000
+MAX_REPLY=64000
 MAX_PROFILE=2_000_000
 CHAT_SECONDS=60
 
@@ -49,32 +49,40 @@ def _reply(text):
         if objective and len(objective)<=MAX_TEXT:
             title=candidate.get("title")
             plan={"objective":objective,"title":title.strip()[:100] if isinstance(title,str) and title.strip() else objective[:75]}
-    return _message("assistant",body.strip()[:MAX_REPLY],**({"plan":plan} if plan else {}))
+    body=body.strip()
+    return _message("assistant",body[:MAX_REPLY],**({"incomplete":True} if len(body)>MAX_REPLY else {}),**({"plan":plan} if plan else {}))
 
 
 # A compact real dialogue (role/content), not JSON fields addressed to the
 # model. Keep tiny local models responsive and leave the current text intact.
-LOCAL_INPUT_BYTES=2200
-LOCAL_TOTAL_BYTES=3600
-def _local_messages(profile, history, text, *, voice=False):
+LOCAL_INPUT_BYTES=24000
+LOCAL_TOTAL_BYTES=32000
+VOICE_STYLES={"natural":"natural e espontânea","warm":"acolhedora e expressiva","calm":"tranquila e pausada","direct":"objetiva, mas completa","energetic":"animada e expressiva"}
+VOICE_MATURITY={"neutral":"natural","young_adult":"adulta jovem, linguagem espontânea","mature_adult":"adulta madura, linguagem serena"}
+
+def _local_messages(profile, history, text, *, voice=False, voice_style="natural", voice_maturity="neutral"):
     if len(text.encode("utf-8"))>LOCAL_INPUT_BYTES:
-        raise ChatError("A IA local usa contexto curto. Envie uma pergunta menor ou escolha uma IA online autorizada.")
+        raise ChatError("O modelo local aceita até 24 KB de texto por mensagem. O texto foi preservado; divida a mensagem ou escolha uma IA online autorizada.")
     def clipped(value,size):
         return value.encode("utf-8")[:size].decode("utf-8","ignore").strip() if isinstance(value,str) else ""
     system=("Você é a Paty, assistente virtual. Converse em português do Brasil. "
-            "Responda com naturalidade, de forma curta e clara. Diga se não souber. "
+            "Responda com naturalidade e clareza. Seja breve quando apropriado, mas conclua integralmente a resposta e todos os itens pedidos. Diga se não souber. "
             "Nesta conversa você não executa ações nem acessa o computador. "
             "Não peça senhas ou chaves. Se a pessoa pedir ação, indique o modo piloto.")
-    if voice:system+=" Fale como em uma conversa ao vivo: uma ou duas frases curtas, sem listas, markdown, emojis, introduções nem explicações longas. Use pontuação natural."
-    prefs=clipped(profile.get("instructions",""),650)
+    if voice:system+=" Fale como em uma conversa ao vivo, com frases claras e pausas naturais; sem markdown ou emojis. Não corte informações solicitadas. Voz conversacional "+VOICE_STYLES.get(voice_style,VOICE_STYLES["natural"])+"; estilo de linguagem "+VOICE_MATURITY.get(voice_maturity,VOICE_MATURITY["neutral"])+"."
+    prefs=clipped(profile.get("instructions",""),2400)
     if prefs:system+="\nPreferências autorizadas da pessoa: "+prefs
     facts=profile.get("memorias_autorizadas",[])
     if isinstance(facts,list):
-        context=clipped("\n".join(x for x in facts if isinstance(x,str)),300)
+        context=clipped("\n".join(x for x in facts if isinstance(x,str)),1000)
         if context:system+="\nMemórias autorizadas: "+context
     # Preserve newest complete dialogue turns whenever they fit. Never
     # include linked mission content, other conversations or disabled memory.
-    budget=LOCAL_TOTAL_BYTES-len(system.encode("utf-8"))-len(text.encode("utf-8"))
+    current_bytes=len(text.encode("utf-8"))
+    # Keep short turns fast; expand only when the current input or history needs it.
+    prior_bytes=sum(len(m.get("text","").encode("utf-8")) for m in history[-8:] if isinstance(m.get("text"),str))
+    target=min(LOCAL_TOTAL_BYTES,max(3600,len(system.encode("utf-8"))+current_bytes+min(12000,prior_bytes)))
+    budget=target-len(system.encode("utf-8"))-current_bytes
     pairs=[]
     pending=None
     for item in history[-8:]:
@@ -219,7 +227,7 @@ class ChatService:
         # alias, arbitrary loopback proxy, external endpoint or model fallback.
         from .ollama_setup import tested_local_route
         return tested_local_route(*pair)
-    def prepare(self,id,text=None,brain=None,voice=False):
+    def prepare(self,id,text=None,brain=None,voice=False,voice_style="natural",voice_maturity="neutral"):
         with self.engine.lock,self.lock:
             if not account_allowed(self.engine):raise ChatError(ACCESS_MESSAGE)
             if self.closed or self.engine.closing:raise ChatError("A Central está encerrando.")
@@ -250,14 +258,14 @@ class ChatService:
             selected={p["id"] for p,k in pairs};ready=[p for p in ready if p["id"] in selected]
             local_only=brain in {"auto","local"} and bool(pairs) and all(self._safe_local_pair(pair) for pair in pairs)
             if local_only and text is not None and len(text.encode("utf-8"))>LOCAL_INPUT_BYTES:
-                raise ChatError("A IA local usa contexto curto. Envie uma pergunta menor ou escolha uma IA online autorizada.")
+                raise ChatError("O modelo local aceita até 24 KB de texto por mensagem. O texto foi preservado; divida a mensagem ou escolha uma IA online autorizada.")
             profile=self._profile_for_inference()
             key=self._consent_key(id,pairs,profile)
             current=time.monotonic()
             self.prepared={k:v for k,v in self.prepared.items() if v["expires"]>current}
             if len(self.prepared)>=128 and id not in self.prepared:self.prepared.pop(next(iter(self.prepared)))
             self.prepared[id]={"key":key,"ids":[p["id"] for p in ready],"expires":current+600,
-                               "draft_hash":self._draft_hash(c,text) if text is not None else None,"local_only":local_only,"local_choice":choice if local_only else None,"voice":voice is True and local_only}
+                               "draft_hash":self._draft_hash(c,text) if text is not None else None,"local_only":local_only,"local_choice":choice if local_only else None,"voice":voice is True and local_only,"voice_style":voice_style if isinstance(voice_style,str) and voice_style in VOICE_STYLES else "natural","voice_maturity":voice_maturity if isinstance(voice_maturity,str) and voice_maturity in VOICE_MATURITY else "neutral"}
             return {"providers":self.engine.consent.decorate(ready),"consent_key":key,"standing_approval":self.engine.consent.allowed(pairs),"local_only":local_only}
     def instant(self,id,text):
         from .instant_answers import answer
@@ -280,7 +288,10 @@ class ChatService:
         # Called with chat lock; terminal result is assigned at most once.
         job=self.jobs.get(jid)
         if not job or job["status"]!="running":return
-        job.update(status=status,error=error,ended=time.monotonic());job.pop("partial",None)
+        partial=job.pop("partial",None)
+        if message is None and status not in {"success","cancelled","interrompida"} and isinstance(partial,str) and partial.strip():
+            message=_message("assistant",partial.strip(),incomplete=True)
+        job.update(status=status,error=error,ended=time.monotonic())
         if message is not None:job["message"]=message
         if self.active.get(id)==jid:self.active.pop(id,None)
         def save(c):
@@ -323,7 +334,7 @@ class ChatService:
             self.prepared.pop(id,None)
             # Never include mission file contents, linked mission results, other chats or unrelated profile.
             history=[{"role":m["role"],"text":m["text"]} for m in c["messages"][-12:] if m.get("role") in {"user","assistant"}]
-            while len(json.dumps(history,ensure_ascii=False))>30000 and history:history.pop(0)
+            while len(json.dumps(history,ensure_ascii=False))>128000 and history:history.pop(0)
             prompt=json.dumps({"history":history,"current_message":text},ensure_ascii=False)
             profile["instructions"]=self._relevant_excerpt(self.profile()["unified_instructions"],text)
             system=(
@@ -338,13 +349,13 @@ class ChatService:
               +json.dumps({k:v for k,v in profile.items() if k!="local_profile_hash"},ensure_ascii=False)
             )
             voice=local_only and prepared.get("voice") is True
-            local_messages=_local_messages(profile,history,text,voice=voice) if local_only else None
-            seconds=120 if local_only else CHAT_SECONDS
+            local_messages=_local_messages(profile,history,text,voice=voice,voice_style=prepared.get("voice_style","natural"),voice_maturity=prepared.get("voice_maturity","neutral")) if local_only else None
+            seconds=300 if local_only else CHAT_SECONDS
             jid=uid();cancel=threading.Event();deadline=time.monotonic()+seconds
             cutoff=time.monotonic()-600
             self.jobs={k:v for k,v in self.jobs.items() if v["status"]=="running" or v.get("ended",0)>cutoff}
             if len(self.jobs)>=128:raise ChatError("Muitas conversas recentes; aguarde um pouco.")
-            job={"id":jid,"chat_id":id,"cancel":cancel,"status":"running","deadline":deadline,"ended":0,"local_only":local_only,"partial":"" if voice else None}
+            job={"id":jid,"chat_id":id,"cancel":cancel,"status":"running","deadline":deadline,"ended":0,"local_only":local_only,"partial":"" if local_only else None}
             self.jobs[jid]=job;self.active[id]=jid;self.workers+=1
             def save(doc):
                 if not doc["messages"] and doc["title"]=="Nova conversa":doc["title"]=" ".join(text.split())[:65]
@@ -379,15 +390,14 @@ class ChatService:
                         from .ollama_setup import native_chat
                         p,secret=pairs[0]
                         def partial(content):
-                            if not voice:return
                             with self.lock:
                                 current=self.jobs.get(jid)
                                 if current is job and job["status"]=="running" and not cancel.is_set():
-                                    job["partial"]=(job.get("partial","")+content)[:12000]
+                                    job["partial"]=job.get("partial","")+content
                         def caller(config,key,system_input,prompt_input,event):
                             if key or not self._safe_local_pair((config,key)):
                                 raise ProviderError("Destino local inválido.",kind="configuration")
-                            return native_chat(config["model"],local_messages,event,deadline,gate=route_gate,voice=voice,on_partial=partial if voice else None)
+                            return native_chat(config["model"],local_messages,event,deadline,gate=route_gate,voice=voice,on_partial=partial)
                         route_gate()
                         reply=self.engine.provider_health.observe(caller,p,p,secret,"","",cancel)
                         route_gate()
@@ -396,15 +406,18 @@ class ChatService:
                             pairs,model_snapshot,system,prompt,cancel,deadline,lambda text:None,route_gate)
                     with self.lock:
                         if not cancel.is_set() and time.monotonic()<deadline:
-                            message=_message("assistant",str(reply).strip()[:MAX_REPLY]) if local_only else _reply(reply)
+                            message=_message("assistant",str(reply).strip()[:MAX_REPLY],**({"incomplete":True} if len(str(reply).strip())>MAX_REPLY else {})) if local_only else _reply(reply)
                             if re.search(r"(?i)\b(?:sem (?:criar |executar )?miss[aã]o|apenas convers[ae]|s[oó] convers[ae]|n[aã]o (?:crie|execute) (?:uma )?miss[aã]o)\b",text):
                                 message.pop("plan",None)
                             message.update(provider=p["name"],model=p["model"])
-                            self._finish(id,jid,"success",message=message)
+                            self._finish(id,jid,"partial" if message.get("incomplete") else "success",error="Resposta atingiu o limite de texto; o conteúdo recebido foi preservado." if message.get("incomplete") else "",message=message)
                 except ProviderError as exc:
                     with self.lock:
                         if not cancel.is_set():
-                            self._finish(id,jid,"failed",(str(exc) if local_only else "Nenhum provedor autorizado respondeu. "+str(exc)))
+                            partial=getattr(exc,"partial_text",None)
+                            msg=_reply(partial) if not local_only and isinstance(partial,str) and partial.strip() else None
+                            if msg:msg["incomplete"]=True;msg.pop("plan",None)
+                            self._finish(id,jid,"partial" if msg or job.get("partial") else "failed",(str(exc) if local_only else "Nenhum provedor autorizado concluiu a resposta. "+str(exc)),message=msg)
             except Exception:
                 with self.lock:
                     if not cancel.is_set():self._finish(id,jid,"failed","Não foi possível concluir a resposta. Confira os provedores.")

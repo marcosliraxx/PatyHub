@@ -41,7 +41,7 @@
       const nextShell = next.querySelector(".client-shell");
       if (!nextShell) throw new Error("sessão");
       if (nextShell.dataset.activeDevice !== shell.dataset.activeDevice) {
-        updatePanel(next,"connection"); updatePanel(next,"device-selector");
+        updatePanel(next,"connection"); updatePanel(next,"device-selector"); updatePanel(next,"device-version");
         if (nextShell.dataset.activeDevice === "0") {
           updatePanel(next,"presence"); updatePanel(next,"connections"); updatePanel(next,"history");
         }
@@ -64,12 +64,18 @@
       let unavailableDraft = false;
       for (const panel of panels) {
         const replacement = nextPanel(next,panel.dataset.livePanel);
+        // Permission revocation and deleted chats must erase rendered history,
+        // even when a user is scrolling or using the chat selector.
+        if(panel.dataset.livePanel === "history" && panel.dataset.historyEnabled === "1" && (replacement.dataset.historyEnabled !== "1" || (panel.dataset.activeChat && panel.dataset.activeChat !== replacement.dataset.activeChat))) { replacePanel(panel,replacement); continue; }
         if (panel.contains(document.activeElement) || panel.querySelector("details[open]") || panel.dataset.dirty === "1") {
           if (panel.dataset.livePanel === "composer") {
             const button = panel.querySelector('button[type="submit"]');
             const mode = panel.querySelector('[name="kind"]')?.value;
             const nextKind = replacement.querySelector('[name="kind"]');
-            const stillAllowed = !!replacement.querySelector('button[type="submit"]') &&
+            const chatField=panel.querySelector('[name="chat_id"]');
+            const nextChat=replacement.querySelector('[name="chat_id"]');
+            const chatSame = mode !== 'chat' || ((!chatField&&!nextChat)||(chatField&&nextChat&&chatField.value===nextChat.value));
+            const stillAllowed = chatSame && !!replacement.querySelector('button[type="submit"]') &&
               !!nextKind && (nextKind.tagName === "SELECT" ?
                 [...nextKind.options].some(option => option.value === mode) : nextKind.value === mode);
             if (button) { button.disabled = !stillAllowed; unavailableDraft = !stillAllowed; }

@@ -322,7 +322,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(200,self.server.engine.ollama.status());return
             if path=="/api/realtime/accounts":
                 accounts=self.server.engine.realtime.available()
-                self._json(200,{"available":bool(accounts),"accounts":accounts,"model":MODEL,"voice":VOICE,"max_session_seconds":MAX_SESSION_SECONDS});return
+                from .voice_catalog import REALTIME_VOICES
+                self._json(200,{"available":bool(accounts),"accounts":accounts,"model":MODEL,"voice":VOICE,"voices":list(REALTIME_VOICES),"max_session_seconds":MAX_SESSION_SECONDS});return
             if path=="/api/consent/providers":
                 self._json(200,{"providers":self.server.engine.consent.list()});return
             if path=="/api/state":
@@ -504,7 +505,7 @@ class Handler(BaseHTTPRequestHandler):
                 try:value.update(e.ollama.job_status(d["job_id"],cancel=path.endswith("/cancel")))
                 except ValueError as exc:raise EngineError(str(exc)) from None
             elif path=="/api/realtime/prepare":
-                value.update(e.realtime.prepare(d["provider_id"]))
+                value.update(e.realtime.prepare(d["provider_id"],d.get("preferences")))
             elif path=="/api/realtime/start":
                 value.update(e.realtime.start(d["provider_id"],d["consent_key"],d.get("approve")))
             elif path=="/api/realtime/stop":
@@ -532,7 +533,7 @@ class Handler(BaseHTTPRequestHandler):
             elif path=="/api/chat/profile":
                 value["profile"]=e.chat.profile_save(d)
             elif path=="/api/chat/prepare":
-                value.update(e.chat.prepare(d["id"],d.get("text"),d.get("brain"),voice=d.get("voice") is True))
+                value.update(e.chat.prepare(d["id"],d.get("text"),d.get("brain"),voice=d.get("voice") is True,voice_style=d.get("voice_style","natural"),voice_maturity=d.get("voice_maturity","neutral")))
             elif path=="/api/chat/instant":
                 value.update(e.chat.instant(d["id"],d.get("text")))
             elif path=="/api/ollama/bootstrap":

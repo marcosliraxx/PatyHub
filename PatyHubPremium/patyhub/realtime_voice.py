@@ -8,6 +8,7 @@ Reference: https://developers.openai.com/api/docs/guides/voice-webrtc?voice-api=
 from __future__ import annotations
 
 import hashlib
+from .voice_catalog import REALTIME_DEFAULT,REALTIME_VOICES,STYLE,MATURITY
 import hmac
 import json
 import re
@@ -23,7 +24,7 @@ class RealtimeError(ValueError):
 
 
 MODEL = "gpt-realtime-2.1"
-VOICE = "marin"
+VOICE = REALTIME_DEFAULT
 MODEL_URL = "https://api.openai.com/v1"
 TOKEN_URL = MODEL_URL + "/realtime/client_secrets"
 MAX_SESSION_SECONDS = 900
@@ -31,7 +32,7 @@ CONSENT_SECONDS = 120
 TOKEN_TTL = 60
 NOTICE = (
     "A ligação usa áudio em tempo real da OpenAI e pode consumir créditos da API. "
-    "O microfone será enviado à OpenAI apenas enquanto a ligação estiver aberta. "
+    "O microfone será enviado à OpenAI apenas enquanto a ligação estiver aberta. As preferências de voz selecionadas também serão enviadas. "
     "Esta função não envia o histórico, instruções pessoais, arquivos ou tarefas, "
     "nem executa ações no computador. Encerre a ligação quando terminar."
 )
@@ -82,7 +83,7 @@ class RealtimeVoice:
                              "url": MODEL_URL, "model": MODEL, "voice": VOICE})
         return accounts
 
-    def _snapshot(self, provider_id):
+    def _snapshot(self, provider_id, prefs=None):
         if not isinstance(provider_id, str) or not provider_id or len(provider_id) > 200:
             raise RealtimeError("Selecione uma conta OpenAI direta.")
         try:
@@ -97,7 +98,7 @@ class RealtimeVoice:
         if not isinstance(key, str) or not key or len(key) > 4096 or any(ord(x) < 33 for x in key):
             raise RealtimeError("Configure a chave da conta OpenAI em Provedores.")
         safe = {"id": provider_id, "name": str(p.get("name") or "OpenAI")[:200], "url": MODEL_URL}
-        raw = json.dumps({"provider": safe, "key": key, "model": MODEL, "voice": VOICE},
+        raw = json.dumps({"provider": safe, "key": key, "model": MODEL, "voice_prefs": prefs or self._preferences(None)},
                          sort_keys=True, ensure_ascii=False).encode("utf-8")
         fingerprint = hmac.new(self._hmac_key, raw, hashlib.sha256).hexdigest()
         return safe, key, fingerprint
@@ -106,16 +107,27 @@ class RealtimeVoice:
         if self._active is not None and time.monotonic() >= self._active["deadline"]:
             self._active = None
 
-    def prepare(self, provider_id):
-        provider, _, fingerprint = self._snapshot(provider_id)
+    @staticmethod
+    def _preferences(value):
+        if value is None:value={}
+        if not isinstance(value,dict) or set(value)-{"voice","rate","style","maturity"}:
+            raise RealtimeError("Preferências de voz inválidas.")
+        voice=value.get("voice",VOICE);rate=value.get("rate",1.0);style=value.get("style","natural");maturity=value.get("maturity","neutral")
+        if voice not in REALTIME_VOICES or type(rate) not in (int,float) or not .75<=rate<=1.5 or not isinstance(style,str) or style not in STYLE or not isinstance(maturity,str) or maturity not in MATURITY:
+            raise RealtimeError("Selecione uma voz e preferências disponíveis.")
+        return {"voice":voice,"rate":float(rate),"style":style,"maturity":maturity}
+
+    def prepare(self, provider_id, preferences=None):
+        prefs=self._preferences(preferences)
+        provider, _, fingerprint = self._snapshot(provider_id,prefs)
         with self.lock:
             self._release_expired()
             if self._active is not None:
                 raise RealtimeError("Encerre a ligação atual antes de iniciar outra.")
             consent_key = secrets.token_urlsafe(32)
             self._prepared = {"key": consent_key, "fingerprint": fingerprint,
-                              "until": time.monotonic() + CONSENT_SECONDS}
-        return {"provider": provider, "model": MODEL, "voice": VOICE,
+                              "until": time.monotonic() + CONSENT_SECONDS,"prefs":prefs}
+        return {"provider": provider, "model": MODEL, "voice": prefs["voice"],"preferences":prefs,
                 "consent_key": consent_key, "max_session_seconds": MAX_SESSION_SECONDS,
                 "expires_in_seconds": CONSENT_SECONDS,
                 "notice": NOTICE}
@@ -125,7 +137,6 @@ class RealtimeVoice:
             raise RealtimeError("Autorize os custos e o envio do áudio desta ligação.")
         if not isinstance(consent_key, str) or len(consent_key) > 200:
             raise RealtimeError("A autorização desta ligação é inválida.")
-        _, key, fingerprint = self._snapshot(provider_id)
         sid = secrets.token_urlsafe(24)
         with self.lock:
             self._release_expired()
@@ -134,21 +145,24 @@ class RealtimeVoice:
             saved = self._prepared
             self._prepared = None
             if (not saved or time.monotonic() > saved["until"]
-                    or not hmac.compare_digest(consent_key, saved["key"])
-                    or not hmac.compare_digest(fingerprint, saved["fingerprint"])):
+                    or not hmac.compare_digest(consent_key, saved["key"])):
+                raise RealtimeError("A autorização expirou ou a conta mudou. Prepare a ligação de novo.")
+            prefs=saved["prefs"]
+            _, key, fingerprint=self._snapshot(provider_id,prefs)
+            if not hmac.compare_digest(fingerprint,saved["fingerprint"]):
                 raise RealtimeError("A autorização expirou ou a conta mudou. Prepare a ligação de novo.")
             self._active = {"id": sid, "deadline": time.monotonic() + MAX_SESSION_SECONDS}
 
         try:
-            token, expires_at = self._mint(key)
-            _, _, latest = self._snapshot(provider_id)
+            token, expires_at = self._mint(key,prefs)
+            _, _, latest = self._snapshot(provider_id,prefs)
             if not hmac.compare_digest(fingerprint, latest):
                 raise RealtimeError("A conta mudou enquanto a ligação era preparada. Tente novamente.")
             with self.lock:
                 if not self._active or self._active["id"] != sid:
                     raise RealtimeError("Ligação cancelada.")
             return {"client_secret": token, "expires_at": expires_at, "model": MODEL,
-                    "voice": VOICE, "session_id": sid, "max_session_seconds": MAX_SESSION_SECONDS}
+                    "voice": prefs["voice"], "session_id": sid, "max_session_seconds": MAX_SESSION_SECONDS}
         except Exception:
             self.stop(sid)
             raise
@@ -161,7 +175,8 @@ class RealtimeVoice:
                 self._active = None
         return {"ok": True}
 
-    def _mint(self, key):
+    def _mint(self, key, prefs=None):
+        prefs=self._preferences(prefs)
         body = {
             "expires_after": {"anchor": "created_at", "seconds": TOKEN_TTL},
             "session": {
@@ -172,12 +187,13 @@ class RealtimeVoice:
                     "não é o nome do usuário. Não repita saudações. Nessa ligação você apenas "
                     "conversa: não tem acesso aos arquivos, histórico ou ferramentas de "
                     "tarefas. Nunca afirme que executou ações. Sugira à pessoa usar a "
-                    "conversa de texto da Central para preparar missões ou executar ações."
+                    "conversa de texto da Central para preparar missões ou executar ações. "
+                    +STYLE[prefs["style"]]+" "+MATURITY[prefs["maturity"]]
                 ),
                 "tools": [], "tool_choice": "none",
                 "audio": {"input": {"turn_detection": {"type": "server_vad",
                            "create_response": True, "interrupt_response": True}},
-                          "output": {"voice": VOICE}},
+                          "output": {"voice": prefs["voice"],"speed":prefs["rate"]}},
             },
         }
         req = Request(TOKEN_URL,

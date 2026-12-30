@@ -313,19 +313,22 @@ def _extract_text(adapter, data):
     try:
         if adapter == "openai":
             choice = data["choices"][0]
-            if choice.get("finish_reason") == "length":
-                raise ProviderError("Limite de tokens do modelo atingido; resposta incompleta.", retryable=True, kind="tokens")
             content = choice["message"]["content"]
             result = content if isinstance(content, str) else _text_parts(content)
+            if choice.get("finish_reason") == "length":
+                exc=ProviderError("Limite de tokens do modelo atingido; resposta incompleta.", retryable=True, kind="tokens")
+                exc.partial_text=result;raise exc
         elif adapter == "anthropic":
-            if data.get("stop_reason") == "max_tokens":
-                raise ProviderError("Limite de tokens do modelo atingido; resposta incompleta.", retryable=True, kind="tokens")
             result = _text_parts(data["content"])
+            if data.get("stop_reason") == "max_tokens":
+                exc=ProviderError("Limite de tokens do modelo atingido; resposta incompleta.", retryable=True, kind="tokens")
+                exc.partial_text=result;raise exc
         else:
             candidate = data["candidates"][0]
-            if candidate.get("finishReason") == "MAX_TOKENS":
-                raise ProviderError("Limite de tokens do modelo atingido; resposta incompleta.", retryable=True, kind="tokens")
             result = _text_parts(candidate["content"]["parts"], filter_thought=True)
+            if candidate.get("finishReason") == "MAX_TOKENS":
+                exc=ProviderError("Limite de tokens do modelo atingido; resposta incompleta.", retryable=True, kind="tokens")
+                exc.partial_text=result;raise exc
     except (IndexError, KeyError, AttributeError, TypeError):
         raise ProviderError("Resposta sem conteúdo de texto utilizável. Confira a configuração do modelo.",kind="model_response") from None
     if not isinstance(result, str) or not result.strip():

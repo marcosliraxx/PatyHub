@@ -71,6 +71,24 @@ class RealtimeTests(unittest.TestCase):
             self.voice.start("direct", prepared["consent_key"], "true")
         self.assertFalse(self.opener.requests)
 
+    def test_reviewed_voice_preferences_bound_to_consent(self):
+        prefs={"voice":"cedar","rate":1.15,"style":"calm","maturity":"mature_adult"}
+        prepared=self.voice.prepare("direct",prefs)
+        self.assertEqual(prepared["voice"],"cedar")
+        self.assertEqual(prepared["preferences"],prefs)
+        self.assertEqual(len(self.opener.requests),0)
+        result=self.voice.start("direct",prepared["consent_key"],True)
+        self.assertEqual(result["voice"],"cedar")
+        session=json.loads(self.opener.requests[-1][0].data)["session"]
+        self.assertEqual(session["audio"]["output"],{"voice":"cedar","speed":1.15})
+        self.assertIn("serena",session["instructions"])
+        self.assertIn("adulta madura",session["instructions"])
+        self.voice.stop(result["session_id"])
+        with self.assertRaises(RealtimeError):self.voice.prepare("direct",{"voice":"unknown"})
+        with self.assertRaises(RealtimeError):self.voice.prepare("direct",{"style":"custom"})
+        with self.assertRaises(RealtimeError):self.voice.prepare("direct",{"rate":10})
+        with self.assertRaises(RealtimeError):self.voice.prepare("direct",{"prompt":"secret"})
+
     def test_ga_mint_request_and_ephemeral_only(self):
         result = self.start()
         self.assertEqual(result["client_secret"], "ek_fixture_secret")

@@ -30,7 +30,7 @@ function portal_session(): void {
     if(!isset($_SESSION['csrf']))$_SESSION['csrf']=bin2hex(random_bytes(32));
 }
 function e(mixed $v): string {return htmlspecialchars((string)$v,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');}
-function go(string $view='home',int $device=0): never {header('Location: /?view='.rawurlencode($view).($view==='operation'&&$device>0?'&device='.$device:''),true,303);exit;}
+function go(string $view='home',int $device=0,string $chat='',string $request=''): never {header('Location: /?view='.rawurlencode($view).($view==='operation'&&$device>0?'&device='.$device: '').($view==='operation'&&$chat!==''?'&chat='.rawurlencode($chat):'').($view==='operation'&&$request!==''?'&request='.rawurlencode($request):''),true,303);exit;}
 function notice(string $text): void {$_SESSION['notice']=$text;}
 function csrf(): string {return '<input type="hidden" name="csrf" value="'.e($_SESSION['csrf']).'">';}
 function check_post(): void {
@@ -162,7 +162,7 @@ function process(string $action): never {
        $old=q('SELECT password_hash FROM ph_users WHERE id=?',[$u['id']])->fetchColumn();
        if(!verify_pass(pass_field('current'),$old))throw new DomainException('Senha atual incorreta.');
        $new=pass_field('password',true);if(!hash_equals($new,pass_field('confirm')))throw new DomainException('As senhas não coincidem.');
-       acc_tx(function()use($u,$new){q('SELECT id FROM ph_users WHERE id=? FOR UPDATE',[$u['id']]);q('UPDATE ph_users SET password_hash=? WHERE id=?',[hash_pass($new),$u['id']]);q('DELETE FROM ph_activation_codes WHERE user_id=?',[$u['id']]);q("UPDATE ph_devices SET active=0,revoked=1,last_seen=0,allow_mission=0,allow_computer=0,allow_chat=0,client_version='',generation='' WHERE user_id=?",[$u['id']]);q("UPDATE ph_device_jobs j JOIN ph_devices d ON d.id=j.device_id SET j.delivery='cancelled',j.message='Credenciais da conta alteradas.' WHERE d.user_id=? AND j.delivery IN ('pending','sent')",[$u['id']]);});login_user((int)$u['id']);notice('Senha atualizada.');go('profile');
+       acc_tx(function()use($u,$new){q('SELECT id FROM ph_users WHERE id=? FOR UPDATE',[$u['id']]);q('UPDATE ph_users SET password_hash=? WHERE id=?',[hash_pass($new),$u['id']]);q('DELETE FROM ph_activation_codes WHERE user_id=?',[$u['id']]);history_clear_user((int)$u['id']);q("UPDATE ph_devices SET active=0,revoked=1,last_seen=0,allow_mission=0,allow_computer=0,allow_chat=0,allow_history=0,client_version='',generation='' WHERE user_id=?",[$u['id']]);q("UPDATE ph_device_jobs j JOIN ph_devices d ON d.id=j.device_id SET j.delivery='cancelled',j.message='Credenciais da conta alteradas.' WHERE d.user_id=? AND j.delivery IN ('pending','sent')",[$u['id']]);});login_user((int)$u['id']);notice('Senha atualizada.');go('profile');
     }
     if($action==='request_plan'){
        $id=(int)txt('plan',20);if(!q('SELECT id FROM ph_plans WHERE id=? AND active=1',[$id])->fetch())throw new DomainException('Plano indisponível.');
@@ -202,7 +202,7 @@ function process(string $action): never {
     }
     if($action==='client_status'){
        $id=(int)txt('id',20);$status=txt('status',20);if(!in_array($status,['active','blocked'],true))throw new DomainException('Status inválido.');
-       acc_tx(function()use($id,$status){$r=q("SELECT id FROM ph_users WHERE id=? AND role='client' FOR UPDATE",[$id])->fetch();if(!$r)throw new DomainException('Cliente não encontrado.');q("UPDATE ph_users SET status=? WHERE id=? AND role='client'",[$status,$id]);if($status==='blocked'){q('DELETE FROM ph_activation_codes WHERE user_id=?',[$id]);q("UPDATE ph_devices SET active=0,revoked=1,last_seen=0,allow_mission=0,allow_computer=0,allow_chat=0,client_version='',generation='' WHERE user_id=?",[$id]);q("UPDATE ph_device_jobs j JOIN ph_devices d ON d.id=j.device_id SET j.delivery='cancelled',j.message='Conta bloqueada.' WHERE d.user_id=? AND j.delivery IN ('pending','sent')",[$id]);}});notice('Conta atualizada.');go('admin_clients');
+       acc_tx(function()use($id,$status){$r=q("SELECT id FROM ph_users WHERE id=? AND role='client' FOR UPDATE",[$id])->fetch();if(!$r)throw new DomainException('Cliente não encontrado.');q("UPDATE ph_users SET status=? WHERE id=? AND role='client'",[$status,$id]);if($status==='blocked'){q('DELETE FROM ph_activation_codes WHERE user_id=?',[$id]);history_clear_user($id);q("UPDATE ph_devices SET active=0,revoked=1,last_seen=0,allow_mission=0,allow_computer=0,allow_chat=0,allow_history=0,client_version='',generation='' WHERE user_id=?",[$id]);q("UPDATE ph_device_jobs j JOIN ph_devices d ON d.id=j.device_id SET j.delivery='cancelled',j.message='Conta bloqueada.' WHERE d.user_id=? AND j.delivery IN ('pending','sent')",[$id]);}});notice('Conta atualizada.');go('admin_clients');
     }
     if($action==='ticket_reply'){
        $id=(int)txt('id',20);$status=txt('status',20);if(!in_array($status,['open','closed'],true))throw new DomainException('Status inválido.');

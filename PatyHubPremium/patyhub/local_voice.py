@@ -17,6 +17,7 @@ SAMPLE_RATE=16000
 MAX_AUDIO=44+MAX_SECONDS*SAMPLE_RATE*2
 MAX_TEXT=12000
 MAX_SPEECH_TEXT=1200
+from .voice_catalog import LOCAL_DEFAULT,LOCAL_VOICES
 MAX_SPEECH_AUDIO=44+24000*180*2
 JOB=re.compile(r"[a-f0-9]{32}\Z")
 
@@ -108,7 +109,7 @@ class LocalVoice:
                 from .resource_manager import local_speech_ready
                 speech=bool(not self._closed and (self._prepared_speech_runtime() if self._speech_runtime else local_speech_ready(self.directory)))
             except Exception:speech=False
-            return {"ready":available,"speech_ready":speech,"speech_voice":"Dora (Kokoro, pt-BR)","active":self._active is not None,"language":"pt",
+            return {"ready":available,"speech_ready":speech,"speech_voice":"Kokoro · português brasileiro","speech_voices":list(LOCAL_VOICES),"active":self._active is not None,"language":"pt",
                     "max_seconds":MAX_SECONDS,"audio_external":False,"native_playing":bool(self._active and self._active.get("native_playing")),
                     "message":"Transcrição local pronta." if available else
                     "Prepare o recurso Voz local (faster-whisper) em Recursos."}
@@ -293,9 +294,10 @@ class LocalVoice:
 
     def synthesize(self,data):
         """Explicit local generation, with the same cancellation/ownership as STT."""
-        if not isinstance(data,dict) or set(data) not in ({"job_id","text","rate"},{"job_id","text","rate","playback"}):
+        if not isinstance(data,dict) or not {"job_id","text","rate"}.issubset(data) or set(data)-{"job_id","text","rate","playback","voice"}:
             raise LocalVoiceError("Pedido de voz neural inválido.")
-        jid=_job_id(data["job_id"]);text=data["text"];rate=data["rate"];playback=data.get("playback","browser")
+        jid=_job_id(data["job_id"]);text=data["text"];rate=data["rate"];playback=data.get("playback","browser");voice=data.get("voice",LOCAL_DEFAULT)
+        if voice not in LOCAL_VOICES:raise LocalVoiceError("Escolha uma voz neural brasileira disponível.")
         if playback not in ("native","browser") or playback=="native" and not _windows_audio_available():raise LocalVoiceError("Saída de áudio nativa disponível somente no Windows.")
         if (not isinstance(text,str) or not text.strip() or len(text)>MAX_SPEECH_TEXT or
                 any(ord(c)<32 and c not in '\n\t\r' for c in text) or
@@ -314,7 +316,7 @@ class LocalVoice:
             worker=Path(__file__).resolve().with_name('local_speech_worker.py')
             with tempfile.TemporaryDirectory(prefix='patyhub-speech-') as tmp:
                 inp=Path(tmp)/'input.json';out=Path(tmp)/'output.wav'
-                inp.write_text(json.dumps({'text':text,'rate':float(rate)},ensure_ascii=False),encoding='utf-8')
+                inp.write_text(json.dumps({'text':text,'rate':float(rate),**({'voice':voice} if voice!=LOCAL_DEFAULT else {})},ensure_ascii=False),encoding='utf-8')
                 if self._reuse_speech_worker:
                     self._cached_synthesize((python,model,voices),worker,inp,out,active)
                 else:
@@ -338,8 +340,8 @@ class LocalVoice:
                 if playback=="native":
                     self._play_native(out,active)
                     active["speech_completed"]=True
-                    return {'played':True,'playback':'native','local':True,'voice':'pf_dora'}
-                result={'audio':base64.b64encode(out.read_bytes()).decode('ascii'),'mime':'audio/wav','local':True,'voice':'pf_dora'}
+                    return {'played':True,'playback':'native','local':True,'voice':voice}
+                result={'audio':base64.b64encode(out.read_bytes()).decode('ascii'),'mime':'audio/wav','local':True,'voice':voice}
                 active["speech_completed"]=True
                 return result
         except LocalVoiceError:raise

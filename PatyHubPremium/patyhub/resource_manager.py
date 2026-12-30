@@ -40,8 +40,8 @@ KOKORO_FILES={
 SPECS={
  'faster-whisper': {'title':'Transcrição offline', 'requires':['faster-whisper==1.2.1','ctranslate2==4.6.2','huggingface-hub==0.36.0'],
                     'disk':2*GIB,'ram':2*GIB,'approx_mb':800,'description':'Tiny multilíngue, CPU int8. Processa áudio explicitamente escolhido; nunca ativa o microfone.'},
- 'kokoro': {'title':'Voz neural brasileira (Dora)', 'requires':['kokoro-onnx==0.7.0'],
-            'disk':2*GIB,'ram':2*GIB,'approx_mb':450,'description':'Voz feminina em português brasileiro com Kokoro INT8 (pf_dora), no próprio computador. Não envia textos nem gravações à nuvem.'},
+ 'kokoro': {'title':'Voz neural brasileira · Dora, Alex e Santa', 'requires':['kokoro-onnx==0.7.0'],
+            'disk':2*GIB,'ram':2*GIB,'approx_mb':450,'description':'Vozes Dora, Alex e Santa em português brasileiro com Kokoro INT8, no próprio computador. Não envia textos nem gravações à nuvem.'},
  'vision': {'title':'Biblioteca de visão local', 'requires':['Pillow==12.2.0'], 'disk':256*1024**2,'ram':256*1024**2,'approx_mb':35,
             'description':'Decodificação e tratamento de imagens local. Não ativa captura de tela nem habilita controle remoto.'},
 }

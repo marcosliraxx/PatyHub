@@ -1,4 +1,4 @@
-"""Isolated offline Kokoro voice worker (Brazilian Portuguese Dora, CPU).
+"""Isolated offline Kokoro voice worker (Brazilian Portuguese built-ins, CPU).
 
 The parent verifies both published asset hashes and passes fixed local paths;
 this worker never retrieves assets or accepts arbitrary voice/provider choices.
@@ -25,9 +25,10 @@ def _render(np,engine,inp,out):
     try:
         if inp.stat().st_size>12000:return 2
         payload=json.loads(inp.read_text(encoding='utf-8'))
-        text=payload['text'];rate=payload['rate']
+        text=payload['text'];rate=payload['rate'];voice=payload.get("voice","pf_dora")
+        if voice not in ("pf_dora","pm_alex","pm_santa"):return 2
         if not isinstance(text,str) or not text.strip() or len(text)>1200 or type(rate) not in (int,float) or not .75<=rate<=1.5:return 2
-        samples,sample_rate=engine.create(text,voice='pf_dora',speed=float(rate),lang='pt-br')
+        samples,sample_rate=engine.create(text,voice=voice,speed=float(rate),lang='pt-br')
         samples=np.asarray(samples).ravel()
         if int(sample_rate)!=24000 or not 2400<=len(samples)<=24000*180 or not np.isfinite(samples).all():return 3
         pcm=(np.clip(samples,-1.0,1.0)*32767).astype('<i2')

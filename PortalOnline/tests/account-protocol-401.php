@@ -108,16 +108,16 @@ function q(string $sql,array $p=[]): Result {
     if(str_starts_with($s,'insert into ph_devices')){
         $id=++$d->last;
         $d->devices[$id]=['id'=>$id,'user_id'=>(int)$p[0],'name'=>$p[1],'token_hash'=>$p[2],'generation'=>$p[3],
-            'active'=>0,'revoked'=>0,'paused'=>0,'last_seen'=>0,'allow_mission'=>0,'allow_computer'=>0,'allow_chat'=>0,'client_version'=>''];
+            'active'=>0,'revoked'=>0,'paused'=>0,'last_seen'=>0,'allow_mission'=>0,'allow_computer'=>0,'allow_chat'=>0,'allow_history'=>0,'client_version'=>''];
         return new Result;
     }
     if(str_starts_with($s,'update ph_devices set active=0')){
-        $id=(int)$p[0];$v=['active'=>0,'last_seen'=>0,'allow_mission'=>0,'allow_computer'=>0,'allow_chat'=>0,'client_version'=>'','generation'=>''];
+        $id=(int)$p[0];$v=['active'=>0,'last_seen'=>0,'allow_mission'=>0,'allow_computer'=>0,'allow_chat'=>0,'allow_history'=>0,'client_version'=>'','generation'=>''];
         if(str_contains($s,'revoked=1'))$v['revoked']=1;
         $d->devices[$id]=array_replace($d->devices[$id],$v);return new Result;
     }
     if(str_starts_with($s,'update ph_devices set generation=?,active=1')){
-        $id=(int)$p[2];$d->devices[$id]=array_replace($d->devices[$id],['generation'=>$p[0],'active'=>1,'last_seen'=>$p[1],'allow_mission'=>0,'allow_computer'=>0,'allow_chat'=>0,'client_version'=>'']);return new Result;
+        $id=(int)$p[2];$d->devices[$id]=array_replace($d->devices[$id],['generation'=>$p[0],'active'=>1,'last_seen'=>$p[1],'allow_mission'=>0,'allow_computer'=>0,'allow_chat'=>0,'allow_history'=>0,'client_version'=>'']);return new Result;
     }
     if(str_starts_with($s,'update ph_devices set last_seen=?')){
         $id=(int)$p[5];$d->devices[$id]=array_replace($d->devices[$id],['last_seen'=>$p[0],'allow_mission'=>$p[1],'allow_computer'=>$p[2],'allow_chat'=>$p[3],'client_version'=>$p[4]]);return new Result;
@@ -145,6 +145,8 @@ function q(string $sql,array $p=[]): Result {
         $d->jobs[$id]=['id'=>$id,'device_id'=>(int)$device,'generation'=>$gen,'kind'=>$kind,'objective'=>$objective,'created'=>$created,'sent'=>0,'delivery'=>'pending','message'=>'','job_status'=>'','progress'=>'','result'=>'','error'=>''];
         return new Result;
     }
+    if(str_starts_with($s,'delete from ph_device_chat_messages')||str_starts_with($s,'delete from ph_device_chats'))return new Result;
+    if(str_starts_with($s,'delete from ph_device_jobs where device_id')&&str_contains($s,'chat_id is not null'))return new Result;
     if(str_starts_with($s,'delete from ph_device_jobs where device_id')){
         foreach($d->jobs as $id=>$j)if($j['device_id']==(int)$p[0]&&$j['created']<$p[1])unset($d->jobs[$id]);
         return new Result;

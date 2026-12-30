@@ -10,6 +10,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit, urlencode
 from .remote_dashboard import RemoteError, _job, _submit_allowed
 from .store import StoreError, protect, unprotect
+from .hosted_chat_sync import ChatMirror
 
 CONFIG = "hosted-mobile"
 DEFAULT_ORIGIN = "https://patyhub.digital.log.br"
@@ -20,7 +21,7 @@ NATIVE_TOKEN = DEFAULT_ORIGIN + "/index.php?device_token=1"
 NATIVE_VERIFICATION = DEFAULT_ORIGIN + "/?view=native_authorize&request="
 NATIVE_CLIENT = "patyhub-windows"
 NATIVE_GRANT = "urn:ietf:params:oauth:grant-type:device_code"
-NATIVE_UA = "PatyHubPremium/4.0.13 (native device authorization)"
+NATIVE_UA = "PatyHubPremium/4.0.15 (native device authorization)"
 
 
 def account_mode(rec):
@@ -72,7 +73,7 @@ class HostedMobile:
         self.engine=engine; self.store=engine.store; self.request=request or self._request
         self.seal=seal; self.unseal=unseal; self.lock=threading.RLock();self.oauth_request=oauth_request or self._oauth_request
         self.stop=threading.Event();self.wake=threading.Event();self.connected=False;self.identity_confirmed=False;self.licensed=False
-        self.message="Computador não conectado.";self.last=0
+        self.message="Computador não conectado.";self.last=0;self.chat_mirror=ChatMirror()
         self.thread=threading.Thread(target=self._loop,name="PatyHub-HostedMobile",daemon=True)
         if start:self.thread.start()
 
@@ -398,7 +399,7 @@ class HostedMobile:
                     "verification_url":pending["url"] if pending and pending["expires"]>time.time() else "",
                     "account_verified":bool(rec.get("enabled") and self.connected and self.identity_confirmed and time.monotonic()-self.last<30 and self._identity(rec) and (not self._required() or self.access_verified())),
                     "connected":bool(rec.get("enabled") and self.connected and time.monotonic()-self.last<30),
-                    "message":self.message,"raw_screen":False,"remote_chat":self._chat_allowed(rec)}
+                    "message":self.message,"raw_screen":False,"remote_chat":self._chat_allowed(rec),"sync_history":self._history_allowed(rec)}
 
     def enroll_account(self,email,password,name):
         """Bind this installation using one explicit Windows installer login.
@@ -477,22 +478,25 @@ class HostedMobile:
             rec=self._record()
             if action=="refresh":return self.settings()
             if action=="remote_chat":
-                on=data.get("enabled")
+                on=data.get("enabled");history=data.get("sync_history",False)
+                if type(history) is not bool:raise RemoteError("Informe se deseja sincronizar o histórico.")
                 if type(on) is not bool:raise RemoteError("Informe se deseja permitir conversa remota.")
                 if on and (data.get("confirmed") is not True or not account_mode(rec) or not rec.get("enabled") or not self.access_verified()):
                     raise RemoteError("Autorize a conversa pela conta PatyHub conectada.")
                 if not on:
                     self._cancel_remote_chat(rec)
-                    rec["remote_chat_enabled"]=False
+                    rec["remote_chat_enabled"]=False;rec["sync_history"]=False;self.chat_mirror.reset()
                 else:
                     if rec.get("chat_generation")!=rec.get("generation"):
                         rec["chat_generation"]=rec["generation"];rec["remote_chats"]={};rec["portal_chat_id"]=""
                     rec["remote_chat_enabled"]=True
+                    if history and rec.get("sync_history") is not True:self.chat_mirror.reset(rec["generation"])
+                    rec["sync_history"]=history
                 self._write(rec);self.wake.set()
                 return self.settings()
             if action=="disable":
                 self._cancel_remote_chat(rec)
-                rec["remote_chat_enabled"]=False;rec["chat_generation"]="";rec["remote_chats"]={};rec["portal_chat_id"]=""
+                rec["remote_chat_enabled"]=False;rec["sync_history"]=False;self.chat_mirror.reset();rec["chat_generation"]="";rec["remote_chats"]={};rec["portal_chat_id"]=""
                 # Local revocation is immediate even when the relay is offline.
                 prior=self._identity(rec)
                 if prior and not rec.get("bound_account"):rec["bound_account"]=self._bound_seal(prior)
@@ -581,7 +585,7 @@ class HostedMobile:
                 return {**self.settings(),"pairing_code":code}
             if action=="revoke":
                 self._cancel_remote_chat(rec)
-                rec["remote_chat_enabled"]=False;rec["chat_generation"]="";rec["remote_chats"]={};rec["portal_chat_id"]=""
+                rec["remote_chat_enabled"]=False;rec["sync_history"]=False;self.chat_mirror.reset();rec["chat_generation"]="";rec["remote_chats"]={};rec["portal_chat_id"]=""
                 if not rec.get("enabled"):raise RemoteError("Acesso próprio desativado.")
                 # Rotate locally before discussing remote revocation, preventing
                 # execution of previously issued commands even if server is down.
@@ -601,6 +605,9 @@ class HostedMobile:
                     and rec.get("chat_generation")==rec.get("generation")
                     and not getattr(self.engine,"closing",False)
                     and self.access_verified())
+
+    def _history_allowed(self,rec):
+        return self._chat_allowed(rec) and rec.get("sync_history") is True
 
     def _cancel_remote_chat(self,rec):
         for entry in rec.get("remote_chats",{}).values():
@@ -627,17 +634,20 @@ class HostedMobile:
             elif entry.get("status")=="starting":
                 # Durable receipt reserved before dispatch; never replay after a crash.
                 entry.update(status="interrupted",error="Envio interrompido. Envie novamente se necessário.");changed=True
-            result.append({"request_id":rid,"kind":"chat","status":entry.get("status","failed"),
+            result.append({"request_id":rid,"kind":"chat","chat_id":entry.get("chat_id",""),"status":entry.get("status","failed"),
                            "progress":"Respondendo na IA local…" if entry.get("status")=="running" else "",
                            "result":str(entry.get("result",""))[:3000],"error":str(entry.get("error",""))[:500]})
         if changed:self._write(rec)
         return result
 
-    def _process_chat(self,rec,rid,text):
+    def _process_chat(self,rec,rid,text,selected_chat=None):
         if not self._chat_allowed(rec):
             return {"id":rid,"accepted":False,"message":"Autorize Conversa pelo portal na Central local."}
+        if selected_chat is not None and (not self._history_allowed(rec) or not isinstance(selected_chat,str)
+                or (selected_chat and not RID.fullmatch(selected_chat))):
+            return {"id":rid,"accepted":False,"message":"Autorize a sincronização do histórico nesta Central."}
         records=rec.setdefault("remote_chats",{})
-        if rid in records:return {"id":rid,"accepted":True,"message":"Conversa já registrada."}
+        if rid in records:return {"id":rid,"accepted":True,"message":"Conversa já registrada.","chat_id":records[rid].get("chat_id","")}
         if any(x.get("status") in {"running","starting"} for x in records.values() if isinstance(x,dict)):
             self._chat_snapshot(rec)
             if any(x.get("status") in {"running","starting"} for x in records.values() if isinstance(x,dict)):
@@ -645,10 +655,15 @@ class HostedMobile:
         entry={"status":"starting","generation":rec["generation"],"result":"","error":""}
         records[rid]=entry;rec["remote_chats"]=dict(list(records.items())[-30:]);self._write(rec)
         try:
-            cid=rec.get("portal_chat_id")
-            if not cid:
-                cid=self.engine.chat.create("Portal · Conversa remota")
-                rec["portal_chat_id"]=cid;self._write(rec)
+            cid=selected_chat if selected_chat is not None else rec.get("portal_chat_id")
+            if cid:
+                # The selected local chat must exist on this computer. Never
+                # import a remote message history or resurrect a deleted chat.
+                self.store.get("chat",cid)
+            else:
+                cid=self.engine.chat.create("Nova conversa")
+                if selected_chat is None:rec["portal_chat_id"]=cid
+                self._write(rec)
             entry["chat_id"]=cid
             instant=self.engine.chat.instant(cid,text)
             if instant.get("handled"):
@@ -665,11 +680,11 @@ class HostedMobile:
                                            "consent_key":prep["consent_key"],"approved_providers":providers})
                 entry.update(status="running",job_id=jid)
             self._write(rec)
-            return {"id":rid,"accepted":True,"message":"Conversa registrada na Central."}
+            return {"id":rid,"accepted":True,"message":"Conversa registrada na Central.","chat_id":cid}
         except Exception:
             entry.update(status="failed",error="A IA local não respondeu. Confira a Central neste computador.")
             self._write(rec)
-            return {"id":rid,"accepted":True,"message":"Conversa registrada; a IA local não está pronta."}
+            return {"id":rid,"accepted":True,"message":"Conversa registrada; a IA local não está pronta.","chat_id":entry.get("chat_id","")}
 
     @staticmethod
     def _mixed_jobs(chats,jobs):
@@ -699,20 +714,25 @@ class HostedMobile:
         if account_mode(rec):
             from . import __version__
             chats=self._chat_snapshot(rec)
-            return {"policy":{"mission":enabled and _submit_allowed(policy,"mission"),"computer":enabled and _submit_allowed(policy,"computer"),"chat":self._chat_allowed(rec)},
-                    "client_version":__version__,"jobs":self._mixed_jobs(chats,jobs)}
+            history=self._history_allowed(rec)
+            snapshot={"policy":{"mission":enabled and _submit_allowed(policy,"mission"),"computer":enabled and _submit_allowed(policy,"computer"),"chat":self._chat_allowed(rec),"history":history},
+                      "client_version":__version__,"jobs":self._mixed_jobs(chats,jobs)}
+            if history:snapshot["chat_sync"]=self.chat_mirror.build(self.store,rec["generation"])
+            else:self.chat_mirror.reset()
+            return snapshot
         return {"policy":{"mission":enabled and _submit_allowed(policy,"mission"),
                           "computer":enabled and _submit_allowed(policy,"computer")},"jobs":jobs}
 
     def _process(self,rec,command):
-        if not isinstance(command,dict) or set(command)!={"id","kind","objective","generation"}:
-            return None
+        if not isinstance(command,dict):return None
+        expected={"id","kind","objective","generation"}
+        if set(command)!=expected and not (command.get("kind")=="chat" and set(command)==expected|{"chat_id"}):return None
         rid=command["id"];kind=command["kind"];obj=command["objective"]
         if not isinstance(rid,str) or not RID.fullmatch(rid) or command["generation"]!=rec["generation"]:
             return None
-        if kind not in ("mission","computer","chat") or not isinstance(obj,str) or not 1<=len(obj.strip())<=12000:
+        if kind not in ("mission","computer","chat") or not isinstance(obj,str) or not 1<=len(obj.strip())<=(24000 if kind=="chat" else 12000):
             return {"id":rid,"accepted":False,"message":"Tarefa inválida."}
-        if kind=="chat":return self._process_chat(rec,rid,obj.strip())
+        if kind=="chat":return self._process_chat(rec,rid,obj.strip(),command.get("chat_id") if "chat_id" in command else None)
         if getattr(self.engine,"closing",False) or not _submit_allowed(self.engine.autonomy.status().get("policy",{}),kind):
             return {"id":rid,"accepted":False,"message":"Esta classe de trabalho precisa de autorização na Central local."}
         try:
@@ -744,6 +764,7 @@ class HostedMobile:
                 if not current.get("enabled") or current.get("generation")!=rec["generation"] or self.stop.is_set():return
                 self._account_from_response(rec,answer)
                 self.connected=True;self.last=time.monotonic();self.message="Computador conectado à Conta PatyHub." if account_mode(rec) else "Servidor próprio conectado."
+                if answer.get("ok") is True and self._history_allowed(rec):self.chat_mirror.ack(rec["generation"])
                 command=answer.get("command")
                 if self._required() and not self.access_verified():return
                 if command:

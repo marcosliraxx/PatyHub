@@ -14,7 +14,7 @@ from playwright.sync_api import sync_playwright, expect
 HERE = Path(__file__).resolve().parent
 php = os.environ.get("PHP_BIN", "php")
 pages = {case: subprocess.check_output([php, "-n", str(HERE / "device-selection-fixture.php"), case, "page"], text=True)
-         for case in ("owned", "mission", "offline", "foreign", "missing", "overview",
+         for case in ("owned", "history", "history-foreign", "mission", "offline", "foreign", "missing", "overview",
                       "paused-operation", "devices", "devices-paused", "devices-renamed", "devices-removed",
                       "settings", "account-menu", "overview-panel", "billing", "profile", "support", "devices-empty")}
 assert all("<!doctype html>" in html for html in pages.values())
@@ -31,6 +31,7 @@ with sync_playwright() as pw:
         page.clock.install()
         queries, posts = [], []
         stale, paused, devices_case = [False], [False], ["devices"]
+        history_enabled = [True]
 
         def route(req):
             path = urlparse(req.request.url)
@@ -50,7 +51,10 @@ with sync_playwright() as pw:
                 action = form["action"][0]
                 if action == "device_submit":
                     assert re.fullmatch(r"[a-f0-9]{32}", form["request_id"][0])
-                    assert form["kind"] == ["computer"] and form["objective"] == ["Teste explícito de operação"]
+                    if form["kind"] == ["chat"]:
+                        assert form["chat_id"] == ["c"*32] and form["objective"] == ["Continuar conversa QA"]
+                    else:
+                        assert form["kind"] == ["computer"] and form["objective"] == ["Teste explícito de operação"]
                 elif action == "device_pause":
                     devices_case[0] = "devices-paused"
                 elif action == "device_resume":
@@ -63,7 +67,9 @@ with sync_playwright() as pw:
                     devices_case[0] = "devices-removed"
                 else:
                     raise AssertionError(action)
-            if view in ("devices", "downloads"):
+            if view=="operation" and query.get("chat") and history_enabled[0]:
+                case="history" if query.get("chat")==["c"*32] else "history-foreign"
+            elif view in ("devices", "downloads"):
                 case = devices_case[0]
             elif view in ("billing", "profile", "support"):
                 case = view
@@ -147,6 +153,27 @@ with sync_playwright() as pw:
         expect(page.locator("#neural-objective")).to_have_value("Rascunho não pode sumir")
         expect(page.locator(".connection-dot")).to_have_attribute("aria-label","Nenhum computador selecionado")
 
+        # Synced chat is the actual selected local transcript, not task receipts.
+        stale[0] = False
+        page.goto("http://portal.test/?view=operation&device=101&chat="+"c"*32)
+        expect(page.locator("[data-chat-message]")).to_have_count(2)
+        expect(page.locator("#active-chat")).to_have_value("c"*32)
+        expect(page.locator("#neural-kind")).to_have_value("chat")
+        expect(page.locator(".neural-chat")).to_contain_text("Conversa anterior QA")
+        page.locator("#neural-objective").fill("Continuar conversa QA")
+        page.get_by_role("button",name="Enviar",exact=True).click()
+        assert posts[-1]["chat_id"] == ["c"*32]
+        page.locator("#neural-objective").fill("Rascunho privado")
+        history_enabled[0]=False
+        page.clock.fast_forward(8000)
+        expect(page.locator("[data-chat-message]")).to_have_count(0)
+        expect(page.locator("#neural-objective")).to_have_value("Rascunho privado")
+        expect(page.get_by_role("button",name="Enviar",exact=True)).to_be_disabled()
+        history_enabled[0]=True
+        page.goto("http://portal.test/?view=operation&device=101&chat="+"f"*32)
+        expect(page.locator("[data-chat-message]")).to_have_count(0)
+        expect(page.locator('input[name="action"][value="device_submit"]')).to_have_count(0)
+
         # Re-enter the selected PC, then use unified settings/account drawers.
         stale[0] = False
         page.goto("http://portal.test/?view=operation&device=101")
@@ -224,7 +251,7 @@ with sync_playwright() as pw:
         renamed.get_by_label("Confirmo a remoção desta instalação.").check()
         renamed.get_by_role("button",name="Remover computador").click()
         expect(page.locator("[data-device-card]")).to_have_count(3)
-        assert [post["action"][0] for post in posts] == ["device_submit","device_pause","device_resume","device_rename","device_revoke"]
+        assert [post["action"][0] for post in posts] == ["device_submit","device_submit","device_pause","device_resume","device_rename","device_revoke"]
 
         devices_case[0] = "devices"
         page.goto("http://portal.test/?view=devices&device=101")

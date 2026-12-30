@@ -26,7 +26,7 @@ def command_route(text):
     normalized=normalize(text)
     from .instant_answers import kind as instant_kind
     if instant_kind(normalized):return {"local":True,"route":"instant","objective":normalized}
-    if not normalized or len(normalized)>12000:return {"local":False,"route":"chat"}
+    if not normalized or len(normalized)>12000:return {"local":False,"route":"chat","conversation_only":True}
     plain="".join(ch for ch in unicodedata.normalize("NFD",normalized.lower()) if unicodedata.category(ch)!="Mn")
     # Explicitly conversational, hypothetical or negated instructions are not action requests.
     if re.search(r"\b(?:nao (?:execute|executar|mexa|mexer|abra|crie|faca|salve|envie|rode|altere|pesquise|busque|encontre|ache|localize)|apenas (?:explique|planeje|sugira|me diga)|somente (?:explique|planeje|sugira|me diga)|sem (?:executar|mexer|alterar|criar arquivos))\b",plain):

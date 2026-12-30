@@ -35,7 +35,7 @@
   }
   function card(r){
     const ready=r.state==="ready",disabled=busy()?" disabled":"",repair=r.state==="verification_failed"&&r.can_repair===true;
-    const extra=r.id==="vision"?"Prepara imagens no computador. Analisar uma janela ainda exige tua confirmação e uma IA compatível.":r.id==="faster-whisper"?"Transforma tua fala em texto, sem enviar áudio à internet.":r.id==="kokoro"?"Gera respostas faladas com voz brasileira feminina, sem leitor do navegador.":(Array.isArray(r.models)&&r.models.length?"Modelo disponível: "+r.models.map(m=>typeof m==="string"?m:m?.id||m?.name||"modelo").slice(0,5).join(", "):"Mantém a IA de conversa no teu computador.");
+    const extra=r.id==="vision"?"Prepara imagens no computador. Analisar uma janela ainda exige tua confirmação e uma IA compatível.":r.id==="faster-whisper"?"Transforma tua fala em texto, sem enviar áudio à internet.":r.id==="kokoro"?"Gera respostas faladas com vozes brasileiras Dora, Alex e Santa, sem leitor do navegador.":(Array.isArray(r.models)&&r.models.length?"Modelo disponível: "+r.models.map(m=>typeof m==="string"?m:m?.id||m?.name||"modelo").slice(0,5).join(", "):"Mantém a IA de conversa no teu computador.");
     let action="";
     if(ready)action='';
     else if(repair)action='<button type="button" class="primary compact" data-resource-start="'+h(r.id)+'" data-resource-mode="repair"'+disabled+' title="Repete o teste local. Não baixa nem remove arquivos.">Reparar</button>';

@@ -14,12 +14,17 @@ if(!$drawerView&&$panel==='overview')$drawerView='overview';
 if(!$drawerView&&in_array($panel,['settings','account'],true))$drawerView=$panel;
 $drawerOpen=$drawerView!=='';
 $drawerTitle=['settings'=>'Configurações','account'=>'Minha conta','overview'=>'Visão geral','devices'=>'Computadores','billing'=>'Planos','profile'=>'Perfil','support'=>'Atendimento'][$drawerView]??'';
-$home=portal_view_url('operation',$selectedDeviceId,$mode);
-$settings=portal_view_url('operation',$selectedDeviceId,$mode,'settings');
-$accountUrl=portal_view_url('operation',$selectedDeviceId,$mode,'account');
+$chatSuffix='';if(!empty($selectedDevice['allow_history'])&&$mode!=='mission'){
+    $requested=$_GET['chat']??'';$request=$_GET['request']??'';
+    if(is_string($requested)&&($requested==='new'||preg_match('/^[a-f0-9]{32}$/D',$requested)))$chatSuffix='&chat='.rawurlencode($requested);
+    elseif(is_string($request)&&preg_match('/^[a-f0-9]{32}$/D',$request))$chatSuffix='&request='.$request;
+}
+$home=portal_view_url('operation',$selectedDeviceId,$mode).$chatSuffix;
+$settings=portal_view_url('operation',$selectedDeviceId,$mode,'settings').$chatSuffix;
+$accountUrl=portal_view_url('operation',$selectedDeviceId,$mode,'account').$chatSuffix;
 $contextView=$view==='downloads'?'devices':$view;
 $visiblePanel=$drawerView==='overview'?'overview':(in_array($drawerView,['settings','account'],true)?$drawerView:'');
-$refreshUrl=portal_view_url($contextView,$selectedDeviceId,$mode,$visiblePanel);
+$refreshUrl=portal_view_url($contextView,$selectedDeviceId,$mode,$visiblePanel).$chatSuffix;
 ?>
 <div class="client-shell neural-shell<?=$drawerOpen?' drawer-open':''?>" id="portal-shell" data-active-device="<?=e($selectedDeviceId)?>">
 <header class="neural-topbar" <?=$drawerOpen?'inert':''?>>
@@ -33,7 +38,7 @@ $refreshUrl=portal_view_url($contextView,$selectedDeviceId,$mode,$visiblePanel);
     <a class="neural-iconbutton" href="<?=e($settings)?>" title="Configurações e ferramentas" aria-label="Configurações e ferramentas"><?=portal_icon('settings')?></a>
     
     <a class="neural-iconbutton" href="<?=e($refreshUrl)?>" title="Atualizar" aria-label="Atualizar"><?=portal_icon('refresh')?></a>
-    <?php if(entitlement($u)):?><a class="neural-iconbutton" href="<?=e(portal_view_url('operation',$selectedDeviceId,'mission'))?>#nova-tarefa" title="Nova missão" aria-label="Nova missão"><?=portal_icon('plus')?></a><?php endif?>
+    <?php if(entitlement($u)):?><a class="neural-iconbutton" href="<?=e(portal_view_url('operation',$selectedDeviceId,!empty($selectedDevice['allow_history'])?'':'mission').(!empty($selectedDevice['allow_history'])?'&chat=new':''))?>#nova-tarefa" title="<?=!empty($selectedDevice['allow_history'])?'Nova conversa':'Nova missão'?>" aria-label="<?=!empty($selectedDevice['allow_history'])?'Nova conversa':'Nova missão'?>"><?=portal_icon('plus')?></a><?php endif?>
     <a class="neural-user-button" href="<?=e($accountUrl)?>" aria-label="Menu do usuário" title="Menu do usuário"><?=avatar_markup($u,'header-avatar')?></a>
   </div>
 </header>

@@ -23,7 +23,9 @@ PREFERRED_MODEL = "qwen3.5:2b"
 DOWNLOAD_MODEL = PREFERRED_MODEL
 AUTO_MODELS = (PREFERRED_MODEL, MODEL)
 LOCAL_CONTEXT = 2048
-LOCAL_MAX_REPLY = 192
+LOCAL_MAX_REPLY = 2048
+LOCAL_MAX_TEXT = 64000
+LOCAL_MAX_CONTEXT_BYTES = 32000
 LOCAL_KEEP_ALIVE = "90s"
 LOCAL_SETTINGS_KIND = "assistant_local_model"
 LOCAL_SETTINGS_ID = "chat-choice"
@@ -134,7 +136,37 @@ def set_local_choice(store, model):
     except StoreError:store.create(LOCAL_SETTINGS_KIND,{"id":LOCAL_SETTINGS_ID,"model":model})
 
 
-def native_chat(model, messages, cancel, deadline, *, test=False, gate=lambda:None, voice=False, on_partial=None):
+def native_chat(model,messages,cancel,deadline,*,test=False,gate=lambda:None,voice=False,on_partial=None):
+    """Receive a complete reply when possible; continue local length-limited turns.
+    Never silently label a model's token exhaustion as a complete answer."""
+    from .providers import ProviderError
+    parts=[]
+    original=messages[-1] if isinstance(messages,list) and messages else None
+    for n in range(4):
+        def emit(content):
+            if callable(on_partial):on_partial(content)
+        result,reason=_native_chat_segment(model,messages,cancel,deadline,test=test,gate=gate,voice=voice,on_partial=emit)
+        parts.append(result)
+        full="".join(parts)
+        if reason!="length":return full.strip()
+        if test or n==3 or len(full)>=LOCAL_MAX_TEXT or deadline-time.monotonic()<15:
+            raise ProviderError("O modelo atingiu seu limite. O texto recebido foi preservado; peça para continuar.",kind="tokens")
+        # Preserve the exact current question; include only the prior response
+        # tail needed for continuation. No cloud fallback or extra user message.
+        initial=messages[0] if messages and messages[0]["role"]=="system" else None
+        continuation="Continue exatamente de onde parou a resposta anterior, sem repetir o que já escreveu. Conclua o pedido original."
+        current=[initial] if initial else []
+        current.append(original)
+        remaining=max(0,LOCAL_MAX_CONTEXT_BYTES-sum(len(m["content"].encode("utf-8")) for m in current)-len(continuation.encode("utf-8"))-100)
+        tail=full.encode("utf-8")[-min(remaining,8000):].decode("utf-8","ignore") if remaining else ""
+        if not tail.strip():raise ProviderError("O contexto do modelo está cheio. O conteúdo recebido foi preservado; peça para continuar.",kind="tokens")
+        current.extend([{"role":"assistant","content":tail},{"role":"user","content":continuation}])
+        messages=current
+        if full and not full[-1].isspace():
+            parts.append("\n")
+            if callable(on_partial):on_partial("\n")
+
+def _native_chat_segment(model, messages, cancel, deadline, *, test=False, gate=lambda:None, voice=False, on_partial=None):
     """Bounded native Ollama conversation, only on the fixed IPv4 loopback.
     
     No compatibility proxy, token, external fallback, model pull, arbitrary
@@ -158,7 +190,7 @@ def native_chat(model, messages, cancel, deadline, *, test=False, gate=lambda:No
     if model not in AUTO_MODELS or not isinstance(messages,list) or not messages or len(messages)>10 or any(
         not isinstance(m,dict) or set(m)!={"role","content"} or m["role"] not in {"system","user","assistant"} or
         not isinstance(m["content"],str) or not m["content"].strip() for m in messages
-    ) or messages[-1]["role"]!="user" or sum(len(m["content"].encode("utf-8")) for m in messages)>3800:
+    ) or messages[-1]["role"]!="user" or sum(len(m["content"].encode("utf-8")) for m in messages)>LOCAL_MAX_CONTEXT_BYTES:
         raise ProviderError("Contexto local inválido. Diminua o texto ou inicie outra conversa.")
     checked()
     try:available={row["id"] for row in auto_candidates(installed_models())}
@@ -169,15 +201,19 @@ def native_chat(model, messages, cancel, deadline, *, test=False, gate=lambda:No
         raise ProviderError("O modelo local selecionado não está mais instalado ou não é compatível.",kind="configuration")
     checked()
     size=len(messages[-1]["content"].encode("utf-8"))
-    tokens=24 if test else (min(LOCAL_MAX_REPLY,112) if voice else (96 if size<=160 else LOCAL_MAX_REPLY))
+    total=sum(len(m["content"].encode("utf-8")) for m in messages)
+    # Small turns retain a small context cache; larger prompts expand the
+    # context. Text generation may stop naturally before the output ceiling.
+    ctx=2048 if test else (4096 if total<=4000 else 8192 if total<=12000 else 16384 if total<=24000 else 32768)
+    tokens=24 if test else LOCAL_MAX_REPLY
     body={"model":model,"messages":messages,"stream":True,"keep_alive":"3m" if voice else LOCAL_KEEP_ALIVE,
-          "options":{"num_ctx":LOCAL_CONTEXT,"num_predict":tokens,"temperature":0.2,"top_p":0.85,"repeat_penalty":1.1}}
+          "options":{"num_ctx":ctx,"num_predict":tokens,"temperature":0.2,"top_p":0.85,"repeat_penalty":1.1}}
     if model==PREFERRED_MODEL:
         # Only the exact known thinking-capable model receives this field.
         body["think"]=False
     import socket
     from urllib.error import URLError,HTTPError
-    text=[];received=0;finished=False;characters=0
+    text=[];received=0;finished=False;characters=0;reason=None
     try:
         timeout=max(1,min(75,deadline-time.monotonic()))
         with _open("/api/chat",data=body,timeout=timeout) as response:
@@ -186,7 +222,7 @@ def native_chat(model, messages, cancel, deadline, *, test=False, gate=lambda:No
                 line=response.readline(65537)
                 if not line:break
                 received+=len(line)
-                if len(line)>65536 or received>262144:
+                if len(line)>65536 or received>8*1024*1024:
                     raise ProviderError("Resposta local excedeu o limite.",kind="model_response")
                 try:row=json.loads(line)
                 except (ValueError,TypeError):
@@ -201,12 +237,12 @@ def native_chat(model, messages, cancel, deadline, *, test=False, gate=lambda:No
                     raise ProviderError("Resposta local inválida.",kind="model_response")
                 # Do not expose reasoning traces as the answer.
                 characters+=len(content)
-                if characters>12000:raise ProviderError("Resposta local excedeu o limite.",kind="model_response")
+                if characters>LOCAL_MAX_TEXT:raise ProviderError("Resposta local excedeu o limite.",kind="model_response")
                 text.append(content)
                 checked(False)
                 if content and callable(on_partial):on_partial(content)
                 if row.get("done") is True:
-                    finished=True;break
+                    finished=True;reason=row.get("done_reason");break
     except HTTPError as e:
         checked()
         raise ProviderError(f"Ollama local não aceitou a solicitação (HTTP {e.code}).",kind="request") from None
@@ -217,10 +253,10 @@ def native_chat(model, messages, cancel, deadline, *, test=False, gate=lambda:No
         checked()
         raise ProviderError("Ollama local indisponível. Confira se está aberto.",kind="transport") from None
     checked()
-    result="".join(text).strip()
-    if not finished or not result:
+    result="".join(text)
+    if not finished or not result.strip():
         raise ProviderError("O modelo local não entregou uma resposta de texto. Tente novamente.",kind="model_response")
-    return result
+    return result,reason
 
 
 def check_disk():

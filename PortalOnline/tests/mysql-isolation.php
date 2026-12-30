@@ -9,7 +9,7 @@ $dir=$src.'/qa-'.bin2hex(random_bytes(6));if(!mkdir($dir,0700))throw new Runtime
 $prefix='phqa_'.bin2hex(random_bytes(4)).'_';
 function check(bool $ok,string $name):void {if(!$ok)throw new RuntimeException('FALHA: '.$name);echo "PASS: $name\n";}
 function rejected(callable $cb,string $name):void {try{$cb();}catch(DomainException){check(true,$name);return;}throw new RuntimeException('FALHA: '.$name);}
-$files=['portal.php','portal-schema.php','account-schema.php','account-devices.php','device-auth.php'];
+$files=['portal.php','portal-schema.php','account-schema.php','account-devices.php','chat-sync.php','device-auth.php'];
 try{
  foreach($files as $file){
   $raw=file_get_contents($src.'/'.$file);
@@ -101,6 +101,6 @@ try{
  check((int)q('SELECT COUNT(*) FROM '.$t('device_jobs').' j JOIN '.$t('devices').' d ON d.id=j.device_id WHERE d.user_id=?',[$id['a']])->fetchColumn()===1,'histórico específico por conta');
  echo "QA MYSQL CONCLUÍDO.\n";
 }finally{
- if(function_exists('db'))foreach(['device_authorizations','device_jobs','activation_codes','devices','tickets','requests','limits','users','plans','install'] as $name){try{db()->exec('DROP TABLE IF EXISTS '.$prefix.$name);}catch(Throwable){}}
+ if(function_exists('db'))foreach(['device_chat_messages','device_chats','device_authorizations','device_jobs','activation_codes','devices','tickets','requests','limits','users','plans','install'] as $name){try{db()->exec('DROP TABLE IF EXISTS '.$prefix.$name);}catch(Throwable){}}
  foreach(array_merge($files,['portal-config.php'])as $name)@unlink($dir.'/'.$name);@rmdir($dir);
 }

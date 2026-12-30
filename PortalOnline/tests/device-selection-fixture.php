@@ -2,7 +2,8 @@
 declare(strict_types=1);
 // Render operation/overview under an owned, foreign, unselected or offline ID.
 $case=$argv[1]??'owned';$view=in_array($case,['overview','overview-panel'],true)?'account':(str_starts_with($case,'devices')?'devices':(in_array($case,['downloads','billing','profile','support'],true)?$case:'operation'));$mode=$case==='mission'?'mission':'';
-$requested=['chat'=>101,'owned'=>101,'mission'=>101,'overview'=>101,'offline'=>102,'computer'=>103,'paused-operation'=>101,'devices'=>101,'devices-paused'=>101,'devices-filtered'=>101,'devices-renamed'=>101,'devices-removed'=>101,'downloads'=>101,'settings'=>101,'account-menu'=>101,'overview-panel'=>101,'billing'=>101,'profile'=>101,'support'=>101,'foreign'=>999,'missing'=>null,'revoked'=>104,'malformed'=>['101']][$case]??null;
+$requested=['history'=>101,'history-foreign'=>101,'chat'=>101,'owned'=>101,'mission'=>101,'overview'=>101,'offline'=>102,'computer'=>103,'paused-operation'=>101,'devices'=>101,'devices-paused'=>101,'devices-filtered'=>101,'devices-renamed'=>101,'devices-removed'=>101,'downloads'=>101,'settings'=>101,'account-menu'=>101,'overview-panel'=>101,'billing'=>101,'profile'=>101,'support'=>101,'foreign'=>999,'missing'=>null,'revoked'=>104,'malformed'=>['101']][$case]??null;
+$cid=str_repeat('c',32);if($case==='history')$_GET['chat']=$cid;if($case==='history-foreign')$_GET['chat']=str_repeat('f',32);
 $u=['role'=>'client','id'=>55,'name'=>'Cliente QA','email'=>'qa@example.invalid','plan_id'=>1];
 $_GET['device']=$requested;$_SESSION=['activation_code'=>str_repeat('x',43)];
 if($case==='settings')$_GET['panel']='settings';if($case==='account-menu')$_GET['panel']='account';if($case==='overview-panel')$_GET['panel']='overview';
@@ -25,21 +26,23 @@ function q(string $sql,array $p=[]):object{
   elseif(str_contains($sql,'FROM ph_devices WHERE user_id=? AND revoked=0')){
     if($p!==[55])throw new RuntimeException('Seleção fora do usuário.');
     $base=['active'=>1,'revoked'=>0,'paused'=>0,'last_seen'=>time(),'allow_mission'=>1,'allow_computer'=>1,'allow_chat'=>0,'client_version'=>''];
-    $rows=[['id'=>101,'name'=>$case==='devices-renamed'?'Mesa Nova':'PC próprio & A','paused'=>in_array($case,['devices-paused','paused-operation'],true)?1:0,'allow_chat'=>$case==='chat'?1:0,'client_version'=>$case==='chat'?'v4.0.12':'']+$base,['id'=>102,'name'=>'PC offline','active'=>0]+$base,['id'=>103,'name'=>'PC somente operação','allow_mission'=>0]+$base,['id'=>105,'name'=>'Máquina pausada','paused'=>1]+$base];
+    $rows=[['id'=>101,'name'=>$case==='devices-renamed'?'Mesa Nova':'PC próprio & A','paused'=>in_array($case,['devices-paused','paused-operation'],true)?1:0,'allow_chat'=>in_array($case,['chat','history','history-foreign'])?1:0,'allow_history'=>str_starts_with($case,'history')?1:0,'client_version'=>$case==='chat'?'v4.0.12':'']+$base,['id'=>102,'name'=>'PC offline','active'=>0]+$base,['id'=>103,'name'=>'PC somente operação','allow_mission'=>0]+$base,['id'=>105,'name'=>'Máquina pausada','paused'=>1]+$base];
     if($case==='devices-empty')$rows=[];
     if($case==='devices-removed')$rows=array_values(array_filter($rows,fn($d)=>$d['id']!==101));
+  }elseif(str_contains($sql,'FROM ph_device_chats c')){if($p!==[55,101])throw new RuntimeException('Histórico de outro usuário.');$rows=[['chat_id'=>str_repeat('c',32),'title'=>'Conversa QA','updated_at'=>'2026-12-30T03:00:00+00:00','status'=>'idle','total'=>2]];
+  }elseif(str_contains($sql,'FROM ph_device_chat_messages m')){if($p[0]!==55||$p[1]!==101||$p[2]!==str_repeat('c',32))throw new RuntimeException('Histórico de outro dispositivo.');$rows=str_contains($sql,'COUNT(*)')?[[2]]:[['position'=>1,'id'=>str_repeat('f',32),'role'=>'assistant','text'=>'Resposta local <script>teste</script>','time'=>'2026-12-30T03:00:00+00:00','provider'=>'Ollama','model'=>'qa'],['position'=>0,'id'=>str_repeat('e',32),'role'=>'user','text'=>'Conversa anterior QA','time'=>'2026-12-30T03:00:00+00:00','provider'=>'','model'=>'']];
   }elseif(str_contains($sql,'FROM ph_device_jobs')){
     if($p!==[55,101]&&$p!==[55,102]&&$p!==[55,103])throw new RuntimeException('Histórico consultado fora do destino selecionado.');
     if(!str_contains($sql,'WHERE d.user_id=? AND d.id=? AND d.revoked=0'))throw new RuntimeException('Histórico sem isolamento.');
     if(str_contains($sql,'COUNT(*)'))$rows=[['total'=>1,'waiting'=>1,'accepted'=>0]];
     else $rows=[['id'=>str_repeat('d',32),'kind'=>$case==='chat'?'chat':'mission','objective'=>'QA objetivo permitido','delivery'=>'pending','created'=>time(),'message'=>'','job_status'=>'','progress'=>'','result'=>$case==='chat'?'Resposta de teste':'','error'=>'','device_id'=>$p[1],'device'=>'PC próprio & A']];
   }else throw new RuntimeException('Consulta inesperada '.$sql);
-  return new class($rows) {function __construct(private array $rows){}function fetch():array{return $this->rows[0];}function fetchAll():array{return $this->rows;}};
+  return new class($rows) {function __construct(private array $rows){}function fetch():array{return $this->rows[0];}function fetchAll():array{return $this->rows;}function fetchColumn():mixed{return $this->rows[0][0]??false;}};
 }
 $index=file_get_contents(dirname(__DIR__).'/public/index.php');$a=strpos($index,'function field(');$b=strpos($index,'$internal=',$a);eval(substr($index,$a,$b-$a));
 $deviceContext=portal_devices_context($u,$requested);$selectedDeviceId=$deviceContext['id'];
 ob_start();require dirname(__DIR__).'/storage/customer-view.php';$html=ob_get_clean();
-$expected=['chat'=>101,'owned'=>101,'mission'=>101,'overview'=>101,'offline'=>102,'computer'=>103,'paused-operation'=>101,'devices'=>101,'devices-paused'=>101,'devices-filtered'=>101,'devices-renamed'=>101,'downloads'=>101,'settings'=>101,'account-menu'=>101,'overview-panel'=>101,'billing'=>101,'profile'=>101,'support'=>101][$case]??0;
+$expected=['history'=>101,'history-foreign'=>101,'chat'=>101,'owned'=>101,'mission'=>101,'overview'=>101,'offline'=>102,'computer'=>103,'paused-operation'=>101,'devices'=>101,'devices-paused'=>101,'devices-filtered'=>101,'devices-renamed'=>101,'downloads'=>101,'settings'=>101,'account-menu'=>101,'overview-panel'=>101,'billing'=>101,'profile'=>101,'support'=>101][$case]??0;
 if($selectedDeviceId!==$expected)throw new RuntimeException('Destino incorreto');
 if(in_array($view,['devices','downloads'],true)){
  if(substr_count($html,'class="computer-toolbar"')!==1||substr_count($html,'class="btn primary computer-download"')!==1||!str_contains($html,'https://github.com/marcosliraxx/PatyHub/archive/refs/heads/homologacao-3.zip')||str_contains($html,'device_code')||isset($_SESSION['activation_code']))throw new RuntimeException('Página única/Download incorretos ou código legado exibido');
@@ -61,12 +64,14 @@ if(in_array($view,['devices','downloads'],true)){
  if(!str_contains($html,'Selecione um computador')||str_contains($html,'device_submit')||str_contains($html,'QA objetivo permitido'))throw new RuntimeException('Sem seleção não pode enviar nem ver histórico.');
 }elseif(in_array($case,['overview','overview-panel'],true)){
  if(!str_contains($html,'PC próprio &amp; A')||!str_contains($html,'QA objetivo permitido'))throw new RuntimeException('Painel selecionado incompleto.');
+}elseif($case==='history-foreign'){if(str_contains($html,'device_submit')||str_contains($html,'Conversa anterior QA'))throw new RuntimeException('Conversa de outro dispositivo não selecionável.');
 }elseif($case==='paused-operation'){
  if(str_contains($html,'device_submit')||!str_contains($html,'Acesso remoto pausado'))throw new RuntimeException('Pausa deve impedir composição de tarefa.');
 }elseif($case==='offline'){
  if(str_contains($html,'device_submit')||!str_contains($html,'Computador offline'))throw new RuntimeException('Offline deve impedir composição de tarefa.');
 }else{
  if(!str_contains($html,'name="device" value="'.$expected.'"')||!str_contains($html,'name="csrf" value="qa-token"')||!str_contains($html,'device_submit'))throw new RuntimeException('Destino/CSRF não definidos na tarefa.');
+ if($case==='history'&&(!str_contains($html,'name="chat_id" value="'.str_repeat('c',32).'"')||!str_contains($html,'Resposta local &lt;script&gt;')||!str_contains($html,'2 de 2 mensagens sincronizadas')))throw new RuntimeException('Histórico real ou destino ausente');
  if($case==='chat'&&(!str_contains($html,'<option value="chat">')||!str_contains($html,'Resposta de teste')))throw new RuntimeException('Conversa real ausente');
  if($case==='mission'&&(!str_contains($html,'name="kind" value="mission"')||str_contains($html,'<option value="computer">')))throw new RuntimeException('Modo Missões deve ser restrito.');
  if($case==='computer'&&(str_contains($html,'<option value="mission">')||!str_contains($html,'<option value="computer">')))throw new RuntimeException('Modo não autorizado apareceu.');
