@@ -12,6 +12,44 @@ class AccountTests(unittest.TestCase):
     enable=fixtures.HostedTests.enable
     def enable_account(self, code="A"*43, **extra):
         return self.mobile.configure({"action":"enable","mode":"account","confirmed":True,"setup_key":code,"device_name":"Escritório",**extra})
+    def test_account_identity_verified_only_after_authenticated_response(self):
+        identity={"name":"Cliente Teste","email":"test@example.org"}
+        def request(url,data):
+            self.calls.append((url,data))
+            return {"ok":True,"account":identity} if data["action"] in ("activate","poll") else {"ok":True}
+        self.mobile.request=request
+        state=self.enable_account()
+        self.assertTrue(state["account_verified"])
+        self.assertEqual(state["account"],identity)
+        self.assertNotIn("test@example.org",{k:v for k,v in self.mobile._record().items() if k!="sealed_account"}.values())
+        self.mobile.request=lambda *a: (_ for _ in ()).throw(RemoteError("HTTP 406"))
+        self.mobile.tick()
+        state=self.mobile.settings()
+        self.assertFalse(state["account_verified"])
+        self.assertFalse(state["connected"])
+        self.assertEqual(state["account"],identity)
+    def test_enrollment_only_does_not_claim_identity(self):
+        def request(url,data):
+            if data["action"]=="activate":raise RemoteError("HTTP 406")
+            return {"ok":True,"account":{"name":"Fake","email":"f@example.org"}}
+        self.mobile.request=request
+        with self.assertRaises(RemoteError):self.enable_account()
+        state=self.mobile.settings()
+        self.assertFalse(state["account_verified"])
+        self.assertFalse(state["connected"])
+        self.assertIsNone(state["account"])
+    def test_missing_identity_cannot_claim_account_login(self):
+        state=self.enable_account()
+        self.assertTrue(state["connected"])
+        self.assertFalse(state["account_verified"])
+        self.assertIsNone(state["account"])
+    def test_account_identity_removed_on_disconnect(self):
+        self.mobile.request=lambda *a: {"ok":True,"account":{"name":"Cliente","email":"x@example.org"}}
+        self.enable_account()
+        self.assertTrue(self.mobile.settings()["account_verified"])
+        state=self.mobile.configure({"action":"disable"})
+        self.assertIsNone(state["account"])
+        self.assertFalse(state["account_verified"])
     def test_account_uses_fixed_endpoint_and_no_pair(self):
         state=self.enable_account()
         self.assertEqual(state["mode"],"account");self.assertTrue(state["connected"])

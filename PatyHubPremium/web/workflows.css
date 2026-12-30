@@ -1,32 +1,49 @@
-/* Local enterprise workbench: scoped so the main PatyHub layout is unchanged. */
-#patyAutonomyDialog{width:min(1000px,calc(100vw - 28px));max-height:calc(100dvh - 26px)}
-#patyAutonomyDialog .modal-inner{max-height:calc(100dvh - 26px)}
-#patyAutonomyDialog .modal-body{display:grid;gap:16px}
-#patyAutonomyDialog .workflow-tabs{display:flex;gap:6px;border-bottom:1px solid var(--line);padding-bottom:5px;overflow:auto}
-#patyAutonomyDialog .workflow-tab{padding:9px 13px;border:1px solid transparent;background:transparent;color:var(--muted);border-radius:8px;white-space:nowrap;font-weight:600}
-#patyAutonomyDialog .workflow-tab[aria-selected="true"]{background:#1b3440;border-color:#365467;color:#d7f6f7}
-#patyAutonomyDialog .workflow-page{display:grid;gap:16px;min-width:0}
-#patyAutonomyDialog [hidden]{display:none!important}
-#patyAutonomyDialog .workflow-metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
-#patyAutonomyDialog .workflow-metric{display:flex;flex-direction:column;padding:14px;gap:6px;background:var(--panel,#1a2231);border:1px solid var(--line);border-radius:10px;min-width:0}
-#patyAutonomyDialog .workflow-metric strong{font-size:26px;line-height:1.1;font-variant-numeric:tabular-nums}
-#patyAutonomyDialog .workflow-metric small{font-size:11px}
-#patyAutonomyDialog .workflow-policy{grid-column:1/-1;display:flex;justify-content:space-between;align-items:center;gap:12px;background:#15232b;border:1px solid #35474d;padding:10px 12px;border-radius:9px}
-#patyAutonomyDialog .workflow-compose,#patyAutonomyDialog .workflow-job{display:grid;gap:10px;padding:15px;border:1px solid var(--line);border-radius:11px;background:var(--panel,#1a2231);min-width:0;overflow-wrap:anywhere}
-#patyAutonomyDialog .workflow-row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;min-width:0}
-#patyAutonomyDialog .workflow-filter{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr) minmax(0,1fr);gap:10px}
-#patyAutonomyDialog input,#patyAutonomyDialog select,#patyAutonomyDialog textarea{max-width:100%;min-width:0}
-#patyAutonomyDialog .workflow-job-list,#patyAutonomyDialog .workflow-template-list,#patyAutonomyDialog .workflow-run-list,#patyAutonomyDialog .workflow-step-list{display:grid;gap:9px}
-#patyAutonomyDialog .workflow-job-head,#patyAutonomyDialog .workflow-template-head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}
-#patyAutonomyDialog .workflow-job-head h3{min-width:0;overflow-wrap:anywhere;font-size:15px}
-#patyAutonomyDialog .workflow-status{display:inline-block;white-space:nowrap;font-size:11px;padding:5px 8px;border-radius:20px;border:1px solid #4d5363;background:#202a38}
-#patyAutonomyDialog .workflow-status[data-state=success]{color:#a9e8c1;border-color:#41735d;background:#19352c}
-#patyAutonomyDialog .workflow-status[data-state=running],#patyAutonomyDialog .workflow-status[data-state=dispatching]{color:#8de7f6;border-color:#366779;background:#18313d}
-#patyAutonomyDialog .workflow-status[data-state=failed],#patyAutonomyDialog .workflow-status[data-state=review],#patyAutonomyDialog .workflow-status[data-state=blocked]{color:#ffca92;border-color:#946c46;background:#412f24}
-#patyAutonomyDialog .workflow-tag{color:#8dd3dc;font-size:12px}
-#patyAutonomyDialog .workflow-step{display:grid;gap:8px;padding:12px;border:1px solid var(--line);border-radius:9px}
-#patyAutonomyDialog .workflow-controls{display:flex;flex-wrap:wrap;gap:8px}
-#patyAutonomyDialog .workflow-config{display:grid;gap:12px}
-#patyAutonomyDialog .workflow-config ul,#patyAutonomyDialog .workflow-compose ol{padding-left:24px}
-#patyAutonomyDialog progress{width:100%;accent-color:#79cad6}
-@media(max-width:650px){#patyAutonomyDialog .workflow-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}#patyAutonomyDialog .workflow-row,#patyAutonomyDialog .workflow-filter{grid-template-columns:minmax(0,1fr)}#patyAutonomyDialog .workflow-job-head{flex-wrap:wrap}}
+/* Autonomy is a native page in the light corporate shell, not a dialog.
+   Only #content scrolls; no viewport-locked heights or overlay/backdrop. */
+#patyAutonomyPage{width:100%;max-width:1380px;min-width:0;margin-inline:auto;color:var(--text)}
+#patyAutonomyPage .section-heading{margin-bottom:18px}
+#patyAutonomyPage .section-heading p{max-width:720px}
+#patyAutonomyPage .workflow-content{display:grid;gap:16px;min-width:0}
+#patyAutonomyPage .workflow-tabs{margin:0;flex-wrap:wrap}
+#patyAutonomyPage .workflow-tab{white-space:normal}
+#patyAutonomyPage .workflow-page{display:grid;gap:16px;min-width:0}
+#patyAutonomyPage [hidden]{display:none!important}
+#patyAutonomyPage .workflow-metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;min-width:0}
+#patyAutonomyPage .workflow-metric{display:flex;flex-direction:column;padding:15px;gap:6px;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);min-width:0}
+#patyAutonomyPage .workflow-metric strong{font-size:26px;font-weight:700;line-height:1.1;font-variant-numeric:tabular-nums}
+#patyAutonomyPage .workflow-metric small{font-size:11px}
+#patyAutonomyPage .workflow-policy{grid-column:1/-1;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;background:var(--accentbg);border:1px solid var(--line);padding:10px 12px;border-radius:var(--radius)}
+#patyAutonomyPage .workflow-policy>div{flex:1 1 220px;min-width:0;overflow-wrap:anywhere}
+#patyAutonomyPage .workflow-queue-grid{display:grid;grid-template-columns:minmax(0,.9fr) minmax(0,1.3fr);align-items:start;gap:16px;min-width:0}
+#patyAutonomyPage .workflow-compose,#patyAutonomyPage .workflow-list-panel,#patyAutonomyPage .workflow-job{display:grid;gap:12px;min-width:0;overflow-wrap:anywhere}
+#patyAutonomyPage .workflow-compose>.primary,#patyAutonomyPage .workflow-step>.secondary{justify-self:start}
+#patyAutonomyPage .workflow-job{padding:14px;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius)}
+#patyAutonomyPage .workflow-row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;min-width:0}
+#patyAutonomyPage .workflow-queue-grid .workflow-row{grid-template-columns:minmax(0,1fr)}
+#patyAutonomyPage .workflow-filter{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px;min-width:0}
+#patyAutonomyPage .workflow-filter input{grid-column:1/-1}
+#patyAutonomyPage .field{min-width:0;margin:0}
+#patyAutonomyPage input:not([type=checkbox]),#patyAutonomyPage select,#patyAutonomyPage textarea{width:100%;max-width:100%;min-width:0;color:var(--text);background:var(--panel);border-color:var(--line)}
+#patyAutonomyPage input[type=checkbox]{width:16px;height:16px;accent-color:var(--accent);flex:0 0 auto}
+#patyAutonomyPage textarea{min-height:92px;resize:vertical}
+#patyAutonomyPage .workflow-job-list,#patyAutonomyPage .workflow-template-list,#patyAutonomyPage .workflow-run-list,#patyAutonomyPage .workflow-step-list{display:grid;gap:10px;min-width:0}
+#patyAutonomyPage .workflow-job-head,#patyAutonomyPage .workflow-template-head{display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:12px}
+#patyAutonomyPage .workflow-job-head h3{min-width:0;overflow-wrap:anywhere;font-size:15px;flex:1 1 180px}
+#patyAutonomyPage .workflow-status{display:inline-block;font-size:11px;padding:4px 8px;border-radius:20px;border:1px solid var(--line);background:var(--panel2);color:var(--text);font-weight:600;max-width:100%;overflow-wrap:anywhere}
+#patyAutonomyPage .workflow-status[data-state=success]{color:var(--ok);border-color:#b7d9c9;background:#e7f4ed}
+#patyAutonomyPage .workflow-status[data-state=running],#patyAutonomyPage .workflow-status[data-state=dispatching]{color:var(--accent);border-color:#b4d6dc;background:var(--accentbg)}
+#patyAutonomyPage .workflow-status[data-state=failed],#patyAutonomyPage .workflow-status[data-state=review],#patyAutonomyPage .workflow-status[data-state=blocked]{color:var(--warn);border-color:#e8cfaa;background:#fff5e6}
+#patyAutonomyPage .workflow-tag{color:var(--accent);font-size:12px}
+#patyAutonomyPage .workflow-step{display:grid;gap:10px;padding:12px;border:1px solid var(--line);border-radius:var(--radius);min-width:0}
+#patyAutonomyPage .workflow-controls,#patyAutonomyPage .buttonset{display:flex;flex-wrap:wrap;gap:8px;min-width:0}
+#patyAutonomyPage button{max-width:100%}
+#patyAutonomyPage .workflow-config{display:grid;gap:12px;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:20px;min-width:0;overflow-wrap:anywhere;justify-items:start}
+#patyAutonomyPage .workflow-config .workflow-check{display:flex;align-items:center;gap:9px;flex-wrap:wrap;text-align:left;font-size:13px}
+#patyAutonomyPage .workflow-config ul,#patyAutonomyPage .workflow-compose ol{padding-left:24px;max-width:100%;overflow-wrap:anywhere}
+#patyAutonomyPage .workflow-config hr{border:0;border-top:1px solid var(--line);width:100%}
+#patyAutonomyPage .workflow-config button{white-space:normal}
+#patyAutonomyPage progress{width:100%;max-width:100%;accent-color:var(--accent)}
+#patyAutonomyPage details,#patyAutonomyPage details p{min-width:0;overflow-wrap:anywhere}
+@media(max-width:1240px){#patyAutonomyPage .workflow-queue-grid{grid-template-columns:minmax(0,1fr)}#patyAutonomyPage .workflow-filter{grid-template-columns:minmax(0,1.4fr) minmax(0,1fr) minmax(0,1fr)}#patyAutonomyPage .workflow-filter input{grid-column:auto}}
+@media(max-width:850px){#patyAutonomyPage .workflow-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:650px){#patyAutonomyPage .workflow-row,#patyAutonomyPage .workflow-filter{grid-template-columns:minmax(0,1fr)}#patyAutonomyPage .workflow-job-head h3{flex-basis:100%}#patyAutonomyPage .workflow-policy{align-items:flex-start}#patyAutonomyPage .workflow-config{padding:15px}#patyAutonomyPage .workflow-tabs{gap:0}}

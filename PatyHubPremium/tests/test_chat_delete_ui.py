@@ -65,7 +65,7 @@ class DeleteChatTest(unittest.TestCase):
         self.assertIn('case "nav-group":toggleNavGroup(id)',js)
         self.assertIn('data-action="chat-delete"',js)
         self.assertIn('confirm("Excluir conversa?"',js)
-        self.assertIn('location.assign("/security")',js)
+        self.assertIn('await window.PatyRemoteSettings.localSecurity()',js)
         self.assertIn('html,body{height:100%;overflow:hidden}',css)
         self.assertIn('height:100dvh;min-height:0;overflow:hidden',css)
         self.assertIn('.chat-view #content{display:flex',css)

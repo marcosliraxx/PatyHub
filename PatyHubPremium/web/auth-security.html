@@ -5,18 +5,18 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="color-scheme" content="light">
   <meta name="paty-token" content="__PATY_TOKEN__">
-  <title>Login e segurança · PatyHub Premium</title>
+  <title>Login e segurança · __PATY_BRAND_NAME__</title>
   <link rel="stylesheet" href="/auth.css">
   <script defer src="/auth-security.js"></script>
 </head>
 <body>
   <main class="shell">
-    <header class="brand"><div class="mark" aria-hidden="true">PH</div><div><h1>Login e segurança</h1><p>PatyHub Premium · Central local</p></div><a class="button" href="/">Voltar</a></header>
+    <header class="brand"><img class="mark" src="/brand/logo.png" alt=""><div><h1>Login e segurança</h1><p>__PATY_BRAND_NAME__ · Central local</p></div><a class="button" href="/">Voltar</a></header>
     <section class="panel">
       <h2 id="heading">Proteção de entrada</h2>
       <span class="pill" id="badge">Consultando...</span>
       <p>Ative uma senha local para que somente uma sessão autenticada possa abrir a Central e suas APIs. Instalações existentes permanecem acessíveis até você decidir ativar a proteção.</p>
-      <p class="muted">Esta configuração não altera o pareamento do celular, não altera a autonomia e não interrompe tarefas já autorizadas.</p>
+      <p class="muted">Esta configuração é somente para abrir a Central neste computador. Podes deixar o aplicativo local sem senha ou ativar a proteção. A conta online PatyHub usa sua própria autenticação e não é desconectada por esta escolha. As tarefas autorizadas continuam em execução.</p>
       <p class="status" id="message" role="status" aria-live="polite"></p>
       <form id="securityForm" hidden>
         <div id="currentWrap" hidden>

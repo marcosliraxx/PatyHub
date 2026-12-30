@@ -245,6 +245,24 @@ function Test-RuntimeHasNoWorkspace([string]$Runtime,$Paths) {
         return ($LASTEXITCODE -eq 0 -and @($answer).Count -eq 1 -and [string]$answer -eq 'safe')
     }catch{return $false}
 }
+function Wait-PatyDesktopClosed($Paths) {
+    # A janela WebView2 roda separada e encerra ao observar a parada do servidor.
+    # Aguarde a liberação do lock antes de remover seu runtime; jamais mate o processo.
+    $lockPath=Join-Path $Paths.Data 'desktop-window\instance.lock'
+    Assert-PlainUninstallPath $lockPath
+    if(!(Test-Path -LiteralPath $lockPath -PathType Leaf)){return $true}
+    $deadline=[DateTime]::UtcNow.AddSeconds(20)
+    do {
+        $handle=$null
+        try {
+            $handle=[IO.File]::Open($lockPath,[IO.FileMode]::Open,[IO.FileAccess]::ReadWrite,[IO.FileShare]::ReadWrite)
+            $handle.Lock(0,1);$handle.Unlock(0,1)
+            return $true
+        }catch{Start-Sleep -Milliseconds 300}
+        finally{if($handle){$handle.Dispose()}}
+    }while([DateTime]::UtcNow -lt $deadline)
+    return $false
+}
 function Invoke-PatyHubUninstall([switch]$DryRun) {
     $p=Get-UninstallPaths
     Assert-PlainUninstallPath $p.App
@@ -258,6 +276,12 @@ function Invoke-PatyHubUninstall([switch]$DryRun) {
         "Remover o PatyHub Premium deste usuário do Windows?\r\n\r\nConversas, chaves, configurações, projetos e arquivos pessoais serão mantidos. Python externo, Ollama, Tailscale e outros programas não serão removidos.".Replace('\r\n',[Environment]::NewLine),
         'Desinstalar PatyHub Premium',[Windows.Forms.MessageBoxButtons]::YesNo,[Windows.Forms.MessageBoxIcon]::Question)
     if($choice -ne [Windows.Forms.DialogResult]::Yes){return}
+    # A segunda confirmação é opcional, com NÃO como escolha inicial.
+    # Apaga apenas os arquivos conhecidos do perfil, nunca o diretório inteiro.
+    $reset=[Windows.Forms.MessageBox]::Show(
+        "Deseja também começar do zero nesta máquina? Isto remove o banco local: conversas, permissões, login, chaves e associação da Conta PatyHub. Projetos em disco, arquivos pessoais e backups existentes serão preservados. A conta online não será excluída.",
+        'Remover também o perfil local?',[Windows.Forms.MessageBoxButtons]::YesNo,[Windows.Forms.MessageBoxIcon]::Warning,[Windows.Forms.MessageBoxDefaultButton]::Button2)
+    $resetProfile=($reset -eq [Windows.Forms.DialogResult]::Yes)
     $mutex=Acquire-IdlePatyProfile $p
     $runtimeLeft=$false
     try{
@@ -265,7 +289,7 @@ function Invoke-PatyHubUninstall([switch]$DryRun) {
         $plan=Get-UninstallPlan $p $record
         if($plan.Runtime){
             try{
-                if(Test-RuntimeHasNoWorkspace $plan.Runtime $p){$runtimeItems=@(Get-PlainTree $plan.Runtime)}
+                if((Wait-PatyDesktopClosed $p) -and (Test-RuntimeHasNoWorkspace $plan.Runtime $p)){$runtimeItems=@(Get-PlainTree $plan.Runtime)}
                 else{$runtimeItems=$null;$runtimeLeft=$true}
             }catch{$runtimeItems=$null;$runtimeLeft=$true}
         }else{$runtimeItems=$null}
@@ -315,11 +339,20 @@ function Invoke-PatyHubUninstall([switch]$DryRun) {
             Assert-PlainUninstallPath $marker
             [IO.File]::Delete($marker)
         }
+        if($resetProfile){
+            # Whitelist exata; nenhuma wildcard, nenhum workspace, nenhum backup.
+            foreach($leaf in @('patyhub.sqlite3','patyhub.sqlite3-wal','patyhub.sqlite3-shm','github-update.dpapi.json','github-update-status.json')){
+                $target=Join-Path $p.Data $leaf
+                Assert-PlainUninstallPath $target
+                if(Test-Path -LiteralPath $target -PathType Leaf){[IO.File]::Delete($target)}
+            }
+        }
         # Registro próprio; não altera outras entradas de Aplicativos.
         if(Test-Path -LiteralPath $p.Registry){Remove-Item -LiteralPath $p.Registry -Force -ErrorAction Stop}
         $extra=''
         if((Test-Path -LiteralPath $p.App -PathType Container) -or $runtimeLeft){$extra="\r\nArquivos modificados, não registrados ou componentes de segurança foram mantidos.".Replace('\r\n',[Environment]::NewLine)}
-        [void][Windows.Forms.MessageBox]::Show("PatyHub Premium removido. Teus dados e chaves foram preservados."+$extra,'Desinstalação concluída')
+        $result=if($resetProfile){"PatyHub Premium removido. Perfil local apagado; projetos, arquivos pessoais e backups foram preservados. Revogue a associação antiga pelo portal, se necessário."}else{"PatyHub Premium removido. Teus dados e chaves foram preservados."}
+        [void][Windows.Forms.MessageBox]::Show($result+$extra,'Desinstalação concluída')
     }finally{
         if($mutex){try{$mutex.Unlock(0,1)}finally{$mutex.Dispose()}}
     }
@@ -733,7 +766,7 @@ function Create-Shortcut([string]$Directory,[string]$Name,[string]$Target,[strin
     $shortcut=$ws.CreateShortcut((Join-Path $Directory ($Name+'.lnk')))
     $shortcut.TargetPath=$Target;$shortcut.Arguments=$Arguments;$shortcut.WorkingDirectory=$script:app
     $shortcut.Description='PatyHub Premium - Central de agentes IA'
-    $shortcut.IconLocation="$env:SystemRoot\System32\shell32.dll,14"
+    $shortcut.IconLocation=(Join-Path $script:app 'web\brand-default.ico')+',0'
     $shortcut.Save()
 }
 $install.Add_Click({

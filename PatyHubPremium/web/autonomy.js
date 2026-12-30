@@ -1,7 +1,7 @@
 /* Durable local work queue. All controls use the existing loopback API token. */
 (() => {
   "use strict";
-  let dialog, content, configPane, jobsPane, notice, timer, busy=false, currentConfig;
+  let screen, content, configPane, jobsPane, notice, timer, busy=false, currentConfig, host=null, generation=0, polling=false, objectiveInput;
   let pendingRequest=null, pendingWorkflow=null, queuePane, templatePane, templateList, templateEditor, runList, filters, metrics, activeTab="queue", latestJobs=[], deletingTemplate=null, cancellingRun=null, lastJobsKey="", lastMetricsKey="", lastWorkflowsKey="";
   const terminal=new Set(["success","failed","cancelled","blocked","review","interrupted"]);
   const label={queued:"Na fila",dispatching:"Preparando",running:"Em execução",paused:"Pausada",
@@ -10,32 +10,38 @@
   function el(tag,text,cls){const x=document.createElement(tag);if(text!=null)x.textContent=text;if(cls)x.className=cls;return x;}
   function btn(text,action,cls="secondary compact"){const x=el("button",text,cls);x.type="button";x.addEventListener("click",()=>act(action));return x;}
   function put(parent,...items){parent.append(...items);return parent;}
-  function check(text,selected=false){const x=el("label",null,"field");const input=el("input");input.type="checkbox";input.checked=selected;put(x,input,el("span",text));return {box:x,input};}
+  function check(text,selected=false){const x=el("label",null,"workflow-check");const input=el("input");input.type="checkbox";input.checked=selected;put(x,input,el("span",text));return {box:x,input};}
   function field(title,input){return put(el("label",null,"field"),el("span",title,"small muted"),input);}
   function report(text,error=false){notice.textContent=text||"";notice.className=text?(error?"notice warn":"notice"):"";notice.hidden=!text;}
   async function call(path,data){return data===undefined?api(path):api(path,"POST",data);}
   async function act(action){if(busy)return;busy=true;try{await action();}catch(e){report(e.message||"Falha na comunicação com a Central.",true);}finally{busy=false;}}
+  function mounted(){return Boolean(host&&screen?.parentNode===host&&screen.isConnected);}
   function install(){
-    if(dialog)return;
-    const sheet=el("link");sheet.rel="stylesheet";sheet.href="/workflows.css";document.head.append(sheet);
-    dialog=el("dialog");dialog.id="patyAutonomyDialog";dialog.setAttribute("aria-labelledby","patyAutonomyTitle");
-    const inner=el("div",null,"modal-inner"),head=el("header",null,"modal-head"), title=el("div");
-    const h2=el("h2","Central de trabalho");h2.id="patyAutonomyTitle";
-    put(title,el("span","EMPRESA DIGITAL · AUTONOMIA","eyebrow"),h2);put(head,title,btn("Fechar",()=>dialog.close()));
-    content=el("div",null,"modal-body");notice=el("div");notice.hidden=true;notice.setAttribute("role","status");
+    if(screen)return;
+    if(!document.querySelector('link[href="/workflows.css"]')){
+      const sheet=el("link");sheet.rel="stylesheet";sheet.href="/workflows.css";document.head.append(sheet);
+    }
+    screen=el("section",null,"workbench-page autonomy-page");screen.id="patyAutonomyPage";screen.setAttribute("aria-labelledby","patyAutonomyTitle");
+    const head=el("div",null,"section-heading"), title=el("div");
+    const h1=el("h1","Fila de trabalho");h1.id="patyAutonomyTitle";
+    put(title,el("span","TRABALHO AUTÔNOMO","eyebrow"),h1,el("p","Gerencie tarefas, procedimentos e resultados da tua empresa digital.","muted"));
+    put(head,title);
+    content=el("div",null,"workflow-content");notice=el("div");notice.hidden=true;notice.setAttribute("role","status");
     configPane=el("section",null,"workflow-config");jobsPane=el("section",null,"workflow-job-list");
     queuePane=el("section",null,"workflow-page");templatePane=el("section",null,"workflow-page");
     templateList=el("div",null,"workflow-template-list");templateEditor=el("div",null,"workflow-editor");runList=el("div",null,"workflow-run-list");
     metrics=el("div",null,"workflow-metrics");
-    const nav=el("div",null,"workflow-tabs"); nav.setAttribute("role","tablist");
+    const nav=el("div",null,"tabs workflow-tabs"); nav.setAttribute("role","tablist");nav.setAttribute("aria-label","Seções da fila de trabalho");
     const tabs=[["queue","Fila de trabalho",queuePane],["templates","Modelos e fluxos",templatePane],["settings","Permissões",configPane]];
     for(const [key,title,pane] of tabs){
-      const tab=el("button",title,"workflow-tab");tab.type="button";tab.dataset.workflowTab=key;tab.setAttribute("role","tab");
-      tab.addEventListener("click",()=>{switchTab(key);if(key==="templates")act(getWorkflows);});
+      const tab=el("button",title,"tab workflow-tab");tab.type="button";tab.dataset.workflowTab=key;tab.setAttribute("role","tab");
+      tab.id="workflow-tab-"+key;pane.id="workflow-panel-"+key;
+      tab.setAttribute("aria-controls",pane.id);pane.setAttribute("aria-labelledby",tab.id);
+      tab.addEventListener("click",()=>{switchTab(key);if(key==="templates")act(getWorkflows);if(key==="settings")act(getConfig);});
       nav.append(tab);pane.setAttribute("role","tabpanel");
     }
     const form=el("form");
-    const objective=el("textarea"); objective.rows=3;objective.required=true;objective.maxLength=12000;
+    const objective=el("textarea"); objectiveInput=objective;objective.rows=4;objective.required=true;objective.maxLength=12000;
     objective.placeholder="O que a Paty deve fazer enquanto tu estiver fora?";
     const kind=el("select");
     for(const [value,name] of [["mission","Segundo plano · arquivos novos e agentes"],["computer","Operação visível · escopo autorizado"]]){
@@ -43,7 +49,7 @@
     }
     const when=el("input");when.type="datetime-local";
     const submit=el("button","Adicionar tarefa","primary");submit.type="submit";
-    form.className="workflow-compose";put(form,el("h3","Nova tarefa"),field("Descreva a tarefa",objective),put(el("div",null,"workflow-row"),field("Modo de execução",kind),
+    form.className="panel workflow-compose";put(form,el("h3","Nova tarefa"),field("Descreva a tarefa",objective),put(el("div",null,"workflow-row"),field("Modo de execução",kind),
       field("Iniciar depois (opcional)",when)),el("p","Em segundo plano não precisa da área de trabalho aberta. Para cliques e digitação, o Windows deve estar desbloqueado.","small muted"),submit);
     form.addEventListener("submit",e=>{e.preventDefault();act(async()=>{
       const payload={objective:objective.value.trim(),kind:kind.value,not_before:when.value?new Date(when.value).toISOString():null};
@@ -64,23 +70,26 @@
     }
     filters={search,filter,mode};
     for(const input of [search,filter,mode])input.addEventListener(input===search?"input":"change",renderJobs);
-    put(queuePane,metrics,form,put(el("div",null,"workflow-filter"),search,filter,mode),jobsPane);
+    const listing=put(el("section",null,"panel workflow-list-panel"),put(el("div",null,"workflow-filter"),search,filter,mode),jobsPane);
+    put(queuePane,metrics,put(el("div",null,"workflow-queue-grid"),form,listing));
     put(templatePane,put(el("div",null,"workflow-template-head"),el("h3","Modelos reutilizáveis"),btn("Novo modelo",async()=>editTemplate(null),"primary compact")),
       el("p","Crie procedimentos de até seis etapas. A próxima só começa após sucesso confirmado da anterior; cada missão de arquivos usa sua própria pasta isolada.","small muted"),templateEditor,templateList,
       el("h3","Execuções de fluxos"),runList);
-    put(content,notice,el("p","Trabalho em sequência dentro do escopo autorizado. Ações sensíveis permanecem sujeitas à revisão.","muted"),nav,queuePane,templatePane,configPane);
-    put(inner,head,content);dialog.append(inner);document.body.append(dialog);switchTab("queue");
-    dialog.addEventListener("close",()=>{clearInterval(timer);timer=null;});
-    // Native Esc closes the dialog; it never cancels the queue.
+    put(content,notice,nav,queuePane,templatePane,configPane);
+    put(screen,head,content);switchTab("queue");
   }
   function switchTab(key){
     activeTab=key;
     const panes={queue:queuePane,templates:templatePane,settings:configPane};
     for(const [name,pane] of Object.entries(panes))pane.hidden=name!==key;
-    for(const tab of dialog.querySelectorAll("[data-workflow-tab]"))tab.setAttribute("aria-selected",String(tab.dataset.workflowTab===key));
+    for(const tab of screen.querySelectorAll("[data-workflow-tab]")){
+      const selected=tab.dataset.workflowTab===key;tab.setAttribute("aria-selected",String(selected));tab.classList.toggle("active",selected);
+    }
   }
   async function getConfig(){
-    currentConfig=await call("/api/autonomy/configuration");renderConfig(currentConfig);
+    if(!mounted())return;
+    const epoch=generation;const value=await call("/api/autonomy/configuration");if(!mounted()||generation!==epoch)return;
+    currentConfig=value;renderConfig(currentConfig);
   }
   function renderConfig(c){
     const p=c.policy||{},ws=c.workstation||{},providers=Array.isArray(c.providers)?c.providers:[];
@@ -143,7 +152,7 @@
         report("Comando registrado.");await refresh();
       },command==="cancel"?"dangerbutton compact":"secondary compact"));
     }
-    if(j.mission_id)actions.append(btn("Abrir missão",async()=>{dialog.close();await openMission(j.mission_id);}));
+    if(j.mission_id)actions.append(btn("Abrir missão",async()=>{await openMission(j.mission_id);}));
     item.append(actions);
     const details=el("details");details.dataset.job=j.id;details.open=expanded.has(j.id);
     details.append(el("summary","Progresso e evidências"));
@@ -164,9 +173,9 @@
     for(const j of result)jobsPane.append(jobItem(j,expanded));
   }
   async function refresh(){
-    if(!dialog?.open)return;
-    const data=await call("/api/autonomy"),p=data.policy||{},jobs=data.jobs||[],counts=data.counts||{};
-    if(!dialog.open)return;
+    if(!mounted())return;
+    const epoch=generation;const data=await call("/api/autonomy"),p=data.policy||{},jobs=data.jobs||[],counts=data.counts||{};
+    if(!mounted()||generation!==epoch)return;
     latestJobs=jobs;
     const total=(...states)=>states.reduce((n,state)=>n+(counts[state]??jobs.filter(j=>j.status===state).length),0);
     const stats=[
@@ -189,7 +198,7 @@
   function makeInput(type,value,placeholder){const x=el("input");x.type=type;x.value=value||"";if(placeholder)x.placeholder=placeholder;return x;}
   function editTemplate(template){
     templateEditor.replaceChildren();
-    const form=el("form",null,"workflow-compose");const name=makeInput("text",template?.name,"Nome do procedimento");
+    const form=el("form",null,"panel workflow-compose");const name=makeInput("text",template?.name,"Nome do procedimento");
     name.required=true;name.maxLength=100;
     const stepList=el("div",null,"workflow-step-list");let steps=[];
     function addStep(data={}){
@@ -217,7 +226,7 @@
   }
   function launchTemplate(template){
     templateEditor.replaceChildren();
-    const form=el("form",null,"workflow-compose");
+    const form=el("form",null,"panel workflow-compose");
     const when=makeInput("datetime-local","");
     const submit=el("button","Adicionar "+template.steps.length+" etapa(s) à fila","primary");submit.type="submit";
     const list=el("ol");for(const step of template.steps)list.append(el("li",step.title+" · "+step.objective));
@@ -234,9 +243,9 @@
     templateEditor.append(form);
   }
   async function getWorkflows(){
-    if(!dialog?.open)return;
-    const d=await call("/api/autonomy/workflows");
-    if(!dialog.open)return;
+    if(!mounted())return;
+    const epoch=generation;const d=await call("/api/autonomy/workflows");
+    if(!mounted()||generation!==epoch)return;
     const key=JSON.stringify([d,deletingTemplate,cancellingRun]);
     if(key===lastWorkflowsKey)return;
     lastWorkflowsKey=key;
@@ -269,11 +278,37 @@
       runList.append(item);
     }
   }
-  async function open(){
-    install();if(!dialog.open)dialog.showModal();
-    await act(async()=>{await getConfig();await refresh();if(activeTab==="templates")await getWorkflows();});
-    clearInterval(timer);
-    timer=setInterval(()=>{if(!busy&&dialog.open){refresh().catch(()=>{});if(activeTab==="templates"&&!templateEditor.children.length)getWorkflows().catch(()=>{});}},3500);
+  async function poll(initial=false){
+    if(polling||busy||!mounted()||document.hidden)return;
+    polling=true;
+    try{
+      await refresh();
+      if(activeTab==="templates"&&!templateEditor.children.length)await getWorkflows();
+      if(initial&&activeTab==="settings")await getConfig();
+    }catch(e){report(e.message||"Falha na comunicação com a Central.",true);}
+    finally{polling=false;}
   }
-  window.patyAutonomy={open};
+  function mount(target){
+    install();
+    if(host===target&&mounted())return;
+    deactivate();
+    host=target;generation++;
+    target.replaceChildren(screen);
+    // Retain drafts and filters across navigation without duplicating the panel.
+    // Each mount owns exactly one polling interval.
+    void poll(true);
+    timer=setInterval(()=>{void poll();},3500);
+  }
+  function deactivate(){
+    if(timer){clearInterval(timer);timer=null;}
+    if(host){host=null;generation++;}
+    if(screen?.isConnected)screen.remove();
+  }
+  function focusTask(){
+    if(!mounted())navigate("autonomy");
+    switchTab("queue");
+    objectiveInput?.focus({preventScroll:false});objectiveInput?.scrollIntoView({block:"nearest"});
+  }
+  function open(){navigate("autonomy");}
+  window.patyAutonomy={open,mount,deactivate,focusTask};
 })();

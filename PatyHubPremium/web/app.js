@@ -28,7 +28,7 @@ const icons={
   sparkle:'<path d="m12 2 2.7 7.3L22 12l-7.3 2.7L12 22l-2.7-7.3L2 12l7.3-2.7L12 2Z"/>'
 };
 function ico(name){return '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">'+(icons[name]||icons.info)+'</svg>'}
-const VERSION = document.querySelector("meta[name=paty-version]")?.content||"4.0.0";
+const VERSION = document.querySelector("meta[name=paty-version]")?.content||"4.0.1";
 const TOKEN = $('meta[name="paty-token"]').content;
 let data={providers:[],catalogue:[],agents:[],missions:[],settings:{},platform:{},chats:[],assistant_profile:{}}, mission=null, page=window.PatyHubWorkspace.initial||"chat", missionId=null, missionTab="runs";
 const chatFollow=new Set(),deletedChats=new Set();
@@ -36,7 +36,7 @@ let chatId=null,chat=null,chatSelected=false,chatDrafts=new Map(),chatJobs=new M
 let dictationAllowed=false,speechAllowed=false,voiceSession=null,voiceSequence=0,dictationState="";
 let providerGrants=[],grantsLoaded=false,realtimeSession=null,realtimeSequence=0,computerConfig=null,modelFallbackConfig=null;
 let searchTerm="", missionFilter="", busy=false, online=false, lastRender="", modalSubmit=null, interval=null;
-const pages={chat:"Conversar",overview:"Visão geral",missions:"Missões",agents:"Agentes",providers:"Provedores",settings:"Permissões",...Object.fromEntries(window.PatyHubWorkspace.quickLinks().map(x=>[x.id,x.title]))};
+const pages={chat:"Conversar",overview:"Visão geral",missions:"Missões",agents:"Agentes",providers:"Provedores",settings:"Permissões",autonomy:"Fila de trabalho",...Object.fromEntries(window.PatyHubWorkspace.quickLinks().map(x=>[x.id,x.title]))};
 const statusMap={
   rascunho:["Rascunho",""],planejando:["Planejando","active"],executando:["Executando","active"],sintetizando:["Sintetizando","active"],aplicando:["Aplicando","active"],
   pausada:["Pausada","paused"],cancelando:["Cancelando","pending"],cancelada:["Cancelada","bad"],interrompida:["Interrompida","pending"],aguardando_acoes:["Aguardando ações","pending"],
@@ -88,11 +88,11 @@ async function timedPost(path,body,ms=10000){
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const navGroups=[
   ["central","Central","dashboard",[["chat","chat"],["overview","dashboard"],["missions","missions"],["agents","team"]]],
-  ["work","Trabalho autônomo","activity",[["autonomy-open","activity","Fila de trabalho"],["goals","activity"],["watches","clock"],["inbox","chat"]]],
+  ["work","Trabalho autônomo","activity",[["autonomy","activity"],["goals","activity"],["watches","clock"],["inbox","chat"]]],
   ["knowledge","Conhecimento","layers",[["facts","layers"],["research","search"]]],
   ["projects","Projetos e criação","folder",[["spaces","folder"],["files","file"],["storage","folder"]]],
   ["security","Segurança","shield",[["drafts","check"],["audit","shield"],["settings","shield"]]],
-  ["config","Configurações","settings",[["providers","providers"],["remote-open","network","Conta PatyHub"],["security-open","shield","Login e segurança"]]]
+  ["config","Configurações","settings",[["providers","providers"],["remote-open","network","Conta PatyHub"],["security-open","shield","Login local opcional"],["uninstall-open","settings","Desinstalar"]]]
 ];
 let expandedNav=new Set(["central"]),lastNavPage=null;
 try{const saved=JSON.parse(localStorage.getItem("patyhub-nav-groups")||"null");if(Array.isArray(saved))expandedNav=new Set(saved.filter(id=>navGroups.some(g=>g[0]===id)))}catch(e){}
@@ -121,7 +121,7 @@ function renderNav(){
     next?.focus({preventScroll:true});
   }
   $("#breadcrumb").textContent=page==="detail"?"Detalhes da missão":pages[page]||"Central";
-  const quick=$("#quickMission");if(quick){const action=page==="chat"?"chat-new":"mission-new",label=page==="chat"?"Nova conversa":"Nova missão";if(quick.dataset.action!==action||quick.textContent!==label){quick.dataset.action=action;quick.innerHTML=ico("plus")+label;}}
+  const quick=$("#quickMission");if(quick){const action=page==="chat"?"chat-new":page==="autonomy"?"autonomy-new":"mission-new",label=page==="chat"?"Nova conversa":page==="autonomy"?"Nova tarefa":"Nova missão";if(quick.dataset.action!==action||quick.textContent!==label){quick.dataset.action=action;quick.innerHTML=ico("plus")+label;}}
 }
 function workspaceLinks(){
   return '<section class="panel workbench-shortcuts"><header class="panel-head"><div><h2>Central de ferramentas</h2><small>Conhecimento, projetos e trabalho autônomo em um só lugar.</small></div></header><div class="workbench-shortcut-grid">'+window.PatyHubWorkspace.quickLinks().map(({id,title,icon})=>'<button class="workbench-shortcut" type="button" data-action="nav" data-page="'+id+'"><span class="avatar">'+ico(icon)+'</span><strong>'+esc(title)+'</strong>'+ico("arrow")+'</button>').join("")+'</div></section>';
@@ -334,6 +334,9 @@ function render(force=false){
   $("#shell").classList.toggle("chat-view",page==="chat");
   renderNav();
   const workspace=window.PatyHubWorkspace;
+  const autonomy=window.patyAutonomy;
+  if(page==="autonomy"&&autonomy){workspace.deactivate();autonomy.mount($("#content"));lastRender="autonomy";return;}
+  autonomy?.deactivate();
   if(workspace.isPage(page)){workspace.mount($("#content"),page,{api,toast,navigate,icon:ico,confirm,modal:modalOpen,escape:esc,openMission});lastRender="workspace:"+page;return;}
   workspace.deactivate();
   let html=page==="chat"?chatPage():page==="missions"?missionList():page==="agents"?agentsPage():page==="providers"?providersPage():page==="settings"?settingsPage():page==="detail"?detailPage():overview();
@@ -1030,7 +1033,7 @@ async function handle(btn){
    case "chat-open":await openChat(id);break;
    case "chat-delete":deleteChat(id);break;
    case "nav-group":toggleNavGroup(id);break;
-   case "security-open":location.assign("/security");break;
+   case "security-open":await window.PatyRemoteSettings.localSecurity();break;
    case "chat-send":if(!voiceSession)await submitChat();break;
    case "chat-cancel":await cancelChat();break;
    case "chat-profile":await profileModal();break;
@@ -1061,7 +1064,11 @@ async function handle(btn){
    case "agent-edit":{const a=findAgent(id);if(a)agentModal(a);break}
    case "agent-delete":{const a=findAgent(id);if(a)confirm("Excluir agente","Remover "+a.name+" da equipe de agentes configurados?",async()=>post("/api/agent/delete",{id:a.id},"Agente excluído."),"Excluir");break}
    case "remote-open":await window.PatyRemoteSettings.open();break;
-   case "autonomy-open":await window.patyAutonomy.open();break;
+   case "uninstall-open":confirm("Desinstalar PatyHub","O desinstalador do Windows será aberto. Por padrão, conversas, chaves, projetos e dados serão mantidos. Na janela seguinte, podes escolher iniciar do zero apagando apenas o perfil local.",async()=>{
+       const result=await post("/api/system/uninstall",{confirmed:true});toast(result.message);
+     },"Abrir desinstalador");break;
+   case "autonomy-open":navigate("autonomy");break;
+   case "autonomy-new":window.patyAutonomy.focusTask();break;
    case "ollama-open":await showOllamaPreparation();break;
    case "ollama-start":await startOllamaPreparation();break;
    case "ollama-cancel":await cancelOllamaPreparation();break;

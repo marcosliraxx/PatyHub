@@ -19,6 +19,15 @@ ACCOUNT_DEVICES = DEFAULT_ORIGIN + "/?view=devices"
 def account_mode(rec):
     return rec.get("mode") == "account"
 
+def safe_account(value):
+    if not isinstance(value,dict):return None
+    name,email=value.get("name"),value.get("email")
+    if not isinstance(name,str) or not isinstance(email,str):return None
+    name,email=name.strip(),email.strip()
+    if not name or len(name)>120 or not re.fullmatch(r"[^@\s]{1,128}@[^@\s]{1,128}",email):return None
+    if any(ord(ch)<32 or ord(ch)==127 for ch in name+email):return None
+    return {"name":name,"email":email}
+
 def device_name(value):
     if not isinstance(value,str):raise RemoteError("Nome do computador inválido.")
     value=value.strip()
@@ -44,7 +53,7 @@ class HostedMobile:
     def __init__(self,engine,request=None,seal=protect,unseal=unprotect,start=True):
         self.engine=engine; self.store=engine.store; self.request=request or self._request
         self.seal=seal; self.unseal=unseal; self.lock=threading.RLock()
-        self.stop=threading.Event();self.wake=threading.Event();self.connected=False
+        self.stop=threading.Event();self.wake=threading.Event();self.connected=False;self.identity_confirmed=False
         self.message="Computador não conectado.";self.last=0
         self.thread=threading.Thread(target=self._loop,name="PatyHub-HostedMobile",daemon=True)
         if start:self.thread.start()
@@ -110,12 +119,29 @@ class HostedMobile:
         if not TOKEN.fullmatch(token):raise RemoteError("Credencial local inválida.")
         return self.request(ACCOUNT_ENDPOINT if account_mode(rec) else rec["origin"],{"action":action,"device_token":token,**payload})
 
+    def _identity(self,rec):
+        if not account_mode(rec) or not rec.get("sealed_account"):return None
+        try:return safe_account(json.loads(self.unseal(rec["sealed_account"])))
+        except Exception:return None
+
+    def _account_from_response(self,rec,response):
+        # Only a successful authenticated first-party activate/poll may verify
+        # account identity. Local labels, enrollment codes and user input never do.
+        if not account_mode(rec):self.identity_confirmed=False;return
+        identity=safe_account(response.get("account")) if isinstance(response,dict) and response.get("ok") is True else None
+        self.identity_confirmed=bool(identity)
+        if identity and identity!=self._identity(rec):
+            rec["sealed_account"]=self.seal(json.dumps(identity,ensure_ascii=False))
+            self._write(rec)
+
     def settings(self):
         with self.lock:
             rec=self._record()
             return {"enabled":bool(rec.get("enabled")),"configured":bool(rec.get("sealed")),"origin":rec.get("origin",DEFAULT_ORIGIN),
                     "mode":rec.get("mode") or ("legacy" if rec.get("sealed") else "account"),
                     "device_name":rec.get("device_name","Computador PatyHub"),"account_url":ACCOUNT_DEVICES,
+                    "account":self._identity(rec),
+                    "account_verified":bool(rec.get("enabled") and self.connected and self.identity_confirmed and time.monotonic()-self.last<30 and self._identity(rec)),
                     "connected":bool(rec.get("enabled") and self.connected and time.monotonic()-self.last<30),
                     "message":self.message,"raw_screen":False}
 
@@ -127,14 +153,14 @@ class HostedMobile:
             if action=="refresh":return self.settings()
             if action=="disable":
                 # Local revocation is immediate even when the relay is offline.
-                rec["enabled"]=False;rec["generation"]="";rec["jobs"]={};self._write(rec);self.connected=False
+                rec["enabled"]=False;rec["generation"]="";rec["jobs"]={};self._write(rec);self.connected=False;self.identity_confirmed=False
                 revocation_confirmed=False
                 try:
                     self._call(rec,"disable")
                     revocation_confirmed=True
                 except Exception:pass
                 if account_mode(rec):
-                    rec.update(sealed="",pending_origin="",pending_sealed="",pending_mode="",pending_digest="",pending_generation="",enrollment_digest="")
+                    rec.update(sealed="",pending_origin="",pending_sealed="",pending_mode="",pending_digest="",pending_generation="",enrollment_digest="",sealed_account="")
                     self._write(rec)
                 if account_mode(rec):
                     self.message=("Computador desconectado." if revocation_confirmed else
@@ -192,12 +218,13 @@ class HostedMobile:
                     try:self.request(ACCOUNT_ENDPOINT if is_account else url,payload)
                     except RemoteError as exc:raise RemoteError("Cadastro: "+str(exc)) from None
                     rec={"id":CONFIG,"origin":url,"mode":mode,"device_name":name,"sealed":sealed,"enabled":False,"jobs":{},"generation":generation,
-                         "pending_origin":"","pending_sealed":"","pending_mode":"","pending_digest":"","pending_generation":"","enrollment_digest":digest if is_account else ""}
+                         "pending_origin":"","pending_sealed":"","pending_mode":"","pending_digest":"","pending_generation":"","enrollment_digest":digest if is_account else "","sealed_account":""}
                     self._write(rec)
                 generation=secrets.token_hex(16)
-                try:self._call(rec,"activate",generation=generation)
+                try:response=self._call(rec,"activate",generation=generation)
                 except RemoteError as exc:raise RemoteError("Ativação: "+str(exc)) from None
                 rec.update(enabled=True,generation=generation,jobs={},enrollment_digest="")
+                self._account_from_response(rec,response)
                 self._write(rec);self.message="Computador conectado à Conta PatyHub. Entre na mesma conta pelo celular." if is_account else "Servidor próprio conectado. Gere um código para o celular."
                 self.connected=True;self.last=time.monotonic();self.wake.set()
                 return self.settings()
@@ -212,8 +239,9 @@ class HostedMobile:
                 # Rotate locally before discussing remote revocation, preventing
                 # execution of previously issued commands even if server is down.
                 gen=secrets.token_hex(16);rec.update(enabled=False,generation="",jobs={});self._write(rec)
-                self.connected=False
-                self._call(rec,"activate",generation=gen)
+                self.connected=False;self.identity_confirmed=False
+                response=self._call(rec,"activate",generation=gen)
+                self._account_from_response(rec,response)
                 rec.update(enabled=True,generation=gen);self._write(rec);self.wake.set()
                 self.message="Conexão deste computador renovada; tarefas antigas foram descartadas." if account_mode(rec) else "Sessões revogadas; gere outro código."
                 return self.settings()
@@ -270,13 +298,14 @@ class HostedMobile:
                 answer=self._call(rec,"poll",generation=rec["generation"],snapshot=self._snapshot(rec))
                 current=self._record()
                 if not current.get("enabled") or current.get("generation")!=rec["generation"] or self.stop.is_set():return
+                self._account_from_response(rec,answer)
                 self.connected=True;self.last=time.monotonic();self.message="Computador conectado à Conta PatyHub." if account_mode(rec) else "Servidor próprio conectado."
                 command=answer.get("command")
                 if command:
                     ack=self._process(rec,command)
                     if ack:self._call(rec,"ack",generation=rec["generation"],ack=ack)
             except Exception:
-                self.connected=False;self.message="Conta PatyHub indisponível. Confira a conta e a fila local antes de reenviar tarefas." if account_mode(rec) else "Servidor próprio indisponível. Confira a fila local antes de reenviar tarefas."
+                self.connected=False;self.identity_confirmed=False;self.message="Conta PatyHub indisponível. Confira a conta e a fila local antes de reenviar tarefas." if account_mode(rec) else "Servidor próprio indisponível. Confira a fila local antes de reenviar tarefas."
 
     def _loop(self):
         while not self.stop.is_set():

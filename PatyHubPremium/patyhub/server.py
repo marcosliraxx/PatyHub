@@ -35,6 +35,8 @@ class HubServer(ThreadingHTTPServer):
         self.web_dir=Path(web_dir)
         self.token=secrets.token_urlsafe(40)
         self.local_auth=LocalAuth(engine.store)
+        from .branding import Branding
+        self.branding=Branding(engine.store.directory,self.web_dir)
         super().__init__(("127.0.0.1",port),Handler)
         self.origin=f"http://127.0.0.1:{self.server_port}"
         self.host=f"127.0.0.1:{self.server_port}"
@@ -101,6 +103,9 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
     def _auth_static(self,file,ctype,marker=None,replacement=None):
         text=(self.server.web_dir/file).read_text(encoding="utf-8")
+        if file in ("auth-login.html","auth-security.html"):
+            import html
+            text=text.replace("__PATY_BRAND_NAME__",html.escape(self.server.branding.current()["name"]))
         if marker:
             if marker not in text:raise RuntimeError("Missing security marker")
             text=text.replace(marker,replacement)
@@ -116,6 +121,12 @@ class Handler(BaseHTTPRequestHandler):
             return
         auth=self.server.local_auth
         try:
+            # Brand images are public, also visible on the locked local login.
+            if path in ("/brand/logo.png","/brand/icon.ico"):
+                is_icon=path.endswith(".ico")
+                body=self.server.branding.asset("icon" if is_icon else "logo").read_bytes()
+                self._headers(200,len(body),"image/x-icon" if is_icon else "image/png")
+                self.wfile.write(body);return
             if path in ("/auth.css","/auth-login.js"):
                 file,ctype=("auth.css","text/css; charset=utf-8") if path=="/auth.css" else ("auth-login.js","text/javascript; charset=utf-8")
                 self._auth_static(file,ctype);return
@@ -130,6 +141,14 @@ class Handler(BaseHTTPRequestHandler):
         if not self._guard(api):
             return
         try:
+            if path=="/api/branding":
+                self._json(200,{"ok":True,**self.server.branding.public()});return
+            if path=="/manifest.json":
+                identity=self.server.branding.public()
+                manifest=json.loads((self.server.web_dir/"manifest.json").read_text(encoding="utf-8"))
+                manifest.update(name=identity["name"],short_name=identity["name"],icons=[{"src":"/brand/logo.png","sizes":"192x192","type":"image/png"}])
+                body=json.dumps(manifest,ensure_ascii=False).encode("utf-8")
+                self._headers(200,len(body),"application/manifest+json");self.wfile.write(body);return
             if path=="/api/security/settings":
                 self._json(200,{"ok":True,**auth.settings()});return
             if path=="/security":
@@ -272,6 +291,10 @@ class Handler(BaseHTTPRequestHandler):
             elif path=="/api/v3":
                 from .workbench import handle
                 value.update(handle(e,d))
+            elif path=="/api/system/uninstall":
+                from .windows_uninstall import launch
+                if self.server.github_update.active:raise EngineError("Aguarde a atualização terminar.")
+                value.update(launch(self.server.web_dir.parent,e.store.directory,d))
             elif path=="/api/hosted-mobile/settings":
                 hosted=getattr(e,"hosted_mobile",None)
                 if not hosted:raise EngineError("Acesso próprio indisponível.")

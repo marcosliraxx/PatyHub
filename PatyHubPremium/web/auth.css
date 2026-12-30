@@ -26,3 +26,5 @@ button:focus-visible,input:focus-visible,a:focus-visible{outline:2px solid #cbd7
 .warning{border:1px solid #dcb979;background:#f4f6f8;padding:14px;border-radius:8px;margin-top:12px}
 footer{text-align:center;margin:18px 0}
 @media(max-width:400px){.panel{padding:18px;background:#ffffff}body{padding:12px}.login-shell{margin-top:30px}header h1{font-size:19px}}
+
+img.mark{padding:0;width:44px;height:44px;object-fit:contain;background:transparent;border-radius:7px}

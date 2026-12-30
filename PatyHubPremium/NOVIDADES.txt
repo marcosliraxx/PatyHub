@@ -1,3 +1,11 @@
+PATYHUB 4.0.1
+
+- Central e conta conectada com identificação real; login local opcional.
+- Fila de trabalho integrada à navegação.
+- Login e segurança dentro do formato padrão.
+- Desinstalação visível com escolha explícita de preservação dos dados.
+- Marca do portal sincronizada, ícone nativo e atalho.
+
 PATYHUB 4.0.0 - CENTRAL EMPRESARIAL
 
 - Conta PatyHub: computador vinculado ao portal, ativação única e revogável.

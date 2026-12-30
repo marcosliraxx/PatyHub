@@ -162,7 +162,10 @@ def _focus_existing(directory):
         user.GetWindowThreadProcessId.argtypes=[wintypes.HWND,ctypes.POINTER(wintypes.DWORD)]
         user.ShowWindow.argtypes=[wintypes.HWND,ctypes.c_int]
         user.SetForegroundWindow.argtypes=[wintypes.HWND]
-        hwnd=user.FindWindowW(None,TITLE); actual=wintypes.DWORD()
+        try:title=(Path(directory)/"desktop-window"/"title").read_text("utf-8")
+        except OSError:title=TITLE
+        if not title or len(title)>120:title=TITLE
+        hwnd=user.FindWindowW(None,title); actual=wintypes.DWORD()
         if hwnd and user.GetWindowThreadProcessId(hwnd,ctypes.byref(actual)) and actual.value==pid:
             user.ShowWindow(hwnd,9)
             user.SetForegroundWindow(hwnd)
@@ -212,7 +215,16 @@ def run_native(directory,record):
     _configure_navigation(edgechromium,record["url"])
     # Preserve local login and controls without exposing a JS API or starting
     # another HTTP listener. Use a standalone window with normal Windows chrome.
-    window=webview.create_window(TITLE,record["url"]+"/",width=1260,height=820,
+    from .branding import Branding
+    branding=Branding(directory,Path(__file__).resolve().parents[1]/"web")
+    identity=branding.current()
+    title=identity["name"]
+    try:
+        import ctypes
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("PatyHub.Premium")
+        (Path(directory)/"desktop-window"/"title").write_text(title,encoding="utf-8")
+    except Exception:pass
+    window=webview.create_window(title,record["url"]+"/",width=1260,height=820,
         min_size=(880,620),background_color="#f4f6f8",text_select=True,zoomable=True,js_api=None)
     if not window:
         raise RuntimeError("Desktop window unavailable")
@@ -235,7 +247,7 @@ def run_native(directory,record):
     try:
         _diagnostic("JANELA_NATIVA_WEBVIEW2")
         # Keep desktop cookies isolated from the owner's ordinary web browser.
-        webview.start(gui="edgechromium",debug=False,private_mode=True,
+        webview.start(gui="edgechromium",debug=False,private_mode=True,icon=str(branding.asset("icon")),
             storage_path=str(Path(directory)/"desktop-window"/"webview"))
     finally:finished.set()
     if failed.is_set():raise RuntimeError("WebView2 startup timeout")

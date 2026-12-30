@@ -224,3 +224,7 @@ html,body{height:100%;overflow:hidden}
 }
 @media(max-height:670px){.chat-view #content{padding-block:6px}.chat-view .footer{padding-block:5px}.chat-head{padding-block:8px}.chat-compose-shell{padding-block:6px}.chat-privacy,.chat-history-note{display:none}.chat-compose-actions>.muted{display:none}.chat-log{padding-block:10px}}
 @media(max-width:520px){.chat-view #content{padding-inline:8px}.chat-privacy{display:none}.chat-compose-actions>.muted{display:none}.chat-compose-actions .buttonset{gap:5px}.chat-history-row{flex-basis:142px;max-width:142px}}
+
+.account-chip{display:flex;flex-direction:column;align-items:flex-start;min-width:0;max-width:260px;padding:5px 10px;border:1px solid var(--line);border-radius:6px;background:var(--panel);color:var(--text);line-height:1.35;text-align:left}.account-chip strong,.account-chip small{display:block;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.account-chip strong{font-size:12px}.account-chip small{font-size:11px;color:var(--muted)}.account-chip.connected{border-color:#91c8ae}.account-chip.connected small{color:var(--ok)}.account-chip:hover{border-color:var(--accent)}@media(max-width:970px){.account-chip{max-width:155px}}@media(max-width:580px){.account-chip{max-width:106px;padding:4px 5px}}
+
+img.brandmark{display:block;object-fit:contain;background:transparent;padding:0;flex:none;border-radius:6px}.brandname{min-width:0}.brandname #brandName{color:var(--text);display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}

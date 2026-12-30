@@ -3,6 +3,7 @@
   const id="patyRemoteSettingsButton";
   window.PatyRemoteSettings={
     open:openHosted,
+    localSecurity:openLocalSecurity,
     panel:()=>'<div class="panel panel-gap"><h2>Conta PatyHub</h2><p class="small muted">Conecte este computador à tua conta e acesse tarefas e resultados pelo celular. Controle revogável, sem expor a Central na Internet.</p><br><button class="secondary" type="button" id="'+id+'">Conectar computador</button></div>'
   };
   document.addEventListener("click",e=>{
@@ -10,6 +11,40 @@
       e.preventDefault();openHosted();
     }
   });
+  function renderAccountChip(state){
+    const chip=document.getElementById("accountChip"), name=document.getElementById("accountChipName"), status=document.getElementById("accountChipStatus");
+    if(!chip||!name||!status)return;
+    const identity=state?.mode==="account"?state.account:null, verified=!!(state?.account_verified&&identity);
+    name.textContent=identity?.name||"Conta PatyHub";
+    status.textContent=verified?identity.email+" · Conectado":identity?identity.email+" · Offline":state?.mode==="legacy"&&state.enabled?"Servidor legado":state?.connected?"Conexão ativa · Identidade pendente":state?.enabled?"Aguardando conexão":"Conectar computador";
+    chip.classList.toggle("connected",verified);
+    chip.title=identity?identity.name+" · "+identity.email+" · "+(verified?"Conectado":"Identidade não confirmada nesta sessão"):"Conta PatyHub";
+  }
+  let chipBusy=false;
+  async function refreshAccountChip(){
+    if(chipBusy||document.hidden)return;
+    chipBusy=true;let timer;
+    try{const ctl=new AbortController();timer=setTimeout(()=>ctl.abort(),8000);renderAccountChip(await api("/api/hosted-mobile/settings","GET",undefined,ctl.signal))}
+    catch(e){const chip=document.getElementById("accountChip"),status=document.getElementById("accountChipStatus");if(chip&&status){chip.classList.remove("connected");chip.title="Conta PatyHub · conexão não confirmada";status.textContent="Sem confirmação de conexão"}}
+    finally{clearTimeout(timer);chipBusy=false}
+  }
+  refreshAccountChip();setInterval(refreshAccountChip,5000);
+  let brandVersion="",brandBusy=false;
+  async function refreshBranding(){
+    if(brandBusy||document.hidden)return;brandBusy=true;
+    try{
+      const state=await api("/api/branding");
+      if(!state?.name||typeof state.version!=="string"||state.version===brandVersion)return;
+      brandVersion=state.version;
+      const name=document.getElementById("brandName"),logo=document.getElementById("brandLogo"),icon=document.getElementById("brandFavicon"),footer=document.getElementById("brandFooter");
+      if(name)name.textContent=state.name;
+      if(footer)footer.textContent=state.name;
+      if(logo)logo.src="/brand/logo.png?v="+encodeURIComponent(brandVersion);
+      if(icon)icon.href="/brand/icon.ico?v="+encodeURIComponent(brandVersion);
+      document.title=state.name+" · Empresa Digital";
+    }catch(e){}finally{brandBusy=false}
+  }
+  refreshBranding();setInterval(refreshBranding,30000);
   async function openHosted(){
     const accountUrl="https://patyhub.digital.log.br/?view=devices";
     modalOpen("Conta PatyHub",
@@ -22,6 +57,8 @@
       '<label for="patyHostedSetup">Chave privada de instalação</label><input id="patyHostedSetup" type="password" autocomplete="off"></div>'+
       '<div id="patyHostedBody" role="status">Conferindo configuração...</div>'+
       '<p class="small muted">O computador deve estar ligado e a Central em execução. O servidor recebe somente as tarefas remotas e seus resultados. Permissões locais continuam valendo. A tela, senhas, conversas anteriores e arquivos pessoais não são enviados automaticamente.</p>'+
+      '<p class="small muted">A conta online e o login deste aplicativo são independentes. Tu pode deixar o aplicativo local sem senha e continuar com a conta online autenticada.</p>'+
+      '<button class="secondary" type="button" data-action="security-open">Configurar login local opcional</button>'+
       '<button type="button" class="secondary" id="patyLegacyMobile">Outra opção: conexão Tailscale</button></div>',null,"","CONEXÃO DA CONTA");
     const target=document.getElementById("patyHostedBody"),
       origin=document.getElementById("patyHostedOrigin"), key=document.getElementById("patyHostedSetup"),
@@ -32,7 +69,7 @@
     document.getElementById("patyLegacyMobile").onclick=()=>openRemote();
     let busy=false, current=null;
     function render(d, syncMode=true){
-      if(!target.isConnected)return;target.replaceChildren();current=d;
+      if(!target.isConnected)return;target.replaceChildren();current=d;renderAccountChip(d);
       if(syncMode)mode.value=d.mode||"account";
       const isAccount=mode.value==="account";
       mode.disabled=!!d.enabled;
@@ -40,7 +77,11 @@
       legacyFields.hidden=isAccount||!!d.enabled;
       const el=(tag,text,cls)=>{const n=document.createElement(tag);if(text)n.textContent=text;if(cls)n.className=cls;return n};
       target.append(el("p",d.message||"Computador não conectado",d.connected?"small muted":"small"));
-      if(d.enabled)target.append(el("p",d.connected?"Conexão ativa":"Aguardando conexão","small"));
+      if(isAccount&&d.account){
+        const identity=el("div",null,"notice");
+        identity.append(el("strong",d.account.name),el("p",d.account.email,"small"),el("p",d.account_verified?"Conta conectada e confirmada":"Conta associada · identidade não confirmada nesta sessão","small"));
+        target.append(identity);
+      }else if(d.enabled)target.append(el("p",isAccount?"Conexão sem identidade confirmada":d.connected?"Conexão ativa":"Aguardando conexão","small"));
       if(syncMode&&d.origin)origin.value=d.origin;
       if(syncMode&&d.mode==="account"&&d.device_name)name.value=d.device_name;
       if(d.enabled){const link=el("a",isAccount?"Abrir minha conta no portal":"Abrir painel móvel no servidor","small");link.href=isAccount?accountUrl:d.origin;link.target="_blank";link.rel="noreferrer noopener";target.append(link)}
@@ -71,6 +112,34 @@
     }
     mode.onchange=()=>{key.value="";code.value="";if(current)render(current,false)};
     try{render(await api("/api/hosted-mobile/settings"))}catch(err){target.textContent=err.message}
+  }
+  async function openLocalSecurity(){
+    // Same Central modal, same local authentication API; no account password.
+    const state=await api("/api/security/settings");
+    const enabled=state.enabled===true, badge=enabled?"Login local ativo":"Aplicativo sem senha";
+    const current=enabled?field("Senha atual","current_password","","password",'autocomplete="current-password" required'):"";
+    const body='<div class="wizard-step"><div class="wizard-step-head"><div><h3>Proteção deste computador</h3><small>'+badge+'</small></div></div>'+
+      '<p class="small muted">Escolhe se quer exigir um login ao abrir o aplicativo. A conta online usa a própria autenticação e continua independente.</p></div>'+
+      '<div class="fieldgrid single">'+current+
+      field("Nome de usuário local","username",state.username||"","text",'autocomplete="username" required maxlength="80" minlength="2"')+
+      field("Nova senha local","new_password","","password",'autocomplete="new-password" required')+
+      field("Repita a senha","confirm_password","","password",'autocomplete="new-password" required')+'</div>'+
+      (enabled?'<div class="buttonset mt18"><button class="secondary" type="button" id="patyLocalLogout">Sair da Central</button><button class="dangerbutton" type="button" id="patyLocalDisable">Desativar login local</button></div>':"")+
+      '<p class="small muted mt10">Não existe senha padrão. A senha local não será enviada ao portal.</p>';
+    modalOpen("Login local opcional",body,async fd=>{
+      const payload={action:enabled?"change":"setup",username:String(fd.get("username")||"").trim(),new_password:String(fd.get("new_password")||""),confirm_password:String(fd.get("confirm_password")||"")};
+      if(enabled)payload.current_password=String(fd.get("current_password")||"");
+      await post("/api/security/configure",payload,"Login local configurado.");
+    },enabled?"Salvar alteração":"Ativar login","SEGURANÇA LOCAL");
+    const disable=document.getElementById("patyLocalDisable"),logout=document.getElementById("patyLocalLogout");
+    if(disable)disable.onclick=()=>{
+      modalOpen("Desativar login local",'<p class="small muted">O aplicativo passará a abrir sem senha neste computador. A conta online continuará vinculada. Informe tua senha local para confirmar.</p>'+field("Senha atual","current_password","","password",'autocomplete="current-password" required'),async fd=>{
+        await post("/api/security/configure",{action:"disable",current_password:String(fd.get("current_password")||"")},"Login local desativado.");
+      },"Desativar login","SEGURANÇA LOCAL");
+    };
+    if(logout)logout.onclick=()=>confirm("Sair da Central","Encerrar somente a sessão local? A conta online e as tarefas não serão desconectadas.",async()=>{
+      await post("/api/security/logout",{});location.replace("/login");
+    },"Sair");
   }
   async function openRemote(){
     modalOpen("Acesso pelo celular",
