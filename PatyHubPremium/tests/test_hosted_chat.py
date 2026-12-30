@@ -80,12 +80,21 @@ class HostedChatTests(unittest.TestCase):
         self.mobile.configure({"action":"remote_chat","enabled":False})
         self.assertNotIn("chat_sync",self.mobile._snapshot(self.mobile._record()))
 
+    def test_short_greeting_returns_fast_receipt_without_provider_call(self):
+        rec=self.authorize()
+        with patch.object(self.engine.chat,"prepare") as prepare:
+            result=self.mobile._process(rec,self.command(text="Oi"));self.assertTrue(result["accepted"])
+            prepare.assert_not_called()
+            snap=self.mobile._snapshot(rec)
+            self.assertEqual(snap["jobs"][0]["status"],"completed")
+            self.assertIn("Tudo bem",snap["jobs"][0]["result"])
+            self.assertEqual(len(self.engine.chat.detail(rec["portal_chat_id"])["messages"]),2)
     def test_noninstant_uses_only_local_route_and_real_receipt(self):
         rec=self.authorize()
         with patch.object(self.engine.chat,"prepare",return_value={"local_only":True,"consent_key":"receipt","providers":[{"id":"local","url":"http://127.0.0.1:11434/v1","model":"qwen3.5:2b","adapter":"openai"}]}) as prepare,patch.object(self.engine.chat,"send",return_value="localjob") as send,patch.object(self.engine.chat,"status",return_value={"status":"success","message":{"text":"Oi, tudo bem!"}}):
-            result=self.mobile._process(rec,self.command(text="Olá!"))
+            result=self.mobile._process(rec,self.command(text="Conte uma curiosidade."))
             self.assertTrue(result["accepted"]);cid=rec["portal_chat_id"]
-            prepare.assert_called_once_with(cid,"Olá!","local")
+            prepare.assert_called_once_with(cid,"Conte uma curiosidade.","local")
             self.assertTrue(send.call_args.args[0]["local_only"])
             self.assertNotIn("approve_egress",send.call_args.args[0])
             snapshot=self.mobile._snapshot(rec)
@@ -94,7 +103,7 @@ class HostedChatTests(unittest.TestCase):
     def test_running_reply_exposes_preview_without_claiming_completion(self):
         rec=self.authorize()
         with patch.object(self.engine.chat,"prepare",return_value={"local_only":True,"consent_key":"receipt","providers":[{"id":"local","url":"http://127.0.0.1:11434/v1","model":"qwen3.5:2b","adapter":"openai"}]}),patch.object(self.engine.chat,"send",return_value="localjob"),patch.object(self.engine.chat,"status",return_value={"status":"running","partial":"Primeira frase."}):
-            self.assertTrue(self.mobile._process(rec,self.command(text="Olá!"))["accepted"])
+            self.assertTrue(self.mobile._process(rec,self.command(text="Conte uma curiosidade."))["accepted"])
             snap=self.mobile._snapshot(rec)
             self.assertEqual(snap["jobs"][0]["status"],"running")
             self.assertEqual(snap["jobs"][0]["result"],"Primeira frase.")
@@ -103,7 +112,7 @@ class HostedChatTests(unittest.TestCase):
     def test_guard_no_online_fallback(self):
         rec=self.authorize()
         with patch.object(self.engine.chat,"prepare",return_value={"local_only":False}),patch.object(self.engine.chat,"send") as send:
-            res=self.mobile._process(rec,self.command(text="Olá!"));self.assertTrue(res["accepted"])
+            res=self.mobile._process(rec,self.command(text="Conte uma curiosidade."));self.assertTrue(res["accepted"])
             send.assert_not_called()
             self.assertEqual(self.mobile._snapshot(rec)["jobs"][0]["status"],"failed")
     def test_legacy_and_unverified_cannot_authorize(self):

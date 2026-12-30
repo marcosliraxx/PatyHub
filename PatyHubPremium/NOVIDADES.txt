@@ -1,3 +1,9 @@
+PATYHUB 4.0.20
+
+- Saudações curtas e proporcionais: um “oi” recebe uma resposta breve, sem repetir exemplos de instruções.
+- Exemplos de fala orientam o comportamento, mas não são enviados como discurso pronto; a personalização original continua intacta.
+- Reforço para responder ao assunto atual, sem exagerar ou encenar.
+
 PATYHUB 4.0.19
 
 - Conversa mais espontânea em português brasileiro, respostas diretas, contexto e memórias autorizadas mais relevantes.

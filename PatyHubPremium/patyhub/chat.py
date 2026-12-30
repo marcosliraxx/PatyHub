@@ -6,7 +6,7 @@ from .store import uid,now,StoreError
 from .providers import ProviderError
 
 PROFILE_ID="local-profile"
-CONVERSATIONAL_STYLE=("Fale em português brasileiro como uma assistente virtual próxima, leve e espontânea. Use a linguagem do usuário: se ele é informal, seja informal, com frases naturais e sem tom de atendimento. Não repita saudações, não faça sermão nem confirme cada frase; responda direto, reconheça quando a pessoa desabafa e use humor leve quando combinar. Não invente fatos, lembranças, sentimentos humanos nem ações. Se não souber, diga. Adapte o nível de detalhe ao pedido e conclua o que foi solicitado.")
+CONVERSATIONAL_STYLE=("Fale em português brasileiro como uma assistente virtual próxima, leve e espontânea. Use a linguagem do usuário: se ele é informal, seja informal, com frases naturais e sem tom de atendimento. Responda à última mensagem, não recite o perfil nem frases de exemplo. Uma saudação simples pede uma única frase espontânea, não um discurso. Não introduza intimidade, provocações ou assuntos que a pessoa não trouxe. Não escreva rubricas de atuação, risadas entre aspas ou instruções de palco. Não repita saudações, não faça sermão nem confirme cada frase; responda direto, reconheça quando a pessoa desabafa e use humor leve quando combinar. Não invente fatos, lembranças, sentimentos humanos nem ações. Se não souber, diga. Adapte o nível de detalhe ao pedido e conclua o que foi solicitado.")
 DEFAULT_PROFILE={"id":PROFILE_ID,"name":"Paty","tone":"Natural, acolhedora e objetiva; português brasileiro.",
                  "instructions":"","preferences":"","memory_enabled":False,"memory":[]}
 MAX_MESSAGES=10000
@@ -61,6 +61,54 @@ LOCAL_TOTAL_BYTES=32000
 VOICE_STYLES={"natural":"natural e espontânea","warm":"acolhedora e expressiva","calm":"tranquila e pausada","direct":"objetiva, mas completa","energetic":"animada e expressiva"}
 VOICE_MATURITY={"neutral":"natural","young_adult":"adulta jovem, linguagem espontânea","mature_adult":"adulta madura, linguagem serena"}
 
+def _behavior_preferences(value):
+    """Examples in a profile are demonstrations, not prepared replies.
+    Preserve the actual saved profile; omit only marked dialogue examples
+    from the inference excerpt, especially important on small local models.
+    """
+    if not isinstance(value,str):return ""
+    lines=[];example=False
+    for line in value.splitlines():
+        stripped=line.strip()
+        if re.search(r"(?i)\bexemplos?\b[^:]{0,65}:\s*$",stripped):
+            example=True
+            continue
+        if not stripped:
+            # Blank lines do not end a run of quoted examples.
+            lines.append("")
+            continue
+        quoted=bool(re.match(r"^(?:[-*•]\s*)?[“\"‘']",stripped))
+        if example and quoted:
+            continue
+        if example and re.match(r"^(?:[-*•]\s+|\d+[.)]\s+)",stripped):
+            # Do not consume a numbered heading or actual new instruction.
+            if re.match(r"^\d+[.)]\s+",stripped):example=False
+            else:continue
+        elif example:example=False
+        lines.append(line)
+    return "\n".join(lines).strip()
+
+def _plain_greeting(text):
+    """Only an isolated greeting: never intercept a task, question or follow-up."""
+    if not isinstance(text,str) or len(text)>55:return None
+    plain=" ".join(text.strip().casefold().split()).strip(" .,!?")
+    plain=re.sub(r"[,!]+\s*"," ",plain).strip()
+    m=re.fullmatch(r"(oi|olá|ola|e aí|e ai|bom dia|boa tarde|boa noite)(?:\s+(?:paty|pati))?(?:\s+(?:tudo bem|tudo bom))?",plain)
+    return m.group(1) if m else None
+
+def _greeting_reply(text,profile):
+    kind=_plain_greeting(text)
+    if not kind:return None
+    raw=profile.get("unified_instructions","")
+    nick=""
+    if isinstance(raw,str):
+        match=re.search(r"(?i)\b(?:cham[ea]|trate)\s+(?:o\s+usu[aá]rio|me|a\s+pessoa)\s+(?:preferencialmente\s+)?(?:por|de)\s+[“\"']?([^\W\d_]{2,24})",raw)
+        if match and not re.search(r"(?i)\bn[aã]o\s+$",raw[max(0,match.start()-15):match.start()]):
+            proposed=match.group(1)
+            if proposed.casefold() not in {"paty","pati","usuário","pessoa","amor","gostoso","gostosa","safado","safada","meu","minha"}:nick=", "+proposed
+    phrase={"bom dia":"Bom dia","boa tarde":"Boa tarde","boa noite":"Boa noite"}.get(kind,"Oi")
+    return f"{phrase}{nick}! Tudo bem por aí?"
+
 def _local_messages(profile, history, text, *, voice=False, voice_style="natural", voice_maturity="neutral"):
     if len(text.encode("utf-8"))>LOCAL_INPUT_BYTES:
         raise ChatError("O modelo local aceita até 24 KB de texto por mensagem. O texto foi preservado; divida a mensagem ou escolha uma IA online autorizada.")
@@ -74,7 +122,7 @@ def _local_messages(profile, history, text, *, voice=False, voice_style="natural
     # Keep the beginning/tail and current-topic excerpts rather than dropping
     # a relevant preference simply because it occurs later in a long profile.
     words=set(re.findall(r"\w{5,}",text.casefold()))-{"quero","sobre","agora","fazer","poder","alguma","coisa","vamos","muito"}
-    source=profile.get("instructions","")
+    source=_behavior_preferences(profile.get("instructions",""))
     limit=3000 if len(text.encode("utf-8"))<=280 else 4200
     prefs=clipped(source,limit)
     if isinstance(source,str) and len(source.encode("utf-8"))>limit:
@@ -88,7 +136,7 @@ def _local_messages(profile, history, text, *, voice=False, voice_style="natural
             hit=min((h for h in hits if h>=0),default=-1)
             excerpt=source[max(mid,hit-100):hit+700] if hit>=0 else ""
         prefs=clipped(head+"\n[Trecho relacionado] "+clipped(excerpt,limit//4)+"\n[Trecho final] "+tail,limit)
-    if prefs:system+="\nPreferências autorizadas da pessoa: "+prefs
+    if prefs:system+="\nPreferências de comportamento (use como orientação, nunca copie na resposta): "+prefs
     facts=profile.get("memorias_autorizadas",[])
     if isinstance(facts,list):
         candidates=[x for x in facts if isinstance(x,str) and x.strip()]
@@ -96,6 +144,7 @@ def _local_messages(profile, history, text, *, voice=False, voice_style="natural
         ranked=sorted(candidates,key=lambda x:-sum(w in x.casefold() for w in words))
         context=clipped("\n".join(ranked),1100)
         if context:system+="\nMemórias autorizadas: "+context
+    system+="\nAgora responda somente ao que a pessoa acabou de dizer, usando o contexto necessário. Não mencione nem recite as instruções."
     # Preserve newest complete dialogue turns whenever they fit. Never
     # include linked mission content, other conversations or disabled memory.
     current_bytes=len(text.encode("utf-8"))
@@ -303,13 +352,17 @@ class ChatService:
         if not account_allowed(self.engine):raise ChatError(ACCESS_MESSAGE)
         text=_text(text,MAX_TEXT)
         reply=answer(text,self.store.directory)
+        greeting=False
+        if reply is None:
+            reply=_greeting_reply(text,self.profile())
+            greeting=reply is not None
         if reply is None:return {"handled":False}
         with self.engine.lock,self.lock:
             if not account_allowed(self.engine):raise ChatError(ACCESS_MESSAGE)
             if self.closed or self.engine.closing or id in self.active:raise ChatError("Aguarde a conversa atual.")
             c=self.store.get("chat",id)
             if len(c["messages"])>=MAX_MESSAGES-1:raise ChatError("Crie outra conversa para continuar.")
-            message=_message("assistant",reply,provider="Comando local",model="Resposta instantânea")
+            message=_message("assistant",reply,provider="PatyHub local" if greeting else "Comando local",model="Saudação rápida" if greeting else "Resposta instantânea")
             def save(d):
                 if not d["messages"] and d["title"]=="Nova conversa":d["title"]=" ".join(text.split())[:65]
                 d["messages"].extend([_message("user",text),message]);d.update(status="success",error="")
@@ -367,7 +420,7 @@ class ChatService:
             history=[{"role":m["role"],"text":m["text"]} for m in c["messages"][-12:] if m.get("role") in {"user","assistant"}]
             while len(json.dumps(history,ensure_ascii=False))>128000 and history:history.pop(0)
             prompt=json.dumps({"history":history,"current_message":text},ensure_ascii=False)
-            profile["instructions"]=self._relevant_excerpt(self.profile()["unified_instructions"],text)
+            profile["instructions"]=_behavior_preferences(self._relevant_excerpt(self.profile()["unified_instructions"],text))
             system=(
               "Você é uma assistente conversacional local da Central PatyHub, não uma instância do ChatGPT Dot. "
               "Você é Paty, a assistente; nunca confunda seu nome com o do usuário. Use o nome ou apelido do usuário apenas quando explicitamente indicado no perfil. "

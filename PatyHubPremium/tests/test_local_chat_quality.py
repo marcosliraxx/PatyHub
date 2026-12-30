@@ -5,7 +5,7 @@ from unittest.mock import patch
 from patyhub.engine import Engine
 from patyhub.store import Store
 from patyhub import ollama_setup as setup
-from patyhub.chat import ChatError,_local_messages,LOCAL_TOTAL_BYTES
+from patyhub.chat import ChatError,_local_messages,_behavior_preferences,_greeting_reply,_plain_greeting,LOCAL_TOTAL_BYTES
 from patyhub.providers import ProviderError
 
 MODELS=[{"name":setup.MODEL,"size":1300000000},{"name":setup.PREFERRED_MODEL,"size":1800000000}]
@@ -81,8 +81,8 @@ class LocalChatQualityTests(unittest.TestCase):
         self.assertEqual(self.e.ollama.status()["selected_model"],setup.PREFERRED_MODEL)
         self.assertEqual([p["model"] for p in self.e._ready_auto_providers()],[setup.MODEL])
         self.assertEqual({p["model"] for p in self.e._ready_auto_providers(include_chat_only=True)},{setup.PREFERRED_MODEL,setup.MODEL})
-        cid=self.e.chat.create();self.assertFalse(self.e.chat.instant(cid,"oi")["handled"])
-        result=self.send(cid,"oi","auto")
+        hello=self.e.chat.create();before=len(self.posts());instant=self.e.chat.instant(hello,"oi");self.assertTrue(instant["handled"]);self.assertEqual(len(self.posts()),before);self.assertIn("Tudo bem",instant["message"]["text"]);self.assertEqual(len(self.e.chat.detail(hello)["messages"]),2)
+        cid=self.e.chat.create();result=self.send(cid,"oi","auto")
         self.assertEqual(result["status"],"success",result);self.assertEqual(result["message"]["model"],setup.PREFERRED_MODEL)
         self.assertEqual(result["message"]["text"],"Olá! Como posso ajudar?")
         self.assertNotIn("Raciocínio oculto",result["message"]["text"])
@@ -109,6 +109,19 @@ class LocalChatQualityTests(unittest.TestCase):
         self.assertEqual(p["providers"][0]["model"],setup.MODEL)
         self.assertEqual(self.e.ollama.status()["selected_model"],setup.MODEL)
 
+    def test_greeting_does_not_recite_profile_or_intercept_tasks(self):
+        prefs='Trate o usuário preferencialmente por Papasito.\nExemplos de tratamento:\n- "Um texto enorme de exemplo que nunca deve virar uma resposta pronta."\n\n4. Outras orientações\nResponda com clareza.'
+        p={"unified_instructions":prefs,"instructions":prefs}
+        self.assertEqual(_greeting_reply("Oi",p),"Oi, Papasito! Tudo bem por aí?")
+        self.assertEqual(_greeting_reply("Olá, Paty!",{}),"Oi! Tudo bem por aí?")
+        self.assertIsNone(_plain_greeting("Oi, qual a capital do Pará?"))
+        self.assertIsNone(_plain_greeting("Tudo bem. Continue o que estava fazendo"))
+        self.assertNotIn("texto enorme",_behavior_preferences(prefs))
+        self.assertIn("Responda com clareza",_behavior_preferences(prefs))
+        prompt=_local_messages(p,[],"Como faço um projeto?")[0]["content"]
+        self.assertNotIn("texto enorme",prompt)
+        self.assertIn("nunca copie na resposta",prompt)
+        self.assertIn("Responda com clareza",prompt)
     def test_conversation_style_and_relevant_authorized_preferences(self):
         profile={"instructions":"Fale em português de forma leve. "+("x"*9000)+"\n[trecho relacionado] Preferência astronômica: planetas.\n[trecho final] Use tu.",
                  "memorias_autorizadas":["x"*1000,"Gosta de astronomia e planetas."]}
