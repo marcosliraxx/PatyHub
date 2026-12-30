@@ -31,6 +31,6 @@ try{
  if($view==='operation'&&!str_contains($html,'QA objetivo permitido'))throw new RuntimeException('Histórico próprio não exibido.');
  echo "PASS: render ".$view." (".strlen($html)." bytes)\n";
 }finally{
- if(function_exists('db'))foreach(['device_jobs','activation_codes','devices','tickets','requests','limits','users','plans','install'] as $name){try{db()->exec('DROP TABLE IF EXISTS '.$prefix.$name);}catch(Throwable){}}
+ if(function_exists('db'))foreach(['device_authorizations','device_jobs','activation_codes','devices','tickets','requests','limits','users','plans','install'] as $name){try{db()->exec('DROP TABLE IF EXISTS '.$prefix.$name);}catch(Throwable){}}
  foreach(array_merge($files,['portal-config.php'])as $name)@unlink($dir.'/'.$name);@rmdir($dir);
 }

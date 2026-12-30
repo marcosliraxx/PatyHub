@@ -31,8 +31,11 @@
    const open = shell.classList.toggle("mobile-menu-open");
    mobile.setAttribute("aria-expanded", String(open));
  });
- const select = shell.querySelector("#active-computer");
- if (select && select.form) select.addEventListener("change", () => select.form.requestSubmit());
+ // Event delegation also covers selector options refreshed by the live poll.
+ shell.addEventListener("change", event => {
+   const select = event.target;
+   if (select?.id === "active-computer" && select.form) select.form.requestSubmit();
+ });
 })();
 document.querySelectorAll(".account-dropdown").forEach(menu => {
  document.addEventListener("click", event => { if (menu.open && !menu.contains(event.target)) menu.open = false; });
@@ -49,3 +52,36 @@ document.querySelectorAll(".photo-picker input[type=file]").forEach(input => {
    input.form.requestSubmit();
  });
 });
+
+(() => {
+ const search = document.querySelector("#device-search");
+ const filter = document.querySelector("#device-filter");
+ if (!search || !filter) return;
+ const form = search.closest("form");
+ const norm = value => String(value ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLocaleLowerCase("pt-BR").trim();
+ function applyFilter() {
+   const list = document.querySelector("[data-computer-list]");
+   if (!list) return;
+   const cards = [...list.querySelectorAll("[data-device-card]")];
+   const term = norm(search.value);
+   const selected = filter.value;
+   let visible = 0;
+   for (const card of cards) {
+     const online = card.dataset.online === "1", paused = card.dataset.paused === "1", authorized = card.dataset.authorized === "1";
+     const matches = selected === "online" ? online : selected === "offline" ? !online :
+                     selected === "paused" ? paused : selected === "authorized" ? authorized :
+                     selected === "unauthorized" ? !authorized : true;
+     card.hidden = !matches || (term !== "" && !norm(card.dataset.deviceName).includes(term));
+     if (!card.hidden) visible++;
+   }
+   const count = list.querySelector("[data-device-result-count]");
+   if (count) count.textContent = visible + " de " + cards.length + " computadores";
+   const empty = list.querySelector("[data-empty-device-filter]");
+   if (empty) empty.hidden = visible > 0;
+ }
+ search.addEventListener("input", applyFilter);
+ filter.addEventListener("change", applyFilter);
+ form?.addEventListener("submit", event => { event.preventDefault(); applyFilter(); });
+ document.addEventListener("portal:live-updated", applyFilter);
+ applyFilter();
+})();

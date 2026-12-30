@@ -40,3 +40,53 @@
 .device-card-actions a{min-height:32px;padding:5px 10px;font-size:.78rem}
 .client-app [data-live-panel="composer"] button:disabled{opacity:.5;cursor:not-allowed}
 @media(max-width:760px){.client-hero{padding:16px;flex-wrap:wrap}.client-hero h2{font-size:1.5rem}.device-card-actions{margin-left:0}}
+
+/* Computadores: uma única barra (busca + filtro + download) e cartões. */
+.computer-toolbar{display:flex;align-items:center;gap:12px;padding:13px 15px;background:#fff;border:1px solid #d6e0e7;border-radius:8px;margin-bottom:10px;min-width:0}
+.computer-filter{display:flex;align-items:center;gap:10px;flex:1;max-width:none;margin:0;min-width:0}
+.computer-search{display:flex;align-items:center;gap:8px;flex:1;min-width:0;padding:0 12px;border:1px solid #cbd7e0;border-radius:7px;background:#fff}
+.computer-search>svg{width:18px;height:18px;color:#648597;flex:none}
+.computer-search input{width:100%;min-width:0;border:0;padding:10px 0;background:transparent;color:#15364f;box-shadow:none}
+.computer-search:focus-within{outline:2px solid var(--teal);outline-offset:1px}
+.computer-search input:focus{border:0;box-shadow:none}
+.computer-filter-select{flex:0 1 195px;min-width:125px}
+.computer-filter-select select{width:100%;padding:10px 12px;border-radius:7px;border-color:#cbd7e0;font-size:.84rem;color:#15364f}
+.js-sidebar .computer-filter-submit{display:none}
+.computer-download{flex:none;gap:9px;min-width:105px}
+.computer-download svg,.computer-card-actions svg,.computer-manage summary svg{width:18px;height:18px;flex:none}
+.computer-help{margin:0 0 18px;padding:0 3px;color:#657985;line-height:1.5}
+.computer-list-meta{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;color:#647985;font-size:.76rem;padding:0 3px 10px}
+.computer-card-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(310px,100%),1fr));align-items:start;gap:15px}
+.computer-card{min-width:0;display:grid;gap:15px;background:#fff;border:1px solid #d6e0e7;border-radius:9px;padding:18px;box-shadow:0 1px 2px #15364f08}
+.computer-card.device-selected{border-color:#00869d;box-shadow:0 0 0 1px #d6ebef}
+.computer-card[hidden],.computer-empty-filter[hidden]{display:none!important}
+.computer-card-head{display:flex;align-items:center;gap:12px;min-width:0}
+.computer-card-icon{display:grid;place-items:center;width:44px;height:44px;flex:none;background:#e7f3f5;color:#007f98;border-radius:8px}
+.computer-card-icon svg{width:23px;height:23px}
+.computer-card-title{flex:1;min-width:0}
+.computer-card-title h2{font-size:1.04rem;margin:0;overflow-wrap:anywhere;line-height:1.3}
+.device-current{font-size:.69rem;color:var(--teal);font-weight:650}
+.computer-card-head>.badge{flex:none;font-size:.72rem}
+.computer-card-info{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:12px;padding:13px 0;border-block:1px solid #e2e9ed}
+.computer-card-info>div{min-width:0;display:grid;justify-items:start;gap:5px}
+.computer-card-info small{font-size:.7rem;color:#657985}
+.computer-card-info strong{font-size:.83rem;color:#15364f;font-weight:650;overflow-wrap:anywhere}
+.computer-card-info .badge{font-size:.72rem;max-width:100%;white-space:normal}
+.computer-capabilities{display:flex;flex-wrap:wrap;gap:7px 12px;color:#657985;font-size:.74rem;line-height:1.4}
+.computer-card-actions{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:stretch}
+.computer-card-actions .btn{font-size:.78rem;padding:9px 11px;min-height:38px;gap:7px}
+.device-action-form{display:block;margin:0;max-width:none}
+.device-action-form .btn{width:100%}
+.computer-manage{border-top:1px solid #e2e9ed;padding-top:10px}
+.computer-manage summary{display:flex;align-items:center;gap:7px;cursor:pointer;color:#61747f;font-size:.78rem;font-weight:650;list-style:none}
+.computer-manage summary::-webkit-details-marker{display:none}
+.computer-manage summary::after{content:"⌄";margin-left:auto;font-size:1rem}
+.computer-manage[open] summary::after{transform:rotate(180deg)}
+.computer-manage form{margin:13px 0 0;max-width:none}
+.computer-manage form+form{padding-top:14px;border-top:1px solid #e2e9ed}
+.computer-manage form+form .btn{background:#fff;color:#a13c32;border:1px solid #e5c1bb}
+.computer-manage .check-label{font-size:.78rem;font-weight:550;align-items:flex-start}
+.computer-manage .check-label input{margin-top:3px;flex:none}
+.computer-manage p{margin:0}
+@media(max-width:620px){.computer-toolbar{gap:8px;padding:10px;flex-wrap:wrap}.computer-filter{flex:1 1 100%;gap:8px}.computer-filter-select{min-width:0;flex:0 1 130px}.computer-filter-select select{padding:10px 8px}.computer-search{padding:0 8px}.computer-search input{padding:10px 0;font-size:.83rem}.computer-download{width:100%;min-height:40px}.computer-card-grid{grid-template-columns:minmax(0,1fr);gap:11px}.computer-card{padding:14px;gap:12px}.computer-list-meta{font-size:.71rem}.computer-help{font-size:.75rem}}
+@media(max-width:350px){.computer-filter{flex-wrap:wrap}.computer-search,.computer-filter-select{flex:1 1 100%}.computer-card-actions{grid-template-columns:1fr}}

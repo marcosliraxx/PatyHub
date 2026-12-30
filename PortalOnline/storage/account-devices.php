@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 const ACCOUNT_API_LIMIT=800000;
-function entitlement(array $u): bool {return ($u['status']??'')==='active'&&(($u['role']??'')==='client'&&!empty($u['plan_id']));}
+function entitlement(array $u): bool {return ($u['status']??'')==='active'&&(($u['role']??'')==='client'&&!empty($u['plan_id'])&&(!array_key_exists('plan_active',$u)||(bool)$u['plan_active']));}
 function acc_secret(mixed $v): bool {return is_string($v)&&preg_match('/^[A-Za-z0-9_-]{32,128}$/D',$v)===1;}
 function acc_id(mixed $v): bool {return is_string($v)&&preg_match('/^[a-f0-9]{32}$/D',$v)===1;}
 function acc_str(mixed $v,int $max): string {if(!is_string($v)||!preg_match('//u',$v))return ''; $v=substr($v,0,$max);while($v!==''&&!preg_match('//u',$v))$v=substr($v,0,-1);return $v;}
@@ -9,13 +9,13 @@ function acc_online(array $d): bool {return (bool)$d['active']&&!(bool)$d['revok
 function acc_tx(callable $cb): mixed { $p=db();$p->beginTransaction();try{$out=$cb();$p->commit();return $out;}catch(Throwable $e){$p->rollBack();throw $e;} }
 function acc_lock_user(int $id): array {
     $u=q('SELECT id,name,email,role,status,plan_id FROM ph_users WHERE id=? FOR UPDATE',[$id])->fetch();
-    if(!$u||!entitlement($u))throw new DomainException('Conta sem acesso ativo à Central.');return $u;
+    if(!$u||!entitlement($u)||!(bool)q('SELECT active FROM ph_plans WHERE id=?',[$u['plan_id']])->fetchColumn())throw new DomainException('Conta sem acesso ativo à Central.');return $u;
 }
 // The photo stays private: only an authenticated, owned device response can
 // include the already normalized JPEG. No unauthenticated avatar URL or token
 // in the browser. Bad/missing/oversize images simply use an initials fallback.
 function acc_identity(array $u,array $p=[]): array {
-    $out=['name'=>(string)$u['name'],'email'=>(string)$u['email']];
+    $out=['name'=>(string)$u['name'],'email'=>(string)$u['email']];if(($p['identity_v']??null)===2)$out['id']=(int)$u['id'];
     if(($p['avatar_v']??null)===1&&function_exists('avatar_exists'))try{
         if(avatar_exists((int)$u['id'])){
             $path=avatar_path((int)$u['id']);$raw=@file_get_contents($path,false,null,0,131073);
@@ -29,7 +29,7 @@ function acc_identity(array $u,array $p=[]): array {
     return $out;
 }
 function acc_owned(int $uid,int $id,bool $lock=false): array {
-    $d=q('SELECT id,user_id,name,generation,active,revoked,last_seen,allow_mission,allow_computer FROM ph_devices WHERE id=? AND user_id=?'.($lock?' FOR UPDATE':''),[$id,$uid])->fetch();
+    $d=q('SELECT id,user_id,name,generation,active,revoked,paused,last_seen,allow_mission,allow_computer FROM ph_devices WHERE id=? AND user_id=?'.($lock?' FOR UPDATE':''),[$id,$uid])->fetch();
     if(!$d)throw new DomainException('Computador não encontrado.');return $d;
 }
 function acc_retire(int $id): void {
@@ -56,6 +56,15 @@ function acc_web_action(string $a,array $u): never {
         acc_tx(function()use($u,$id){q('SELECT id FROM ph_users WHERE id=? FOR UPDATE',[$u['id']]);acc_owned((int)$u['id'],$id,true);q('UPDATE ph_devices SET active=0,revoked=1,last_seen=0,allow_mission=0,allow_computer=0,generation="" WHERE id=?',[$id]);acc_retire($id);});
         notice('Computador desconectado. Tarefas já recebidas devem ser gerenciadas na Central.');go('devices');
     }
+    if($a==='device_pause'||$a==='device_resume'){
+        $paused=$a==='device_pause'?1:0;
+        acc_tx(function()use($u,$id,$paused){
+            acc_lock_user((int)$u['id']);$d=acc_owned((int)$u['id'],$id,true);
+            if($d['revoked'])throw new DomainException('Computador desconectado.');
+            q('UPDATE ph_devices SET paused=? WHERE id=?',[$paused,$id]);
+        });
+        notice($paused?'Envios remotos pausados. Tarefas já recebidas continuam sob controle da Central.':'Envios remotos retomados, sujeitos às permissões locais.');go('devices');
+    }
     if($a==='device_rename'){
         $name=txt('name',120);acc_tx(function()use($u,$id,$name){acc_lock_user((int)$u['id']);$d=acc_owned((int)$u['id'],$id,true);if($d['revoked'])throw new DomainException('Computador desconectado.');q('UPDATE ph_devices SET name=? WHERE id=?',[$name,$id]);});
         notice('Nome atualizado.');go('devices');
@@ -71,6 +80,7 @@ function acc_web_action(string $a,array $u): never {
         acc_tx(function()use($u,$id,$kind,$obj,$rid){
             acc_lock_user((int)$u['id']);$d=acc_owned((int)$u['id'],$id,true);
             if(!acc_online($d))throw new DomainException('Computador offline. Abra a Central antes de enviar.');
+            if(!empty($d['paused']))throw new DomainException('Envios remotos pausados neste computador.');
             if(!$d['allow_'.$kind])throw new DomainException('Autorize este modo na Central local.');
             $existing=q('SELECT id,kind,objective,generation,delivery FROM ph_device_jobs WHERE id=? AND device_id=?',[$rid,$id])->fetch();
             if($existing){if($existing['generation']!==$d['generation']||in_array($existing['delivery'],['cancelled','expired'],true))throw new DomainException('Atualize a página e gere um novo pedido.');if($existing['kind']!==$kind||$existing['objective']!==$obj)throw new DomainException('Identificador reutilizado.');return;}
@@ -129,7 +139,7 @@ function acc_enroll_password(array $p): array {
         try{$valid=verify_pass($pw,$stored);}catch(ValueError){$valid=false;}
         if(!$valid||!$u||$u['status']!=='active')throw new DomainException('E-mail ou senha inválidos.');
         if(!entitlement($u))throw new DomainException('Conta sem acesso ativo à Central.');
-        $uid=(int)$u['id'];$account=acc_identity($u);
+        $uid=(int)$u['id'];acc_lock_user($uid);$account=acc_identity($u);
         // The row lock on the authenticated user serializes quota checks.
         // A lost HTTPS response may be retried with the exact same token;
         // a different account cannot claim the existing credential.
@@ -149,7 +159,7 @@ function acc_device(array $p): array {
     $a=$p['action']??null;if($a==='enroll')return acc_enroll($p);
     if($a==='enroll_account')return acc_enroll_password($p);
     $token=$p['device_token']??null;
-    if(!acc_secret($token)||!in_array($a,['activate','disable','poll','ack'],true))throw new DomainException('Dispositivo não autorizado.');
+    if(!acc_secret($token)||!in_array($a,['activate','disable','poll','ack','verify'],true))throw new DomainException('Dispositivo não autorizado.');
     $hash=hash('sha256',$token);
     $hint=q('SELECT id,user_id FROM ph_devices WHERE token_hash=?',[$hash])->fetch();
     if(!$hint)throw new DomainException('Dispositivo não autorizado.');
@@ -167,9 +177,10 @@ function acc_device(array $p): array {
                 acc_retire($id);
                 q('UPDATE ph_devices SET generation=?,active=1,last_seen=?,allow_mission=0,allow_computer=0 WHERE id=?',[$g,time(),$id]);
             }
-            return ['ok'=>true,'account'=>$account];
+            return ['ok'=>true,'licensed'=>true,'account'=>$account];
         }
         if(!$d['active']||!hash_equals($d['generation'],$g))throw new DomainException('Acesso desativado.');
+        if($a==='verify')return ['ok'=>true,'licensed'=>true,'account'=>$account];
         if($a==='ack'){
             $ack=$p['ack']??null;if(!is_array($ack)||!acc_id($ack['id']??null)||!is_bool($ack['accepted']??null))throw new DomainException('Solicitação recusada.');
             q("UPDATE ph_device_jobs SET delivery=?,message=? WHERE id=? AND device_id=? AND generation=? AND delivery IN ('pending','sent','expired')",[$ack['accepted']?'accepted':'rejected',acc_str($ack['message']??'',500),$ack['id'],$id,$g]);
@@ -184,12 +195,23 @@ function acc_device(array $p): array {
         }
         q("UPDATE ph_device_jobs SET delivery='expired',message='Sem confirmação; confira a fila local.' WHERE device_id=? AND delivery IN ('pending','sent') AND created<?",[$id,time()-90]);
         q('DELETE FROM ph_device_jobs WHERE device_id=? AND created<?',[$id,time()-2592000]); // 30 days
-        $j=q("SELECT id,kind,objective FROM ph_device_jobs WHERE device_id=? AND generation=? AND (delivery='pending' OR (delivery='sent' AND sent<?)) ORDER BY created,id LIMIT 1",[$id,$g,time()-10])->fetch();
+        $j=!empty($d['paused'])?false:q("SELECT id,kind,objective FROM ph_device_jobs WHERE device_id=? AND generation=? AND (delivery='pending' OR (delivery='sent' AND sent<?)) ORDER BY created,id LIMIT 1",[$id,$g,time()-10])->fetch();
         if($j){q("UPDATE ph_device_jobs SET delivery='sent',sent=? WHERE id=? AND device_id=?",[time(),$j['id'],$id]);$j['generation']=$g;}
-        return ['ok'=>true,'command'=>$j?:null,'account'=>$account];
+        return ['ok'=>true,'licensed'=>true,'command'=>$j?:null,'account'=>$account];
     });
 }
 function acc_reply(array $out,int $status=200): never {http_response_code($status);header('Content-Type: application/json; charset=utf-8');echo json_encode($out,JSON_UNESCAPED_UNICODE|JSON_INVALID_UTF8_SUBSTITUTE);exit;}
+// RFC 6750-style bearer credential for native 4.0.4. Older supported
+// clients use their existing JSON device_token field. Never try one transport
+// after the other: reject mixed credentials and preserve explicit protocols.
+function acc_bearer_payload(array $p,mixed $authorization):array {
+    if($authorization===null||$authorization==='')return $p;
+    if(!is_string($authorization)||!preg_match('/^Bearer ([A-Za-z0-9_-]{32,128})$/Di',$authorization,$m)||
+       array_key_exists('device_token',$p)||!in_array($p['action']??null,['activate','verify','poll','ack','disable'],true))
+        throw new DomainException('Dispositivo não autorizado.');
+    $p['device_token']=$m[1];
+    return $p;
+}
 function account_api(): never {
     if(($_SERVER['REQUEST_METHOD']??'')!=='POST')acc_reply(['ok'=>false,'error'=>'Método inválido.'],405);
     if(!str_starts_with(strtolower($_SERVER['CONTENT_TYPE']??''),'application/json')||(int)($_SERVER['CONTENT_LENGTH']??0)>ACCOUNT_API_LIMIT)acc_reply(['ok'=>false,'error'=>'Solicitação inválida.'],400);
@@ -198,6 +220,11 @@ function account_api(): never {
         if($raw===false||strlen($raw)>ACCOUNT_API_LIMIT)throw new DomainException('Solicitação recusada.');
         $p=json_decode($raw,true,16,JSON_THROW_ON_ERROR);
         if(!is_array($p))throw new DomainException('Solicitação recusada.');
+        $auth=$_SERVER['HTTP_AUTHORIZATION']??null;$redirected=$_SERVER['REDIRECT_HTTP_AUTHORIZATION']??null;
+        if($auth!==null&&$redirected!==null&&$auth!==$redirected)throw new DomainException('Dispositivo não autorizado.');
+        // CGI/Apache can expose the same genuine header through either normal
+        // variable. This does not synthesize a missing Authorization header.
+        $p=acc_bearer_payload($p,$auth??$redirected);
         if(($p['action']??null)==='enroll')throttle('device-enroll','',30,600);
         acc_reply(acc_device($p));
     }catch(DomainException $x){acc_reply(['ok'=>false,'error'=>$x->getMessage()],403);}

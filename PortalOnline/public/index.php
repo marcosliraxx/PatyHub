@@ -4,6 +4,7 @@ declare(strict_types=1);
 if(isset($_GET['api'])){require __DIR__.'/relay.php';exit;}
 require dirname(__DIR__).'/storage/portal.php';
 require dirname(__DIR__).'/storage/account-devices.php';
+require dirname(__DIR__).'/storage/device-auth.php';
 require dirname(__DIR__).'/storage/avatar.php';
 require dirname(__DIR__).'/storage/branding.php';
 portal_headers();
@@ -11,7 +12,10 @@ if(isset($_GET['branding']))brand_meta();
 if(isset($_GET['manifest']))brand_manifest();
 if(isset($_GET['brand']))brand_asset($_GET['brand']);
 if(isset($_GET['account_api']))account_api();
+if(isset($_GET['device_authorization']))native_auth_start_http();
+if(isset($_GET['device_token']))native_auth_token_http();
 portal_session();
+if(($_GET['view']??null)==='native_authorize')native_auth_page();
 if(isset($_GET['avatar']))avatar_stream();
 $view=is_string($_GET['view']??null)?$_GET['view']:'home';
 $allowed=['home','solutions','resources','plans','login','register','setup','account','billing','downloads','devices','operation','profile','support','admin','admin_plans','admin_clients','admin_orders','admin_support','admin_branding','mobile','privacy'];
@@ -23,6 +27,11 @@ try{
   if($view==='mobile'){must_user();go($u['role']==='owner'?'admin':'operation');}
   if(in_array($view,['account','billing','downloads','devices','operation','profile','support'],true))$u=must_user();
   if($u&&$u['role']==='owner'&&in_array($view,['account','billing','downloads','devices','operation','support'],true))go('admin');
+  if($view==='downloads'&&$u&&$u['role']==='client'){
+      // One canonical Computers page; retain a valid selected device only.
+      $view='devices';$ctx=portal_devices_context($u,$_GET['device']??null);
+      header('Location: '.portal_view_url('devices',$ctx['id']),true,303);exit;
+  }
   if(str_starts_with($view,'admin'))$u=must_owner();
   if($view==='setup'&&cfg())go('login');
 }catch(DomainException $x){$error=$x->getMessage();}
@@ -40,17 +49,18 @@ function form(string $action,string $contents,string $label): string {
 function heading(string $k,string $title,string $desc=''): void {echo '<div class="pagehead"><p class="eyebrow">'.e($k).'</p><h1>'.e($title).'</h1><p>'.e($desc).'</p></div>';}
 function badge(string $s): string {$labels=['pending'=>'Aguardando avaliação','approved'=>'Aprovado','declined'=>'Recusado','active'=>'Ativa','blocked'=>'Bloqueada','open'=>'Aberto','closed'=>'Encerrado'];return '<span class="badge '.e($s).'">'.e($labels[$s]??$s).'</span>';}
 function portal_icon(string $key):string {
- $paths=['dashboard'=>'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z','clients'=>'M16 21v-2a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v2 M9 3a4 4 0 1 0 0 8a4 4 0 0 0 0-8z M18 8h4 M20 6v4','plans'=>'M3 5h18v14H3z M3 10h18 M7 15h4','orders'=>'M6 4h12v16H6z M9 9h6 M9 13h6 M9 16h4','support'=>'M4 5h16v11H9l-5 4z M8 9h8 M8 12h6','computer'=>'M3 4h18v13H3z M12 17v4 M7 21h10','tasks'=>'M5 4h14v16H5z M8 8l1 1 2-2 M13 8h3 M8 13l1 1 2-2 M13 13h3','download'=>'M12 3v12 M7 10l5 5 5-5 M4 17v4h16v-4','profile'=>'M12 3a4 4 0 1 0 0 8a4 4 0 0 0 0-8z M4 21v-2a8 8 0 0 1 16 0v2','shield'=>'M12 3l8 3v5c0 5-3 8-8 10-5-2-8-5-8-10V6z M9 12l2 2 4-4','home'=>'M3 11l9-8 9 8v10h-6v-6H9v6H3z','plus'=>'M12 5v14 M5 12h14','refresh'=>'M20 11a8 8 0 1 0-3 6.2 M20 4v7h-7','chat'=>'M4 5h16v11H9l-5 4z','settings'=>'M12 3l2 3 4 1 1 4 2 1-2 2-1 4-4 1-2 2-2-2-4-1-1-4-2-2 2-1 1-4 4-1z M12 9a3 3 0 1 0 0 6a3 3 0 0 0 0-6z'];
+ $paths=['dashboard'=>'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z','clients'=>'M16 21v-2a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v2 M9 3a4 4 0 1 0 0 8a4 4 0 0 0 0-8z M18 8h4 M20 6v4','plans'=>'M3 5h18v14H3z M3 10h18 M7 15h4','orders'=>'M6 4h12v16H6z M9 9h6 M9 13h6 M9 16h4','support'=>'M4 5h16v11H9l-5 4z M8 9h8 M8 12h6','computer'=>'M3 4h18v13H3z M12 17v4 M7 21h10','tasks'=>'M5 4h14v16H5z M8 8l1 1 2-2 M13 8h3 M8 13l1 1 2-2 M13 13h3','download'=>'M12 3v12 M7 10l5 5 5-5 M4 17v4h16v-4','profile'=>'M12 3a4 4 0 1 0 0 8a4 4 0 0 0 0-8z M4 21v-2a8 8 0 0 1 16 0v2','shield'=>'M12 3l8 3v5c0 5-3 8-8 10-5-2-8-5-8-10V6z M9 12l2 2 4-4','home'=>'M3 11l9-8 9 8v10h-6v-6H9v6H3z','plus'=>'M12 5v14 M5 12h14','refresh'=>'M20 11a8 8 0 1 0-3 6.2 M20 4v7h-7','chat'=>'M4 5h16v11H9l-5 4z','search'=>'M10.5 4a6.5 6.5 0 1 0 0 13a6.5 6.5 0 0 0 0-13z M15.4 15.4L21 21','pause'=>'M9 5H6v14h3z M18 5h-3v14h3z','play'=>'M7 4l14 8-14 8z','settings'=>'M12 3l2 3 4 1 1 4 2 1-2 2-1 4-4 1-2 2-2-2-4-1-1-4-2-2 2-1 1-4 4-1z M12 9a3 3 0 1 0 0 6a3 3 0 0 0 0-6z'];
  return '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="'.e($paths[$key]??$paths['dashboard']).'"/></svg>';
 }
 function portal_view_url(string $view,int $deviceId=0,string $mode=''):string{
+ if($view==='downloads')$view='devices';
  return '/?view='.rawurlencode($view).($deviceId>0?'&device='.$deviceId:'').($view==='operation'&&$mode==='mission'?'&mode=mission':'');
 }
 function portal_devices_context(array $u,mixed $requested):array{
  // The selector is a page-local context, never a session-global target.
  // Only devices from the authenticated client's own, active-entitlement list
  // can be selected. Invalid/foreign/revoked IDs never choose another computer.
- $devices=entitlement($u)?q('SELECT id,name,active,revoked,last_seen,allow_mission,allow_computer,created_at FROM ph_devices WHERE user_id=? AND revoked=0 ORDER BY id DESC',[$u['id']])->fetchAll():[];
+ $devices=entitlement($u)?q('SELECT id,name,active,revoked,paused,last_seen,allow_mission,allow_computer,created_at FROM ph_devices WHERE user_id=? AND revoked=0 ORDER BY id DESC',[$u['id']])->fetchAll():[];
  $id=(is_string($requested)||is_int($requested))?filter_var($requested,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]):false;
  $selected=null;foreach($devices as $d)if($id!==false&&(int)$d['id']===$id){$selected=$d;break;}
  return ['devices'=>$devices,'selected'=>$selected,'id'=>$selected?(int)$selected['id']:0];
@@ -63,7 +73,7 @@ function account_menu(array $u,string $view,int $deviceId=0):void{
  $owner=$u['role']==='owner';
  echo '<details class="account-dropdown"><summary aria-label="Menu do usuário" title="Menu do usuário">'.avatar_markup($u,'header-avatar').'<svg viewBox="0 0 24 24" class="account-arrow" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M7 10l5 5 5-5"/></svg></summary><div class="account-menu"><div class="account-menu-name"><strong>'.e($u['name']).'</strong><small>'.e($u['email']).'</small></div>';
  $links=$owner?[['admin','Painel','dashboard'],['profile','Perfil','profile'],['admin_support','Atendimento','support']]:[['account','Visão geral','dashboard'],['billing','Planos','plans'],['downloads','Downloads','download'],['profile','Perfil','profile'],['support','Atendimento','support']];
- foreach($links as [$route,$label,$icon])echo '<a href="'.e(portal_view_url($route,$deviceId)).'"'.(!$owner&&$view===$route&&in_array($route,['billing','downloads','profile','support'],true)?' aria-current="page"':'').'>'.portal_icon($icon).e($label).'</a>';
+ foreach($links as [$route,$label,$icon])echo '<a href="'.e(portal_view_url($route,$deviceId)).'"'.(!$owner&&$view===$route&&in_array($route,['billing','profile','support'],true)?' aria-current="page"':'').'>'.portal_icon($icon).e($label).'</a>';
  echo form('logout','','Sair').'</div></details>';
 }
 $internal=$u&&in_array($view,['account','billing','downloads','devices','operation','profile','support','admin','admin_plans','admin_clients','admin_orders','admin_support','admin_branding'],true);
@@ -74,13 +84,13 @@ $selectedDevice=$deviceContext['selected'];$selectedDeviceId=$deviceContext['id'
 $mode=$view==='operation'&&($_GET['mode']??null)==='mission'?'mission':'';
 $clientTitle=['account'=>'Visão geral','operation'=>$mode==='mission'?'Missões':'Conversar','devices'=>'Computadores','billing'=>'Planos','downloads'=>'Downloads','profile'=>'Perfil','support'=>'Atendimento'][$view]??'Central';
 ?><!doctype html>
-<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title><?=e(brand_name())?> | Gestão e automação inteligente</title><meta name="description" content="<?=e(brand_name())?>: gestão de tarefas, automação do computador e trabalho inteligente em um só lugar."><link rel="stylesheet" href="/portal.css?v=4"><link rel="stylesheet" href="/admin-layout.css?v=4"><link rel="stylesheet" href="/customer-layout.css?v=5"><link rel="stylesheet" href="/sidebar.css?v=2"><link rel="icon" href="/?brand=ico&v=<?=e(brand_config()['version'])?>" type="image/x-icon"><link rel="apple-touch-icon" href="<?=e(brand_logo_url())?>"><link rel="manifest" href="/?manifest=1"><meta name="theme-color" content="#15364f"><script src="/pwa.js?v=1" defer></script></head>
+<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title><?=e(brand_name())?> | Gestão e automação inteligente</title><meta name="description" content="<?=e(brand_name())?>: gestão de tarefas, automação do computador e trabalho inteligente em um só lugar."><link rel="stylesheet" href="/portal.css?v=4"><link rel="stylesheet" href="/admin-layout.css?v=4"><link rel="stylesheet" href="/customer-layout.css?v=6"><link rel="stylesheet" href="/sidebar.css?v=3"><link rel="icon" href="/?brand=ico&v=<?=e(brand_config()['version'])?>" type="image/x-icon"><link rel="apple-touch-icon" href="<?=e(brand_logo_url())?>"><link rel="manifest" href="/?manifest=1"><meta name="theme-color" content="#15364f"><script src="/pwa.js?v=1" defer></script></head>
 <body class="<?=$clientShell?'internal client-app':($internal?'internal':'public-site')?>">
-<?php if($clientShell):?><script src="/portal-live.js?v=5" defer></script><?php endif?>
-<?php if($internal):?><script src="/sidebar.js?v=2" defer></script><?php endif?>
+<?php if($clientShell):?><script src="/portal-live.js?v=6" defer></script><?php endif?>
+<?php if($internal):?><script src="/sidebar.js?v=3" defer></script><?php endif?>
 <?php if($clientShell):?><div class="app-shell unified-shell client-shell" id="portal-shell" data-active-device="<?=e($selectedDeviceId)?>"><header class="topbar client-topbar"><div class="bar-inner">
 <div class="client-crumb"><button class="sidebar-toggle mobile-toggle" type="button" aria-controls="portal-sidebar" aria-expanded="false" aria-label="Abrir menu" title="Menu"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button><span>Central</span><span aria-hidden="true">/</span><strong><?=e($clientTitle)?></strong></div>
-<form method="get" action="/" class="computer-selector" aria-label="Computador ativo"><input type="hidden" name="view" value="<?=e($view)?>"><?php if($mode):?><input type="hidden" name="mode" value="<?=e($mode)?>"><?php endif?><label for="active-computer"><?=portal_icon('computer')?><span class="sr-only">Computador selecionado</span></label><select id="active-computer" name="device" aria-label="Selecionar computador" <?=!$deviceContext['devices']?'disabled':''?>><option value="">— Selecionar computador —</option><?php foreach($deviceContext['devices'] as $d):?><option value="<?=e($d['id'])?>" <?=((int)$d['id']===$selectedDeviceId)?'selected':''?>><?=e($d['name'])?> · <?=acc_online($d)?'Online':'Offline'?></option><?php endforeach?></select><button class="btn ghost select-computer-submit" type="submit">Selecionar</button></form>
+<form method="get" action="/" class="computer-selector" aria-label="Computador ativo" data-live-panel="device-selector"><input type="hidden" name="view" value="<?=e($view)?>"><?php if($mode):?><input type="hidden" name="mode" value="<?=e($mode)?>"><?php endif?><label for="active-computer"><?=portal_icon('computer')?><span class="sr-only">Computador selecionado</span></label><select id="active-computer" name="device" aria-label="Selecionar computador" <?=!$deviceContext['devices']?'disabled':''?>><option value="">— Selecionar computador —</option><?php foreach($deviceContext['devices'] as $d):?><option value="<?=e($d['id'])?>" <?=((int)$d['id']===$selectedDeviceId)?'selected':''?>><?=e($d['name'])?> · <?=acc_online($d)?'Online':'Offline'?><?=!empty($d['paused'])?' · Pausado':''?></option><?php endforeach?></select><button class="btn ghost select-computer-submit" type="submit">Selecionar</button></form>
 <div class="topactions"><a class="header-icon" href="<?=e(portal_view_url($view,$selectedDeviceId,$mode))?>" title="Atualizar" aria-label="Atualizar"><?=portal_icon('refresh')?></a><?php if(entitlement($u)):?><a class="header-icon" href="<?=e(portal_view_url('operation',$selectedDeviceId,'mission'))?>#nova-tarefa" title="Nova missão" aria-label="Nova missão"><?=portal_icon('plus')?></a><?php endif?><?php account_menu($u,$view,$selectedDeviceId);?></div></div></header>
 <?php else:?>
 <header class="topbar"><div class="bar-inner"><a class="brand" href="/"><img src="<?=e(brand_logo_url())?>" alt="" width="42" height="42"><span><?=brand_label()?><small>EMPRESA DIGITAL</small></span></a>
@@ -133,6 +143,6 @@ $clientTitle=['account'=>'Visão geral','operation'=>$mode==='mission'?'Missões
 <?php elseif($u&&str_starts_with($view,'admin')):require dirname(__DIR__).'/storage/admin-view.php';?>
 <?php elseif($u&&in_array($view,['account','billing','downloads','devices','operation','profile','support'],true)):try{require dirname(__DIR__).'/storage/customer-view.php';}catch(Throwable){echo '<div class="alert error" role="alert">Não foi possível carregar tua área agora. Tente novamente.</div>';}?>
 <?php elseif($error!==''):?><div class="wrap section"><h2>Não foi possível abrir esta página.</h2><a href="/">Voltar à página inicial</a></div><?php endif?>
-</main><?php if($internal):?><?php if($clientShell):?><footer class="client-footer"><span><?=e(brand_name())?> · Central online</span><span data-live-panel="connection"><span class="connection-dot <?=$selectedDevice?(acc_online($selectedDevice)?'online':'offline'):'unselected'?>" role="img" aria-label="<?=$selectedDevice?(acc_online($selectedDevice)?'Computador online':'Computador offline'):'Nenhum computador selecionado'?>" title="<?=$selectedDevice?(acc_online($selectedDevice)?'Computador online':'Computador offline'):'Nenhum computador selecionado'?>"></span></span></footer><?php endif?></div><?php else:?>
+</main><?php if($internal):?><?php if($clientShell):?><footer class="client-footer"><span><?=e(brand_name())?> · Central online</span><span data-live-panel="connection"><span class="connection-dot <?=$selectedDevice?(acc_online($selectedDevice)?'online':'offline'):'unselected'?>" role="img" aria-label="<?=$selectedDevice?(acc_online($selectedDevice)?'Computador online':'Computador offline').(!empty($selectedDevice['paused'])?' · acesso remoto pausado':''):'Nenhum computador selecionado'?>" title="<?=$selectedDevice?(acc_online($selectedDevice)?'Computador online':'Computador offline').(!empty($selectedDevice['paused'])?' · acesso remoto pausado':''):'Nenhum computador selecionado'?>"></span></span></footer><?php endif?></div><?php else:?>
 <footer class="footer"><div class="wrap foot-grid"><div><a class="brand" href="/"><img src="<?=e(brand_logo_url())?>" width="38" height="38" alt=""><span><?=brand_label()?><small>EMPRESA DIGITAL</small></span></a><p>Gestão e automação inteligente.</p></div><div><strong>Plataforma</strong><a href="/?view=solutions">Soluções</a><a href="/?view=plans">Planos</a><a href="/?view=privacy">Segurança e privacidade</a></div><div><strong>Minha área</strong><a href="/?view=login">Entrar</a><a href="/?view=register">Cadastro</a><?php if(!cfg()):?><a href="/?view=setup">Instalação inicial</a><?php endif?></div></div><div class="wrap foot-bottom"><span>© <?=date('Y')?> <?=e(brand_name())?> · Empresa digital</span><span>Feito para o trabalho real.</span></div></footer><?php endif?>
 </body></html>

@@ -65,7 +65,7 @@ function db(): PDO {static $pdo=null;if(!$pdo){$c=cfg();if(!$c)throw new DomainE
 function q(string $sql,array $p=[]): PDOStatement {$s=db()->prepare($sql);$s->execute($p);return $s;}
 function user(): ?array {
     if(!cfg()||!isset($_SESSION['uid']))return null;
-    $u=q('SELECT id,name,email,role,status,plan_id,password_hash FROM ph_users WHERE id=?',[(int)$_SESSION['uid']])->fetch();
+    $u=q('SELECT id,name,email,role,status,plan_id,password_hash,(SELECT active FROM ph_plans WHERE id=ph_users.plan_id) AS plan_active FROM ph_users WHERE id=?',[(int)$_SESSION['uid']])->fetch();
     if(!$u||$u['status']!=='active'||!hash_equals(hash('sha256',$u['password_hash']),(string)($_SESSION['auth_version']??''))){unset($_SESSION['uid']);return null;}unset($u['password_hash']);return $u;
 }
 function login_user(int $id): void {$h=q('SELECT password_hash FROM ph_users WHERE id=?',[$id])->fetchColumn();session_regenerate_id(true);$_SESSION=['uid'=>$id,'auth_version'=>hash('sha256',(string)$h),'csrf'=>bin2hex(random_bytes(32)),'at'=>time()];}
@@ -148,7 +148,10 @@ function process(string $action): never {
        $u=q('SELECT id,password_hash,role,status FROM ph_users WHERE email=?',[$email])->fetch();
        $hash=$u['password_hash']??'$2y$12$YyFSGc5CcJ7wqjEx5XgKx.EQH/PScsYp9ZYvH0yFNiZTm3u3nKC6W';
        if(!verify_pass(pass_field(),$hash)||!$u||$u['status']!=='active')throw new DomainException('E-mail ou senha inválidos.');
-       login_user((int)$u['id']);go($u['role']==='owner'?'admin':'account');
+       $native=$_SESSION['native_device_request']??null;
+       login_user((int)$u['id']);
+       if(is_string($native)&&preg_match('/^[a-f0-9]{32}$/D',$native)){$_SESSION['native_device_request']=$native;go('native_authorize');}
+       go($u['role']==='owner'?'admin':'account');
     }
     if($action==='logout'){$_SESSION=[];session_regenerate_id(true);go();}
     $u=must_user();

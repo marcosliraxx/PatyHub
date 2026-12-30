@@ -13,18 +13,18 @@ final class Result {
     public function fetchColumn(): mixed {return $this->value;}
 }
 final class FixtureDb {
-    public array $users=[], $codes=[], $devices=[], $jobs=[];
+    public array $users=[], $codes=[], $devices=[], $jobs=[], $grants=[], $plans=[1=>1,2=>1];
     private ?array $backup=null;
     public int $last=0;
     public function beginTransaction(): bool {
         if ($this->backup!==null) throw new LogicException('nested transaction');
-        $this->backup=[$this->users,$this->codes,$this->devices,$this->jobs,$this->last];
+        $this->backup=[$this->users,$this->codes,$this->devices,$this->jobs,$this->last,$this->grants,$this->plans];
         return true;
     }
     public function commit(): bool {$this->backup=null;return true;}
     public function rollBack(): bool {
         if($this->backup===null)throw new LogicException('no transaction');
-        [$this->users,$this->codes,$this->devices,$this->jobs,$this->last]=$this->backup;
+        [$this->users,$this->codes,$this->devices,$this->jobs,$this->last,$this->grants,$this->plans]=$this->backup;
         $this->backup=null;return true;
     }
     public function lastInsertId(): string {return (string)$this->last;}
@@ -39,6 +39,35 @@ function q(string $sql,array $p=[]): Result {
     // Strip lock syntax only to dispatch fixture operations. Actual source
     // retains locking; this fixture does not model MySQL locking semantics.
     $s=str_replace(' for update','',$s);
+    if(str_starts_with($s,'select active from ph_plans where id=?'))return new Result($d->plans[(int)$p[0]]??false);
+    if(str_starts_with($s,'select password_hash from ph_users where id=?'))return new Result($d->users[(int)$p[0]]['password_hash']??false);
+    if(str_starts_with($s,'select * from ph_device_authorizations where request_id=?'))return new Result($d->grants[$p[0]]??false);
+    if(str_starts_with($s,'select * from ph_device_authorizations where device_code_hash=?')){
+        foreach($d->grants as $r)if(hash_equals($r['device_code_hash'],$p[0]))return new Result($r);
+        return new Result;
+    }
+    if(str_starts_with($s,'delete from ph_device_authorizations where expires<?')){
+        foreach($d->grants as $id=>$r)if($r['expires']<$p[0])unset($d->grants[$id]);
+        return new Result;
+    }
+    if(str_starts_with($s,'insert into ph_device_authorizations')){
+        [$id,$code,$email,$name,$challenge,$expires]=$p;
+        $d->grants[$id]=['request_id'=>$id,'device_code_hash'=>$code,'expected_email'=>$email,'device_name'=>$name,
+            'code_challenge'=>$challenge,'expires'=>$expires,'last_poll'=>0,'status'=>'pending','approved_user'=>null,'auth_version'=>null,'device_id'=>null];
+        return new Result;
+    }
+    if(str_starts_with($s,'update ph_device_authorizations set status=?')){
+        [$status,$uid,$version,$id]=$p;$d->grants[$id]=array_replace($d->grants[$id],['status'=>$status,'approved_user'=>$uid,'auth_version'=>$version]);return new Result;
+    }
+    if(str_starts_with($s,'update ph_device_authorizations set last_poll=?')){
+        $d->grants[$p[1]]['last_poll']=$p[0];return new Result;
+    }
+    if(str_starts_with($s,'update ph_device_authorizations set device_id=?')){
+        $d->grants[$p[1]]['device_id']=$p[0];return new Result;
+    }
+    if(str_starts_with($s,'update ph_devices set paused=?')){
+        $d->devices[(int)$p[1]]['paused']=$p[0];return new Result;
+    }
     if(str_contains($s,'select ') && str_contains($s,' from ph_users where email=?')){
         foreach($d->users as $u)if(($u['email']??null)===$p[0])return new Result($u);
         return new Result;
@@ -79,7 +108,7 @@ function q(string $sql,array $p=[]): Result {
     if(str_starts_with($s,'insert into ph_devices')){
         $id=++$d->last;
         $d->devices[$id]=['id'=>$id,'user_id'=>(int)$p[0],'name'=>$p[1],'token_hash'=>$p[2],'generation'=>$p[3],
-            'active'=>0,'revoked'=>0,'last_seen'=>0,'allow_mission'=>0,'allow_computer'=>0];
+            'active'=>0,'revoked'=>0,'paused'=>0,'last_seen'=>0,'allow_mission'=>0,'allow_computer'=>0];
         return new Result;
     }
     if(str_starts_with($s,'update ph_devices set active=0')){

@@ -9,7 +9,7 @@ $dir=$src.'/qa-'.bin2hex(random_bytes(6));if(!mkdir($dir,0700))throw new Runtime
 $prefix='phqa_'.bin2hex(random_bytes(4)).'_';
 function check(bool $ok,string $name):void {if(!$ok)throw new RuntimeException('FALHA: '.$name);echo "PASS: $name\n";}
 function rejected(callable $cb,string $name):void {try{$cb();}catch(DomainException){check(true,$name);return;}throw new RuntimeException('FALHA: '.$name);}
-$files=['portal.php','portal-schema.php','account-schema.php','account-devices.php'];
+$files=['portal.php','portal-schema.php','account-schema.php','account-devices.php','device-auth.php'];
 try{
  foreach($files as $file){
   $raw=file_get_contents($src.'/'.$file);
@@ -19,7 +19,7 @@ try{
  }
  // Includes the private configuration locally, never copies or prints password.
  file_put_contents($dir.'/portal-config.php',"<?php return require ".var_export($live,true).";\n");chmod($dir.'/portal-config.php',0600);
- require $dir.'/portal.php';require $dir.'/account-devices.php';
+ require $dir.'/portal.php';require $dir.'/account-devices.php';require $dir.'/device-auth.php';
  foreach(array_merge(require $dir.'/portal-schema.php',require $dir.'/account-schema.php') as $sql)db()->exec($sql);
  $t=fn($name)=>$prefix.$name;
  $plan=(int)q('SELECT id FROM '.$t('plans').' ORDER BY id LIMIT 1')->fetchColumn();
@@ -55,6 +55,27 @@ try{
  rejected(fn()=>acc_device(array_merge($native,['email'=>'no-plan@example.invalid','password'=>$passwords['no-plan']])),'conta sem plano não vincula instalação');
  check(!acc_owned($id['a'],$nativeId)['active']&&!acc_owned($id['a'],$nativeId)['allow_computer'],'instalação não libera acesso remoto automaticamente');
  rejected(fn()=>acc_owned($id['b'],$secondId),'computador por senha isolado do outro cliente');
+ $verifier=native_b64(random_bytes(32));$challenge=native_b64(hash('sha256',$verifier,true));
+ $grequest=['client_id'=>NATIVE_CLIENT,'scope'=>NATIVE_SCOPE,'email'=>'a@example.invalid','device_name'=>'PC autorizado pelo portal',
+    'code_challenge_method'=>'S256','code_challenge'=>$challenge];
+ $grant=native_start($grequest);$requestId=substr($grant['verification_uri_complete'],-32);
+ $newGeneration=bin2hex(random_bytes(16));
+ $exchange=['client_id'=>NATIVE_CLIENT,'grant_type'=>NATIVE_GRANT,'device_code'=>$grant['device_code'],
+    'code_verifier'=>$verifier,'generation'=>$newGeneration];
+ check(native_exchange($exchange)['error']==='authorization_pending','grant aguarda consentimento no portal');
+ $auser=q('SELECT id,name,email,role,status,plan_id,password_hash FROM '.$t('users').' WHERE id=?',[$id['a']])->fetch();
+ $buser=q('SELECT id,name,email,role,status,plan_id,password_hash FROM '.$t('users').' WHERE id=?',[$id['b']])->fetch();
+ rejected(fn()=>native_consent($requestId,$buser,hash('sha256',$buser['password_hash']),true),'outra conta não aprova grant');
+ native_consent($requestId,$auser,hash('sha256',$auser['password_hash']),true);
+ $linked=native_exchange($exchange);$linkedId=$linked['device_id'];$newToken=$linked['access_token'];
+ check($linked['token_type']==='Bearer'&&$linked['account']['id']===$id['a']&&native_exchange($exchange)['device_id']===$linkedId&&native_exchange($exchange)['access_token']===$newToken,'grant S256 emite bearer idempotente à conta esperada');
+ check(native_exchange(array_merge($exchange,['code_verifier'=>str_repeat('X',43)]))['error']==='invalid_grant','verificador incorreto rejeitado');
+ $licensed=acc_device(acc_bearer_payload(['action'=>'activate','generation'=>$newGeneration,'identity_v'=>2],'Bearer '.$newToken));
+ check($licensed['licensed']===true&&$licensed['account']['id']===$id['a'],'ativação confirma licença e ID estável');
+ q('UPDATE '.$t('plans').' SET active=0 WHERE id=?',[$plan]);
+ rejected(fn()=>acc_device(['action'=>'verify','device_token'=>$newToken,'generation'=>$newGeneration]),'plano inativo bloqueia verificação');
+ q('UPDATE '.$t('plans').' SET active=1 WHERE id=?',[$plan]);
+ 
 
  rejected(fn()=>acc_owned($id['b'],$da),'cliente B não acessa computador A');
  rejected(fn()=>acc_owned($id['owner'],$da),'admin não acessa computador A');
@@ -80,6 +101,6 @@ try{
  check((int)q('SELECT COUNT(*) FROM '.$t('device_jobs').' j JOIN '.$t('devices').' d ON d.id=j.device_id WHERE d.user_id=?',[$id['a']])->fetchColumn()===1,'histórico específico por conta');
  echo "QA MYSQL CONCLUÍDO.\n";
 }finally{
- if(function_exists('db'))foreach(['device_jobs','activation_codes','devices','tickets','requests','limits','users','plans','install'] as $name){try{db()->exec('DROP TABLE IF EXISTS '.$prefix.$name);}catch(Throwable){}}
+ if(function_exists('db'))foreach(['device_authorizations','device_jobs','activation_codes','devices','tickets','requests','limits','users','plans','install'] as $name){try{db()->exec('DROP TABLE IF EXISTS '.$prefix.$name);}catch(Throwable){}}
  foreach(array_merge($files,['portal-config.php'])as $name)@unlink($dir.'/'.$name);@rmdir($dir);
 }
