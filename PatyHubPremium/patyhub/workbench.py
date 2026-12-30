@@ -26,6 +26,7 @@ def capability_status(engine):
 
 
 def summary(engine):
+    from .storage_inspector import projects
     s=engine.store
     files=[{k:r[k] for k in ("id","title","fmt","version","created_at")} for r in s.all("artifact")]
     missions=s.all("mission")
@@ -35,7 +36,7 @@ def summary(engine):
                  state=next((item["state"] for item in reversed(approvals) if item["aid"]==a["id"]),""))
             for m in missions for a in m["actions"] if a["tipo"]=="criar" and a["status"]=="pendente"]
     return dict(watches=s.all("watch"),drafts=drafts,facts=s.all("fact"),goals=s.all("goal"),spaces=s.all("space"),files=files,
-                audit=timeline(s),blind=gate.blind,pending=pending,inbox=s.all("inbox")[-60:],capabilities=capability_status(engine))
+                storage_projects=projects(s),audit=timeline(s),blind=gate.blind,pending=pending,inbox=s.all("inbox")[-60:],capabilities=capability_status(engine))
 
 def handle(engine,d):
     op=d["op"]
@@ -46,6 +47,9 @@ def handle(engine,d):
         if not isinstance(t,str) or not 1<=len(t.strip())<=limit:
             raise StoreError(f"Preencha o campo com até {limit} caracteres.")
         return t.strip()
+    if op=="inspect_storage":
+        from .storage_inspector import inspect_project
+        return {"storage":inspect_project(s,key,duplicates=d.get("duplicates",True))}
     if op=="watch":
         engine.watchers.register(field(limit=2048),d["minutes"])
         return {}

@@ -13,6 +13,18 @@ from .store import StoreError, protect, unprotect
 
 CONFIG = "hosted-mobile"
 DEFAULT_ORIGIN = "https://patyhub.digital.log.br"
+ACCOUNT_ENDPOINT = DEFAULT_ORIGIN + "/index.php?account_api=1"
+ACCOUNT_DEVICES = DEFAULT_ORIGIN + "/?view=devices"
+
+def account_mode(rec):
+    return rec.get("mode") == "account"
+
+def device_name(value):
+    if not isinstance(value,str):raise RemoteError("Nome do computador inválido.")
+    value=value.strip()
+    if not value or len(value)>80 or any(ord(ch)<32 or ord(ch)==127 for ch in value):
+        raise RemoteError("Informe um nome de computador de até 80 caracteres.")
+    return value
 TOKEN = re.compile(r"[A-Za-z0-9_-]{32,128}\Z")
 RID = re.compile(r"[a-f0-9]{32}\Z")
 
@@ -33,7 +45,7 @@ class HostedMobile:
         self.engine=engine; self.store=engine.store; self.request=request or self._request
         self.seal=seal; self.unseal=unseal; self.lock=threading.RLock()
         self.stop=threading.Event();self.wake=threading.Event();self.connected=False
-        self.message="Acesso próprio desativado.";self.last=0
+        self.message="Computador não conectado.";self.last=0
         self.thread=threading.Thread(target=self._loop,name="PatyHub-HostedMobile",daemon=True)
         if start:self.thread.start()
 
@@ -48,9 +60,12 @@ class HostedMobile:
     def _request(self,url,data):
         body=json.dumps(data,ensure_ascii=False).encode()
         if len(body)>800000:raise RemoteError("Mensagem muito grande.")
-        req=Request(url+"/index.php?api=1",data=body,headers={"Content-Type":"application/json","Accept":"application/json","Cache-Control":"no-store"},method="POST")
+        endpoint=ACCOUNT_ENDPOINT if url==ACCOUNT_ENDPOINT else origin(url)+"/index.php?api=1"
+        req=Request(endpoint,data=body,headers={"Content-Type":"application/json","Accept":"application/json","Cache-Control":"no-store"},method="POST")
         allowed={
             "Chave de instalação inválida.", "Servidor já associado a um computador.",
+            "Código de ativação inválido ou expirado.", "Código de ativação inválido.", "Plano não autorizado.",
+            "Conta ou plano não autorizado.", "Computador desativado.",
             "Dispositivo não autorizado.", "Acesso desativado.", "Hospedagem sem diretório privado reconhecido.",
             "Diretório privado indisponível.", "Armazenamento não pode ficar na pasta pública.",
             "Não foi possível criar armazenamento privado.", "Armazenamento privado indisponível.", "Configure a raiz do domínio na pasta public.",
@@ -93,12 +108,14 @@ class HostedMobile:
     def _call(self,rec,action,**payload):
         token=self.unseal(rec["sealed"])
         if not TOKEN.fullmatch(token):raise RemoteError("Credencial local inválida.")
-        return self.request(rec["origin"],{"action":action,"device_token":token,**payload})
+        return self.request(ACCOUNT_ENDPOINT if account_mode(rec) else rec["origin"],{"action":action,"device_token":token,**payload})
 
     def settings(self):
         with self.lock:
             rec=self._record()
             return {"enabled":bool(rec.get("enabled")),"configured":bool(rec.get("sealed")),"origin":rec.get("origin",DEFAULT_ORIGIN),
+                    "mode":rec.get("mode") or ("legacy" if rec.get("sealed") else "account"),
+                    "device_name":rec.get("device_name","Computador PatyHub"),"account_url":ACCOUNT_DEVICES,
                     "connected":bool(rec.get("enabled") and self.connected and time.monotonic()-self.last<30),
                     "message":self.message,"raw_screen":False}
 
@@ -111,39 +128,81 @@ class HostedMobile:
             if action=="disable":
                 # Local revocation is immediate even when the relay is offline.
                 rec["enabled"]=False;rec["generation"]="";rec["jobs"]={};self._write(rec);self.connected=False
-                try:self._call(rec,"disable")
+                revocation_confirmed=False
+                try:
+                    self._call(rec,"disable")
+                    revocation_confirmed=True
                 except Exception:pass
-                self.message="Acesso próprio desativado neste computador."
+                if account_mode(rec):
+                    rec.update(sealed="",pending_origin="",pending_sealed="",pending_mode="",pending_digest="",pending_generation="",enrollment_digest="")
+                    self._write(rec)
+                if account_mode(rec):
+                    self.message=("Computador desconectado." if revocation_confirmed else
+                                  "Acesso interrompido neste computador; o portal não confirmou. Confira a revogação na área Computadores.")
+                else:self.message="Acesso próprio desativado neste computador."
                 return self.settings()
             if action=="enable":
                 if data.get("confirmed") is not True:raise RemoteError("Confirme o acesso remoto neste computador.")
-                url=origin(data.get("origin",rec["origin"]))
+                # Legacy callers retain their historical mode; account clients opt
+                # in explicitly. Activation codes are accepted only for fixed first-party HTTPS.
+                mode=data.get("mode","legacy")
+                if mode not in ("account","legacy"):raise RemoteError("Tipo de conexão inválido.")
+                is_account=mode=="account"
+                old_mode=rec.get("mode","legacy")
+                if rec.get("enabled") and mode!=old_mode:
+                    raise RemoteError("Desconecte a conexão atual antes de mudar de modo.")
+                if is_account:
+                    if "origin" in data and data["origin"] not in (DEFAULT_ORIGIN,DEFAULT_ORIGIN+"/"):
+                        raise RemoteError("O código da conta só pode ser enviado ao servidor oficial PatyHub.")
+                    url=DEFAULT_ORIGIN
+                    name=device_name(data.get("device_name","Computador PatyHub"))
+                else:
+                    url=origin(data.get("origin",rec["origin"]))
+                    name=""
                 key=data.get("setup_key","")
                 if isinstance(key,str):key=key.strip()
-                if not rec.get("sealed") or url!=rec.get("origin") or key:
-                    if not isinstance(key,str) or not TOKEN.fullmatch(key):raise RemoteError("Informe a chave de instalação privada.")
-                    # Persist a sealed pending token first. A lost enrollment response
-                    # can be retried with the same key/token, never a second device.
-                    if rec.get("pending_origin")==url and rec.get("pending_sealed"):
+                # If enroll committed but activate failed, the user may retry
+                # using the same code still in the form without consuming it
+                # again. Never store the clear activation code.
+                retry_activation=(is_account and not rec.get("enabled") and old_mode=="account"
+                    and rec.get("sealed") and (not key or (isinstance(key,str) and
+                    rec.get("enrollment_digest")==hashlib.sha256(key.encode()).hexdigest())))
+                if not retry_activation and (not rec.get("sealed") or url!=rec.get("origin") or mode!=old_mode or key):
+                    if not isinstance(key,str) or not TOKEN.fullmatch(key):
+                        raise RemoteError("Informe o código de ativação da conta." if is_account else "Informe a chave de instalação privada.")
+                    if rec.get("enabled"):
+                        raise RemoteError("Desconecte primeiro o computador atual.")
+                    # Persist a sealed pending device token and generation. Retry
+                    # the same enrollment idempotently if the response was lost.
+                    digest=hashlib.sha256(key.encode()).hexdigest()
+                    pending_mode=rec.get("pending_mode","legacy")
+                    matches=rec.get("pending_origin")==url and rec.get("pending_sealed") and pending_mode==mode
+                    if is_account:matches=matches and rec.get("pending_digest")==digest
+                    if matches:
                         sealed=rec["pending_sealed"];token=self.unseal(sealed)
+                        generation=rec.get("pending_generation") or secrets.token_hex(16)
                     else:
                         token=secrets.token_urlsafe(32);sealed=self.seal(token)
-                        rec.update(pending_origin=url,pending_sealed=sealed)
-                        self._write(rec)
-                    generation=secrets.token_hex(16)
-                    try:self.request(url,{"action":"enroll","setup_key":key,"device_token":token,"generation":generation})
+                        generation=secrets.token_hex(16)
+                    rec.update(pending_origin=url,pending_sealed=sealed,pending_mode=mode,
+                               pending_digest=digest if is_account else "",pending_generation=generation)
+                    self._write(rec)
+                    payload={"action":"enroll","setup_key":key,"device_token":token,"generation":generation}
+                    if is_account:payload["device_name"]=name
+                    try:self.request(ACCOUNT_ENDPOINT if is_account else url,payload)
                     except RemoteError as exc:raise RemoteError("Cadastro: "+str(exc)) from None
-                    rec={"id":CONFIG,"origin":url,"sealed":sealed,"enabled":False,"jobs":{},"generation":generation,
-                         "pending_origin":"","pending_sealed":""}
+                    rec={"id":CONFIG,"origin":url,"mode":mode,"device_name":name,"sealed":sealed,"enabled":False,"jobs":{},"generation":generation,
+                         "pending_origin":"","pending_sealed":"","pending_mode":"","pending_digest":"","pending_generation":"","enrollment_digest":digest if is_account else ""}
                     self._write(rec)
                 generation=secrets.token_hex(16)
                 try:self._call(rec,"activate",generation=generation)
                 except RemoteError as exc:raise RemoteError("Ativação: "+str(exc)) from None
-                rec.update(enabled=True,generation=generation,jobs={})
-                self._write(rec);self.message="Servidor próprio conectado. Gere um código para o celular."
+                rec.update(enabled=True,generation=generation,jobs={},enrollment_digest="")
+                self._write(rec);self.message="Computador conectado à Conta PatyHub. Entre na mesma conta pelo celular." if is_account else "Servidor próprio conectado. Gere um código para o celular."
                 self.connected=True;self.last=time.monotonic();self.wake.set()
                 return self.settings()
             if action=="pair":
+                if account_mode(rec):raise RemoteError("Na Conta PatyHub, basta entrar na mesma conta pelo celular.")
                 if not rec.get("enabled"):raise RemoteError("Ative o acesso próprio primeiro.")
                 code=secrets.token_urlsafe(24)
                 self._call(rec,"pair_code",generation=rec["generation"],digest=hashlib.sha256(code.encode()).hexdigest())
@@ -156,7 +215,7 @@ class HostedMobile:
                 self.connected=False
                 self._call(rec,"activate",generation=gen)
                 rec.update(enabled=True,generation=gen);self._write(rec);self.wake.set()
-                self.message="Sessões revogadas; gere outro código."
+                self.message="Conexão deste computador renovada; tarefas antigas foram descartadas." if account_mode(rec) else "Sessões revogadas; gere outro código."
                 return self.settings()
             raise RemoteError("Operação inválida.")
 
@@ -190,7 +249,13 @@ class HostedMobile:
         if getattr(self.engine,"closing",False) or not _submit_allowed(self.engine.autonomy.status().get("policy",{}),kind):
             return {"id":rid,"accepted":False,"message":"Esta classe de trabalho precisa de autorização na Central local."}
         try:
-            job=self.engine.autonomy.enqueue({"kind":kind,"objective":obj.strip(),"request_id":"hosted_"+rid})
+            # Account-mode request IDs must be isolated by the enrolled
+            # generation. A later account on the same Windows profile cannot
+            # map a reused remote ID to an earlier account's local result.
+            # Legacy pairing retains its established retry namespace.
+            request_id=("hosted_account_"+rec["generation"]+"_"+rid
+                        if account_mode(rec) else "hosted_"+rid)
+            job=self.engine.autonomy.enqueue({"kind":kind,"objective":obj.strip(),"request_id":request_id})
             rec.setdefault("jobs",{})[rid]=job["id"]
             rec["jobs"]=dict(list(rec["jobs"].items())[-30:]);self._write(rec)
             return {"id":rid,"accepted":True,"message":"Tarefa registrada na Central."}
@@ -205,13 +270,13 @@ class HostedMobile:
                 answer=self._call(rec,"poll",generation=rec["generation"],snapshot=self._snapshot(rec))
                 current=self._record()
                 if not current.get("enabled") or current.get("generation")!=rec["generation"] or self.stop.is_set():return
-                self.connected=True;self.last=time.monotonic();self.message="Servidor próprio conectado."
+                self.connected=True;self.last=time.monotonic();self.message="Computador conectado à Conta PatyHub." if account_mode(rec) else "Servidor próprio conectado."
                 command=answer.get("command")
                 if command:
                     ack=self._process(rec,command)
                     if ack:self._call(rec,"ack",generation=rec["generation"],ack=ack)
             except Exception:
-                self.connected=False;self.message="Servidor próprio indisponível. Confira a fila local antes de reenviar tarefas."
+                self.connected=False;self.message="Conta PatyHub indisponível. Confira a conta e a fila local antes de reenviar tarefas." if account_mode(rec) else "Servidor próprio indisponível. Confira a fila local antes de reenviar tarefas."
 
     def _loop(self):
         while not self.stop.is_set():

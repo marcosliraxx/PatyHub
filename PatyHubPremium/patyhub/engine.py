@@ -106,6 +106,8 @@ class Engine:
     def __init__(self,store:Store,caller=call_provider):
         self.store=store
         self.caller=caller
+        from .provider_health import ProviderHealth
+        self.provider_health=ProviderHealth(store)
         self.lock=threading.RLock()
         self.active={}
         self.action_busy=set()
@@ -133,7 +135,7 @@ class Engine:
         return {
             "chats":self.chat.list(),"assistant_profile":self.chat.profile_summary(),
             "catalogue":self.provider_catalogue(),
-            "providers":[self.store.public_provider(p) for p in self.store.all("provider")],
+            "providers":self.provider_health.public_providers(),
             "agents":self.store.all("agent"),
             "missions":[{k:m[k] for k in ("id","title","status","workspace","created_at","updated_at")} for m in reversed(self.store.all("mission"))],
             "settings":{"max_agents":MAX_AGENTS,"max_active_missions":MAX_ACTIVE_MISSIONS,"browser_auto_supported":False},
@@ -824,7 +826,7 @@ class Engine:
                 skip=pid in c.unavailable
             if skip:continue
             try:
-                result=self.caller(candidate[0],candidate[1],system,prompt,c.cancel)
+                result=self.provider_health.observe(self.caller,candidate[0],candidate[0],candidate[1],system,prompt,c.cancel)
                 c.gate()
                 if run_id:
                     self._run_up(c.mission_id,run_id,effective_provider=candidate[0]["name"],effective_model=candidate[0]["model"])

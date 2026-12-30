@@ -7,6 +7,7 @@ window.PatyHubWorkspace=(()=>{
   watches:{title:"Monitoramento",icon:"clock",group:"TRABALHO AUTÔNOMO",description:"Acompanhe alterações em páginas públicas pelo navegador dedicado; as notificações chegam à Entrada. Requer Playwright."},
   research:{title:"Pesquisa e dados",icon:"search",group:"CONHECIMENTO",description:"Compare páginas HTTPS públicas e analise tabelas separadas por ponto e vírgula. Revise as descobertas na Entrada."},
   spaces:{title:"Espaços",icon:"folder",group:"PROJETOS E CRIAÇÃO",description:"Organize notas e tarefas por projeto. O compartilhamento exige configuração de um serviço HTTPS."},
+  storage:{title:"Armazenamento",icon:"folder",group:"PROJETOS E CRIAÇÃO",description:"Veja espaço utilizado e possíveis duplicados na pasta autorizada de uma missão, sem alterar arquivos."},
   files:{title:"Estúdio",icon:"file",group:"PROJETOS E CRIAÇÃO",description:"Gere documentos, apresentações, planilhas e outros artefatos locais com versões editáveis."},
   inbox:{title:"Entrada",icon:"chat",group:"TRABALHO AUTÔNOMO",description:"Acompanhe resumos, descobertas e mensagens. Revise o texto antes de o enviar aos provedores autorizados."},
   drafts:{title:"Aprovações",icon:"shield",group:"SEGURANÇA",description:"Revise as ações da Central por missão. O gateway de WhatsApp, quando configurado, pode solicitar aprovação de criações de arquivos."},
@@ -19,6 +20,7 @@ window.PatyHubWorkspace=(()=>{
  const initial=shared.has("title")||shared.has("text")||shared.has("url")?"inbox":legacy?"facts":null;
  if(legacy||initial){try{history.replaceState(null,"","/")}catch(_){}}
  let key=null,root=null,ctx=null,state=null,seq=0,epoch=0,signature="",searchMatches=null,listPending=false,requestCount=0,editRecord=null;
+ let storageResult=null;
  const drafts=new Map();
  const el=(parent,tag,text,cls)=>{const n=document.createElement(tag);if(text!=null)n.textContent=String(text);if(cls)n.className=cls;parent.append(n);return n};
  const local=s=>root?.querySelector(s);
@@ -115,6 +117,22 @@ window.PatyHubWorkspace=(()=>{
    form(editor,"parser","Extrair coluna",field("Nome",'<input name="name" pattern="[a-z][a-z0-9_]{0,39}" required placeholder="nome_do_extrator">')+field("Coluna",'<input type="number" name="column" value="1" min="1" max="100" required>')+field("CSV separado por ponto e vírgula",'<textarea name="text" required></textarea>'),{},()=>{drafts.delete(key);ctx.navigate("inbox")});
   }
   if(key==="spaces")form(editor,"space","Criar espaço",field("Nome do projeto",'<input name="text" required maxlength="100" placeholder="Ex.: Lançamento do produto">'),{},()=>{drafts.delete(key);showEditor()});
+  if(key==="storage"){
+   el(editor,"h2","Análise local");
+   el(editor,"p","Escolha uma missão com leitura autorizada. Os metadados e a comparação SHA-256 ficam somente nesta Central, sem envio a provedores ou ao painel móvel.","muted");
+   const f=el(editor,"form",null,"workbench-form");
+   f.innerHTML=field("Missão autorizada",'<select name="mission" required><option value="">Carregando…</option></select>')+'<label class="workbench-check"><input name="duplicates" type="checkbox" checked> Comparar duplicados por conteúdo (até 64 MB)</label>';
+   el(f,"p","Somente leitura. Até 2.500 arquivos, 6.000 itens ou 8 segundos, com indicação de análise parcial. Arquivos sensíveis, links e pastas do sistema são ignorados.","small muted");
+   const b=el(f,"button","Analisar pasta autorizada","primary");b.type="submit";
+   f.onsubmit=async e=>{e.preventDefault();if(b.disabled||!f.elements.mission.value)return;
+    const stamp=epoch;b.disabled=true;b.textContent="Analisando localmente…";requestCount++;
+    const select=f.elements.mission, selected=select.value, label=select.options[select.selectedIndex]?.textContent;
+    storageResult=null;select.disabled=true;showList(true);
+    try{const result=await request({op:"inspect_storage",id:selected,duplicates:f.elements.duplicates.checked});if(current(stamp)&&key==="storage"){storageResult={...result.storage,projectLabel:label};showList(true)}}catch(err){if(current(stamp))say(err.message,true)}finally{requestCount--;select.disabled=false;b.disabled=false;b.textContent="Analisar pasta autorizada";if(current(stamp)&&key==="storage")showList(true)}
+   };
+   f.elements.mission.addEventListener("change",()=>{storageResult=null;showList(true)});
+   updateStorageProjects();
+  }
   if(key==="files"){
    el(editor,"p","Uma primeira linha por seção como título; separe as seções por --- em uma linha. PNG usa a primeira seção; MP4 sem áudio exibe até 12 seções. No Excel use ponto e vírgula entre colunas e fórmulas simples permitidas.","small muted");
    const opts=Object.entries(formats).map(([v,t])=>'<option value="'+v+'">'+t+'</option>').join("");
@@ -138,6 +156,30 @@ window.PatyHubWorkspace=(()=>{
   // Only expose the link after generating it with explicit click; no automatic sending.
   ctx.modal("Convite de espaço",'<p class="muted">Quem possuir este link poderá acessar o espaço. Copie e compartilhe somente com o convidado.</p><label class="field"><span>Link do convite</span><textarea id="workbenchInvite" readonly rows="3">'+ctx.escape(result.url)+'</textarea></label>',null,"Fechar","ESPAÇOS");
   const t=document.getElementById("workbenchInvite");t?.focus();t?.select();
+ }
+ function updateStorageProjects(){
+  const select=local('.workbench-editor select[name="mission"]');if(!select)return;
+  const selected=select.value;select.replaceChildren();
+  const options=Array.isArray(state?.storage_projects)?state.storage_projects:[];
+  const first=el(select,"option",state?(options.length?"Selecione uma missão":"Nenhuma missão com leitura autorizada"):"Carregando…");first.value="";
+  for(const p of options){const item=el(select,"option",p.title+" · "+p.workspace);item.value=p.id;}
+  if(options.some(p=>p.id===selected))select.value=selected;
+ }
+ function storageSize(n){let value=Number(n)||0;const units=["B","KB","MB","GB","TB"];let i=0;while(value>=1024&&i<4){value/=1024;i++}return value.toLocaleString("pt-BR",{maximumFractionDigits:i?1:0})+" "+units[i]}
+ function showStorage(list){
+  updateStorageProjects();list.replaceChildren();el(list,"h2","Resultado da análise");
+  if(!storageResult){el(list,"p",requestCount?"Analisando pasta…":"Selecione uma missão e inicie a análise.","muted");return}
+  const r=storageResult;
+  el(list,"p",r.projectLabel||"Missão selecionada","small muted linewrap");
+  el(list,"p",r.partial?"Análise parcial: "+r.limits.join(", "):"Análise concluída dentro dos limites.",r.partial?"notice warn":"notice");
+  el(list,"p",r.files+" arquivos · "+storageSize(r.bytes)+" · "+r.excluded+" item(ns) protegido(s)/excluído(s) · "+r.unavailable+" indisponível(is)","linewrap");
+  const block=(title,rows,describe)=>{el(list,"h3",title);const ul=el(list,"ul",null,"workbench-records");if(!rows.length){el(ul,"li","Nenhum item confirmado.","muted");return}for(const row of rows)el(ul,"li",describe(row),"linewrap")};
+  block("Tipos por espaço",r.extensions,x=>x.extension+" · "+x.files+" arquivos · "+storageSize(x.bytes));
+  block("Maiores arquivos",r.largest,x=>x.path+" · "+storageSize(x.bytes));
+  if(r.duplicates_requested){el(list,"h3","Duplicados confirmados por SHA-256");el(list,"p",r.duplicate_groups_detected+" grupo(s) · "+storageSize(r.potential_bytes)+" de cópias adicionais potenciais · "+storageSize(r.bytes_compared)+" comparados. Nada foi apagado.","muted");
+   if(!r.duplicates.length)el(list,"p","Nenhum grupo confirmado dentro dos limites.","muted");
+   for(const group of r.duplicates){const card=el(list,"article",null,"workbench-record");el(card,"strong",group.copies_detected+" cópias · "+storageSize(group.bytes)+" por arquivo");const ul=el(card,"ul");for(const path of group.paths)el(ul,"li",path,"linewrap")}
+  }
  }
  function showList(force=false){
   const list=local(".workbench-list");if(!list)return;
@@ -224,7 +266,7 @@ window.PatyHubWorkspace=(()=>{
   if(!restoreDraft())showEditor();
   refreshMetrics();showList(true);void refresh(false);
  }
- function deactivate(){if(root?.isConnected)rememberDraft();root=null;key=null;epoch++;seq++}
+ function deactivate(){if(root?.isConnected)rememberDraft();if(key==="storage")storageResult=null;root=null;key=null;epoch++;seq++}
  function quickLinks(){return Object.entries(sections).map(([id,s])=>({id,title:s.title,icon:s.icon,group:s.group}))}
  setInterval(()=>{if(!document.hidden&&root?.isConnected&&!requestCount&&["facts","goals","watches","inbox","drafts","audit","spaces","files"].includes(key))void refresh(false)},6000);
  return {sections,initial,isPage:p=>Object.hasOwn(sections,p),mount,deactivate,quickLinks,refresh};

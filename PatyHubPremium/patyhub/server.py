@@ -154,6 +154,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(200,self.server.engine.autonomy.status());return
             if path=="/api/autonomy/configuration":
                 self._json(200,self.server.engine.autonomy.configuration());return
+            if path=="/api/autonomy/workflows":
+                self._json(200,self.server.engine.autonomy.workflows());return
             if path=="/api/ollama/status":
                 self._json(200,self.server.engine.ollama.status());return
             if path=="/api/realtime/accounts":
@@ -187,6 +189,7 @@ class Handler(BaseHTTPRequestHandler):
                     "/app.js":("app.js","text/javascript; charset=utf-8"),
                     "/ollama_inapp.js":("ollama_inapp.js","text/javascript; charset=utf-8"),
                     "/autonomy.js":("autonomy.js","text/javascript; charset=utf-8"),
+                    "/workflows.css":("workflows.css","text/css; charset=utf-8"),
                     "/update.js":("update.js","text/javascript; charset=utf-8"),
                     "/remote-settings.js":("remote-settings.js","text/javascript; charset=utf-8")}
             static.update({"/memory.html":("index.html","text/html; charset=utf-8"),
@@ -293,6 +296,14 @@ class Handler(BaseHTTPRequestHandler):
                 value.update(e.autonomy.control(d))
             elif path=="/api/autonomy/pause_queue":
                 value.update(e.autonomy.pause_queue(d))
+            elif path=="/api/autonomy/template/save":
+                value.update(e.autonomy.save_template(d))
+            elif path=="/api/autonomy/template/delete":
+                value.update(e.autonomy.delete_template(d))
+            elif path=="/api/autonomy/workflow/launch":
+                value.update(e.autonomy.launch_workflow(d))
+            elif path=="/api/autonomy/workflow/cancel":
+                value.update(e.autonomy.cancel_workflow(d))
             elif path=="/api/ollama/start":
                 try:
                     with e.lock:

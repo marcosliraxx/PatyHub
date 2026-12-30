@@ -152,7 +152,7 @@ class ModelPool:
             cfg=dict(p,model=model,timeout=max(5,timeout))
             attempts+=1;event(f"Tentativa {attempts}/{budget}: {p['name']} / {model} (até {cfg['timeout']} s).")
             try:
-                reply=self.engine.caller(cfg,key,system,prompt,cancel)
+                reply=self.engine.provider_health.observe(self.engine.caller,p,cfg,key,system,prompt,cancel)
                 if not isinstance(reply,str) or not reply.strip():raise ProviderError("Resposta vazia.",retryable=True,kind="model_response")
                 if cancel.is_set():raise ProviderError("Solicitação cancelada.",kind="cancelled")
                 if time.monotonic()>=deadline:raise ProviderError("Prazo da operação encerrado.",kind="timeout")

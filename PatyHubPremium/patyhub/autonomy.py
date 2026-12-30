@@ -26,6 +26,11 @@ KIND = "autonomy_job"
 MAX_PENDING = 30
 MAX_HISTORY = 100
 MAX_OBJECTIVE = 12000
+TEMPLATE_KIND = "autonomy_template"
+WORKFLOW_KIND = "autonomy_workflow"
+MAX_TEMPLATES = 40
+MAX_STEPS = 6
+MAX_WORKFLOW_HISTORY = 30
 JOB_TERMINAL = {"success", "failed", "cancelled", "blocked", "review", "interrupted"}
 JOB_ACTIVE = {"dispatching", "running", "paused", "cancelling"}
 MISSION_ACTIVE = {"planejando", "executando", "sintetizando", "aplicando", "pausada", "cancelando"}
@@ -310,7 +315,7 @@ class AutonomyService:
             if sum(j["status"] not in JOB_TERMINAL for j in jobs) >= MAX_PENDING:
                 raise EngineError("Fila cheia. Cancele ou aguarde as tarefas.")
             # Bound historical records (mission evidence remains in original records).
-            terminal = [j for j in jobs if j["status"] in JOB_TERMINAL]
+            terminal = [j for j in jobs if j["status"] in JOB_TERMINAL and not j.get("workflow_run_id")]
             for old in terminal[:max(0,len(terminal)-MAX_HISTORY+1)]:
                 self.store.delete(KIND,old["id"])
             job = self.store.create(KIND,{"objective":objective,"kind":kind,"status":"queued",
@@ -319,6 +324,167 @@ class AutonomyService:
                 "events":[{"time":now(),"text":"Tarefa registrada; aguardando execução."}]})
             self.wake.set()
             return self._public_job(job)
+
+    # Templates are reusable instructions only. Saving/editing a template
+    # grants no authority, makes no inference call, and executes nothing.
+    @staticmethod
+    def _text_field(value, maximum, label):
+        if not isinstance(value,str) or not 0 < len(value.strip()) <= maximum:
+            raise EngineError(f"{label}: preencha até {maximum} caracteres.")
+        return value.strip()
+
+    def save_template(self,data):
+        name=self._text_field(data.get("name"),100,"Nome do modelo")
+        entries=data.get("steps")
+        if not isinstance(entries,list) or not 1 <= len(entries) <= MAX_STEPS:
+            raise EngineError(f"Inclua de 1 a {MAX_STEPS} etapas.")
+        steps=[]
+        for i,entry in enumerate(entries,1):
+            if not isinstance(entry,dict):raise EngineError("Etapa inválida.")
+            kind=entry.get("kind","mission")
+            if kind not in ("mission","computer"):
+                raise EngineError("Escolha o modo de execução da etapa.")
+            title=self._text_field(entry.get("title") or f"Etapa {i}",100,"Título da etapa")
+            objective=self._text_field(entry.get("objective"),MAX_OBJECTIVE,"Objetivo")
+            steps.append({"title":title,"objective":objective,"kind":kind})
+        with self.engine.lock:
+            existing_id=data.get("id")
+            fields={"name":name,"steps":steps,"revision":uid()}
+            if existing_id:
+                old=self.store.get(TEMPLATE_KIND,existing_id)
+                if old["revision"]!=data.get("revision"):
+                    raise EngineError("Esse modelo foi alterado. Atualize a lista antes de salvar.")
+                return self.store.modify(TEMPLATE_KIND,existing_id,lambda d:d.update(fields))
+            if len(self.store.all(TEMPLATE_KIND))>=MAX_TEMPLATES:
+                raise EngineError("Limite de modelos atingido. Remova um modelo que não usa mais.")
+            return self.store.create(TEMPLATE_KIND,fields)
+
+    def delete_template(self,data):
+        with self.engine.lock:
+            template=self.store.get(TEMPLATE_KIND,data.get("id"))
+            if template["revision"]!=data.get("revision"):
+                raise EngineError("Esse modelo foi alterado. Atualize a lista antes de remover.")
+            self.store.delete(TEMPLATE_KIND,template["id"])
+            # Existing executions retain their immutable objective snapshots.
+            return {"id":template["id"],"deleted":True}
+
+    @staticmethod
+    def _run_summary(run,lookup):
+        jobs=[lookup.get(id) for id in run["job_ids"]]
+        statuses=[j["status"] if j else "interrupted" for j in jobs]
+        if all(s=="success" for s in statuses):
+            status="success"
+        elif "cancelling" in statuses:
+            status="cancelling"
+        elif "dispatching" in statuses or "running" in statuses:
+            status="running"
+        elif "paused" in statuses:
+            status="paused"
+        elif any(s=="queued" for s in statuses):
+            status="queued"
+        elif any(s=="review" for s in statuses):
+            status="review"
+        elif any(s in {"failed","blocked","interrupted"} for s in statuses):
+            status="blocked"
+        else:
+            status="cancelled"
+        return {k:run.get(k) for k in ("id","template_id","template_revision","name","created_at","not_before")} | {
+            "status":status,"completed":statuses.count("success"),"total":len(statuses),
+            "steps":[{"id":id,"status":statuses[i],"title":j.get("step_title","Etapa") if j else "Etapa indisponível",
+                      "kind":j.get("kind") if j else None,"error":j.get("error","") if j else ""}
+                     for i,(id,j) in enumerate(zip(run["job_ids"],jobs))]
+        }
+
+    def workflows(self):
+        """Owner-only endpoint; template instructions remain stored locally."""
+        with self.engine.lock:
+            index={j["id"]:j for j in self.store.all(KIND)}
+            return {"templates":list(reversed(self.store.all(TEMPLATE_KIND))),
+                    "runs":[self._run_summary(r,index) for r in reversed(self.store.all(WORKFLOW_KIND))],
+                    "max_steps":MAX_STEPS,"max_templates":MAX_TEMPLATES}
+
+    def _prune_workflows(self,conn,runs,lookup):
+        # Never delete a predecessor while any step of its workflow can run.
+        complete=[r for r in runs if all(lookup.get(id,{}).get("status") in JOB_TERMINAL for id in r["job_ids"])]
+        for run in complete[:max(0,len(complete)-MAX_WORKFLOW_HISTORY+1)]:
+            for id in run["job_ids"]:
+                conn.execute("DELETE FROM records WHERE kind=? AND id=?",(KIND,id))
+            conn.execute("DELETE FROM records WHERE kind=? AND id=?",(WORKFLOW_KIND,run["id"]))
+
+    def launch_workflow(self,data):
+        if data.get("approve") is not True:
+            raise EngineError("Confirme a inclusão de todas as etapas na fila.")
+        rid=data.get("request_id")
+        if not isinstance(rid,str) or not re.fullmatch(r"[a-zA-Z0-9_-]{8,96}",rid):
+            raise EngineError("Identificador de solicitação inválido.")
+        start_at=_stamp(data.get("not_before"))
+        with self.engine.lock:
+            runs=self.store.all(WORKFLOW_KIND)
+            jobs=self.store.all(KIND)
+            lookup={j["id"]:j for j in jobs}
+            for old in runs:
+                if old.get("request_id")==rid:
+                    if (old["template_id"],old["template_revision"],old.get("not_before",0))!=(data.get("id"),data.get("revision"),start_at):
+                        raise EngineError("Identificador já utilizado para outro fluxo.")
+                    return self._run_summary(old,lookup)
+            template=self.store.get(TEMPLATE_KIND,data.get("id"))
+            if template["revision"]!=data.get("revision"):
+                raise EngineError("O modelo mudou. Confira novamente as etapas.")
+            policy=self._policy()
+            rows=self._rows()
+            for kind in {step["kind"] for step in template["steps"]}:
+                valid,reason=self._check_valid(policy,kind,rows)
+                if not valid:raise EngineError(reason)
+            count=len(template["steps"])
+            if count+sum(j["status"] not in JOB_TERMINAL for j in jobs)>MAX_PENDING:
+                raise EngineError("A fila não tem espaço para todas as etapas. Nenhuma etapa foi adicionada.")
+            run={"id":uid(),"template_id":template["id"],"template_revision":template["revision"],
+                 "name":template["name"],"request_id":rid,"not_before":start_at,"job_ids":[uid() for _ in range(count)]}
+            # Exactly one atomic transaction for the run and its job documents,
+            # using Store's backend-neutral transaction/session helpers.
+            with self.store.lock,self.store._conn() as conn:
+                conn.execute("BEGIN IMMEDIATE")
+                self._prune_workflows(conn,runs,lookup)
+                run=self.store._insert(conn,WORKFLOW_KIND,run)
+                for i,step in enumerate(template["steps"]):
+                    job=self.store._insert(conn,KIND,{"id":run["job_ids"][i],"objective":step["objective"],"kind":step["kind"],
+                        "status":"queued","policy_revision":policy["revision"],"request_id":uid(),
+                        "not_before":start_at,"mission_id":None,"operator_id":None,"hold":False,
+                        "result":"","error":"","progress":"","workflow_run_id":run["id"],"workflow_name":run["name"],
+                        "step_title":step["title"],"step_index":i+1,"step_count":count,
+                        "depends_on":run["job_ids"][i-1] if i else None,
+                        "events":[{"time":now(),"text":"Etapa registrada; aguarda a conclusão bem-sucedida da anterior." if i else "Etapa inicial registrada."}]})
+                    lookup[job["id"]]=job
+            self.wake.set()
+            return self._run_summary(run,lookup)
+
+    def cancel_workflow(self,data):
+        if data.get("approve") is not True:
+            raise EngineError("Confirme a parada do fluxo de trabalho.")
+        with self.engine.lock:
+            run=self.store.get(WORKFLOW_KIND,data.get("id"))
+            jobs={j["id"]:j for j in self.store.all(KIND)}
+            for id in run["job_ids"]:
+                job=jobs.get(id)
+                if job and job["status"] not in JOB_TERMINAL:
+                    self._cancel(job,"Parada do fluxo solicitada. Nenhum efeito anterior será desfeito.")
+            self.wake.set()
+            return self._run_summary(run,{j["id"]:j for j in self.store.all(KIND)})
+
+    def _check_predecessor(self,j,index):
+        dependency=j.get("depends_on")
+        if not dependency:return True
+        previous=index.get(dependency)
+        if previous and (previous.get("workflow_run_id")!=j.get("workflow_run_id") or
+                         previous.get("step_index",0)+1!=j.get("step_index")):
+            previous=None
+        if previous and previous.get("status")=="success":return True
+        if previous is None or previous.get("status") in JOB_TERMINAL:
+            self._change(j["id"],"blocked","Etapa anterior não concluída com sucesso.",
+                         error="Fluxo interrompido: confira o resultado da etapa anterior. Nenhuma etapa posterior será executada automaticamente.")
+        elif j.get("progress")!="Aguardando etapa anterior":
+            self._change(j["id"],None,"Aguardando conclusão da etapa anterior.",progress="Aguardando etapa anterior")
+        return False
 
     def _change(self,id,status=None,message="",**values):
         def mutate(j):
@@ -331,7 +497,8 @@ class AutonomyService:
 
     def _public_job(self,job):
         view = {k:job.get(k) for k in ("id","objective","kind","status","created_at","updated_at","not_before",
-                   "mission_id","operator_id","hold","result","error","progress","events")}
+                   "mission_id","operator_id","hold","result","error","progress","events",
+                   "workflow_run_id","workflow_name","step_title","step_index","step_count")}
         # Read-only evidence is current, not synthetic progress. Bound payload size.
         evidence = self._evidence(job)
         if evidence:
@@ -364,7 +531,10 @@ class AutonomyService:
             jobs = self.store.all(KIND)
             # Preserve pending/running items even with a full history.
             visible = [j for j in jobs if j["status"] not in JOB_TERMINAL] + [j for j in jobs if j["status"] in JOB_TERMINAL][-MAX_HISTORY:]
-            return {"policy":self._summary(p),"jobs":[self._public_job(j) for j in reversed(visible)]}
+            counts={state:sum(j["status"]==state for j in jobs) for state in JOB_TERMINAL | JOB_ACTIVE | {"queued"}}
+            return {"policy":self._summary(p),"jobs":[self._public_job(j) for j in reversed(visible)],
+                    "counts":counts,"scheduled":sum(j["status"]=="queued" and j.get("not_before",0)>time.time() for j in jobs),
+                    "held":sum(j["status"]=="queued" and j.get("hold") is True for j in jobs)}
 
     def _cancel(self,j,message="Cancelamento solicitado. Efeitos já realizados não serão desfeitos."):
         mid,oid=j.get("mission_id"),j.get("operator_id")
@@ -520,10 +690,20 @@ class AutonomyService:
                     self._cancel(j,reason or "A autorização mudou.")
                 if j.get("mission_id") not in self.engine.active and j.get("operator_id") not in self.engine.operator.active:
                     self._finish_from_evidence(self.store.get(KIND,j["id"]),fallback="interrupted")
+            # Refresh durable state after reconciliation. A dependent step may
+            # only begin after its predecessor has recorded a confirmed success.
+            jobs=self.store.all(KIND)
+            index={j["id"]:j for j in jobs}
+            # Propagate known failure chains even while the global queue is paused.
+            for j in sorted(jobs,key=lambda j:j.get("step_index") or 0):
+                if j["status"]=="queued" and j.get("depends_on"):
+                    self._check_predecessor(j,index)
+                    index[j["id"]]=self.store.get(KIND,j["id"])
             if p.get("paused") or self.engine.active or self.engine.operator.active or self.engine.action_busy:return
             rows=self._rows() if p.get("enabled") else []
             for j in jobs:
-                if j["status"]!="queued":continue
+                j=index[j["id"]]
+                if j["status"]!="queued" or not self._check_predecessor(j,index):continue
                 valid,reason=self._check_valid(p,j["kind"],rows)
                 if not valid or p.get("revision")!=j.get("policy_revision"):
                     self._change(j["id"],"blocked",reason or "A autorização mudou. Envie novamente.",error=reason or "A autorização mudou.")

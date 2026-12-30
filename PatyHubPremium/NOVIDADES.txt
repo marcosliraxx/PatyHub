@@ -1,3 +1,12 @@
+PATYHUB 4.0.0 - CENTRAL EMPRESARIAL
+
+- Conta PatyHub: computador vinculado ao portal, ativação única e revogável.
+- Workflows reutilizáveis, agendamento, fila e etapas dependentes.
+- Saúde dos provedores: tentativas reais, latência e falhas sem registrar conteúdo.
+- Análise local de armazenamento e duplicados em espaços autorizados.
+- Área administrativa e cliente renovadas; acompanhe tarefas online.
+- A conexão remota depende da Central ligada, permissões e hospedagem.
+
 3.2.3 — Central em janela própria do Windows com WebView2, fallback de janela de aplicativo separado, identidade corporativa clara alinhada ao portal. O navegador padrão é preservado para tarefas externas.
 
 3.2.2 — Diagnóstico específico de conexão do servidor próprio, correção de mensagens duplicadas e compatibilidade cPanel.

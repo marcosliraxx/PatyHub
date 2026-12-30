@@ -28,7 +28,7 @@ const icons={
   sparkle:'<path d="m12 2 2.7 7.3L22 12l-7.3 2.7L12 22l-2.7-7.3L2 12l7.3-2.7L12 2Z"/>'
 };
 function ico(name){return '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">'+(icons[name]||icons.info)+'</svg>'}
-const VERSION = document.querySelector("meta[name=paty-version]")?.content||"3.2.3";
+const VERSION = document.querySelector("meta[name=paty-version]")?.content||"4.0.0";
 const TOKEN = $('meta[name="paty-token"]').content;
 let data={providers:[],catalogue:[],agents:[],missions:[],settings:{},platform:{},chats:[],assistant_profile:{}}, mission=null, page=window.PatyHubWorkspace.initial||"chat", missionId=null, missionTab="runs";
 const chatFollow=new Set(),deletedChats=new Set();
@@ -90,9 +90,9 @@ const navGroups=[
   ["central","Central","dashboard",[["chat","chat"],["overview","dashboard"],["missions","missions"],["agents","team"]]],
   ["work","Trabalho autônomo","activity",[["autonomy-open","activity","Fila de trabalho"],["goals","activity"],["watches","clock"],["inbox","chat"]]],
   ["knowledge","Conhecimento","layers",[["facts","layers"],["research","search"]]],
-  ["projects","Projetos e criação","folder",[["spaces","folder"],["files","file"]]],
+  ["projects","Projetos e criação","folder",[["spaces","folder"],["files","file"],["storage","folder"]]],
   ["security","Segurança","shield",[["drafts","check"],["audit","shield"],["settings","shield"]]],
-  ["config","Configurações","settings",[["providers","providers"],["remote-open","network","Acesso pelo celular"],["security-open","shield","Login e segurança"]]]
+  ["config","Configurações","settings",[["providers","providers"],["remote-open","network","Conta PatyHub"],["security-open","shield","Login e segurança"]]]
 ];
 let expandedNav=new Set(["central"]),lastNavPage=null;
 try{const saved=JSON.parse(localStorage.getItem("patyhub-nav-groups")||"null");if(Array.isArray(saved))expandedNav=new Set(saved.filter(id=>navGroups.some(g=>g[0]===id)))}catch(e){}
@@ -154,12 +154,28 @@ function modelCostLabel(cost){return cost==="free"?"Gratuito na tabela de preço
 function modelLabel(p){return (modelMode(p)==="auto"?"Automático"+(p?.model?" · "+p.model:" · a definir"):(p?.model||"Não definido"))}
 function providerPending(p){return p?.generation_pending===true||p?.connection_status==="pending";}
 function providerStatus(p){return providerPending(p)?"Inativa · teste pendente":providerReady(p)?(p?.connection_status==="tested"?"Teste aprovado":"Configurada"):"Não configurada";}
+function providerHealthPanel(p){
+ const health=p?.health;
+ const row=(label,value)=>'<div class="detailrow"><span>'+esc(label)+'</span><span>'+esc(value)+'</span></div>';
+ if(!health||!Number.isFinite(health.attempts)||health.attempts===0)
+   return row("Uso observado","Nenhuma tentativa registrada");
+ const last=health.last_attempt;
+ const names={success:"Resposta recebida",failure:"Falha",cancelled:"Cancelada"};
+ const errors={authentication:"credencial",certificate:"certificado",configuration:"configuração",model_response:"resposta inválida",provider:"serviço",quota:"cota/saldo",rate_limit:"limite de chamadas",request:"requisição",timeout:"tempo excedido",tokens:"limite de tokens",transport:"conexão",unexpected:"falha inesperada"};
+ const lastLabel=last?(names[last.outcome]||"Sem classificação")+(last.error_kind?" · "+(errors[last.error_kind]||"falha"):""):"–";
+ const latency=Number.isFinite(health.median_success_latency_ms)?(health.median_success_latency_ms/1000).toLocaleString("pt-BR",{maximumFractionDigits:2})+" s":"Sem resposta medida";
+ const rate=Number.isFinite(health.recent_success_rate_pct)?health.recent_success_rate_pct.toLocaleString("pt-BR",{maximumFractionDigits:1})+"%":"–";
+ return row("Tentativas reais",health.attempts+" · "+health.failures+" falha(s) · "+health.cancelled+" cancelada(s)")+
+        row("Sucesso recente",rate+" · "+health.recent_attempts+" registros")+
+        row("Latência mediana",latency)+row("Última tentativa",lastLabel)+
+        (last?.ended_at?row("Registrada em",fmt(last.ended_at)):"");
+}
 function providersPage(){
   const count=data.providers.length,configured=data.providers.filter(providerReady).length;
   return heading("Provedores de IA","Conecte suas contas de IA. A Central escolhe a melhor rota disponível e organiza as alternativas.",button("Adicionar provedor","plus","provider-new","primary"))+
      '<section class="provider-summary"><div class="avatar">'+ico("network")+'</div><div><h3>Conexões inteligentes</h3><p>Escolha o serviço e cole a chave. A central seleciona o modelo automaticamente.</p></div><div class="provider-summary-count"><strong>'+configured+'/'+count+'</strong><small>Contas disponíveis</small></div></section>'+
-    note("As chamadas às APIs podem gerar custos. Você pode autorizar contas conhecidas para conversas e missões, sem repetir a confirmação.",true)+ollamaSetupPanel()+consentManagement()+modelFallbackPanel()+
-  (count?'<div class="cardgrid">'+data.providers.map(p=>{const preset=providerPreset(p),ready=providerReady(p);return '<article class="card"><div class="cardtitle"><div class="avatar">'+ico("providers")+'</div><div><h3>'+esc(p.name)+'</h3><span class="small muted">'+esc(preset?.name||p.adapter)+'</span></div></div><div class="details"><div class="detailrow"><span>Modelo</span><span>'+esc(modelLabel(p))+'</span></div><div class="detailrow"><span>Preço do modelo</span><span>'+esc(modelCostLabel(p.model_cost))+'</span></div><div class="detailrow"><span>Endpoint</span><span class="mono">'+esc(p.url)+'</span></div><div class="detailrow"><span>Credencial</span><span>'+ (p.has_secret?"Configurada":(isLocalProvider(p)||preset?.requires_key===false)?"Não exigida":"Não configurada")+'</span></div><div class="detailrow"><span>Tempo limite</span><span>'+esc(p.timeout??"—")+' s</span></div></div><div class="bottomline"><span class="badge '+(ready&&p.connection_status==="tested"?"good":"pending")+'">'+esc(providerStatus(p))+'</span>'+button(providerPending(p)?"Testar / configurar":"Configurar","edit","provider-edit","secondary compact",idAttr(p.id))+'</div></article>'}).join("")+'</div>':empty("providers","Nenhum provedor configurado","Escolha um serviço do catálogo. A central descobre os modelos disponíveis depois que você fornece a chave.",button("Adicionar provedor","plus","provider-new","primary")));
+    note("As chamadas às APIs podem gerar custos. Você pode autorizar contas conhecidas para conversas e missões, sem repetir a confirmação.",true)+note("Saúde das contas: métricas locais das tentativas de inferência observadas (até 30 recentes; cancelamentos não contam na taxa de sucesso). Não são monitoramento ao vivo, saldo ou gasto faturado.")+ollamaSetupPanel()+consentManagement()+modelFallbackPanel()+
+  (count?'<div class="cardgrid">'+data.providers.map(p=>{const preset=providerPreset(p),ready=providerReady(p);return '<article class="card"><div class="cardtitle"><div class="avatar">'+ico("providers")+'</div><div><h3>'+esc(p.name)+'</h3><span class="small muted">'+esc(preset?.name||p.adapter)+'</span></div></div><div class="details"><div class="detailrow"><span>Modelo</span><span>'+esc(modelLabel(p))+'</span></div><div class="detailrow"><span>Preço do modelo</span><span>'+esc(modelCostLabel(p.model_cost))+'</span></div><div class="detailrow"><span>Endpoint</span><span class="mono">'+esc(p.url)+'</span></div><div class="detailrow"><span>Credencial</span><span>'+ (p.has_secret?"Configurada":(isLocalProvider(p)||preset?.requires_key===false)?"Não exigida":"Não configurada")+'</span></div><div class="detailrow"><span>Tempo limite</span><span>'+esc(p.timeout??"—")+' s</span></div>'+providerHealthPanel(p)+'</div><div class="bottomline"><span class="badge '+(ready&&p.connection_status==="tested"?"good":"pending")+'">'+esc(providerStatus(p))+'</span>'+button(providerPending(p)?"Testar / configurar":"Configurar","edit","provider-edit","secondary compact",idAttr(p.id))+'</div></article>'}).join("")+'</div>':empty("providers","Nenhum provedor configurado","Escolha um serviço do catálogo. A central descobre os modelos disponíveis depois que você fornece a chave.",button("Adicionar provedor","plus","provider-new","primary")));
 }
 function grantFor(p){return providerGrants.find(g=>String(g.id)===String(p.id)&&g.url===p.url&&g.model===p.model&&g.adapter===p.adapter);}
 function consentManagement(){
