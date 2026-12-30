@@ -90,6 +90,16 @@ try{
  acc_device(['action'=>'poll','device_token'=>$ta,'generation'=>$ga,'snapshot'=>['policy'=>['mission'=>true],'jobs'=>[['request_id'=>$ja,'status'=>'completed','progress'=>'100%','result'=>'resultado A','error'=>''],['request_id'=>$jb,'status'=>'completed','result'=>'foreign']]]]);
  check(q('SELECT result FROM '.$t('device_jobs').' WHERE id=?',[$ja])->fetchColumn()==='resultado A','resultado próprio armazenado');
  check(q('SELECT result FROM '.$t('device_jobs').' WHERE id=?',[$jb])->fetchColumn()===null,'snapshot estrangeiro ignorado');
+ // Actual MySQL byte-window settings fetch and confirmed policy; synthetic only.
+ $ack=acc_device(['action'=>'poll','device_token'=>$ta,'generation'=>$ga,'snapshot'=>['policy'=>['settings'=>true,'chat'=>true,'history'=>false,'update'=>true]]]);
+ check($ack['policy_ack']===['chat'=>true,'history'=>false,'update'=>true,'settings'=>true],'policy_ack persistido no MySQL');
+ $sj=bin2hex(random_bytes(16));$expected=str_repeat('a',64);$raw=settings_json(['text'=>str_repeat('🙂',60001)]);
+ q('INSERT INTO '.$t('device_jobs').' (id,device_id,generation,kind,objective,created,delivery) VALUES (?,?,?,?,?,?,?)',[$sj,$da,$ga,'settings','settings',time(),'sent']);
+ q('INSERT INTO '.$t('device_settings_payloads').' (job_id,section,expected_revision,payload) VALUES (?,?,?,?)',[$sj,'instructions',$expected,$raw]);
+ rejected(fn()=>acc_device(['action'=>'settings_fetch','device_token'=>$tb,'generation'=>$gb,'request_id'=>$sj,'offset'=>0]),'payload de outro computador recusado');
+ $joined='';do{$part=acc_device(['action'=>'settings_fetch','device_token'=>$ta,'generation'=>$ga,'request_id'=>$sj,'offset'=>strlen($joined)]);check(strlen($part['text'])>0&&strlen($part['text'])<=SETTINGS_CHUNK&&$part['sha256']===hash('sha256',$raw),'janela MySQL UTF-8/SHA real');$joined.=$part['text'];}while(strlen($joined)<$part['total']);
+ check($joined===$raw,'payload MySQL reconstruído byte por byte');
+ q('DELETE FROM '.$t('device_jobs').' WHERE id=?',[$sj]);
  acc_device(['action'=>'disable','device_token'=>$ta]);
  rejected(fn()=>acc_device(['action'=>'poll','device_token'=>$ta,'generation'=>$ga,'snapshot'=>[]]),'desativação imediata');
  q('UPDATE '.$t('devices').' SET revoked=1 WHERE id=?',[$da]);

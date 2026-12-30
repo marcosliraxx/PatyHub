@@ -3,7 +3,7 @@
   // Preparation is always opt-in. Closing a drawer only hides it; the jobs
   // live in the local server and their status remains visible in the footer.
   let root=null,context=null,timer=null,loading=false,checking=false,latest=null,current=null,sending=false,verifiedAt=null;
-  let terminalKey="",terminalUntil=0,footerSignature="",bodySignature="",connectionLost=false,progressSerial=0;
+  let terminalKey="",terminalUntil=0,footerSignature="",bodySignature="",connectionLost=false,progressSerial=0,refreshAfterCheck=false;
   const observed=new Set();
   const h=x=>String(x??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
   const gib=n=>Number.isFinite(n)?(n/1073741824).toLocaleString("pt-BR",{maximumFractionDigits:1})+" GB":"Não identificado";
@@ -83,10 +83,10 @@
     }
   }
   async function checkResources(manual=false){
-    if(!context||checking)return;checking=true;const before=progressSerial;draw();
-    try{const state=await context.api("/api/resources/status");latest=state;if(before===progressSerial&&!sending)current=mergeProgress(state);connectionLost=false;verifiedAt=new Date().toLocaleTimeString("pt-BR",{hour:"2-digit",minute:"2-digit",second:"2-digit"});if(root)root.querySelector(".resource-error-slot").textContent="";if(manual)context.toast("Verificação concluída. Nenhum download foi iniciado.");}
+    if(!context)return;if(checking){refreshAfterCheck=true;return;}checking=true;const before=progressSerial;draw();
+    try{const state=await context.api("/api/resources/status");latest=state;if(before===progressSerial&&!sending){current=mergeProgress(state);progressSerial++;}connectionLost=false;verifiedAt=new Date().toLocaleTimeString("pt-BR",{hour:"2-digit",minute:"2-digit",second:"2-digit"});if(root)root.querySelector(".resource-error-slot").textContent="";if(manual)context.toast("Verificação concluída. Nenhum download foi iniciado.");}
     catch(e){if(root)root.querySelector(".resource-error-slot").textContent=e.message;if(manual)context.toast(e.message,true);}
-    finally{checking=false;draw();}
+    finally{checking=false;draw();if(refreshAfterCheck){refreshAfterCheck=false;if(root)void checkResources();}}
   }
   function mergeProgress(state){
     const prior=current?.job;
@@ -125,8 +125,8 @@
     sending=true;draw();
     try{
       const row=await status(id);
-      if(row.state==="ready"&&mode==="prepare")return {resource_id:id,status:"success",already_ready:true};
-      if(row.job&&isRunning(row.job)&&mode==="prepare")return row.job;
+      if(row.state==="ready"&&mode==="prepare"){if(root)await checkResources();return {resource_id:id,status:"success",already_ready:true};}
+      if(row.job&&isRunning(row.job)&&mode==="prepare"){current={job:row.job,busy:true};progressSerial++;observe(current.job);return row.job;}
       if(row.busy)throw new Error("Já existe uma preparação em andamento.");
       if(mode==="repair"?row.can_repair!==true:row.can_install!==true||["needs_attention","verification_failed"].includes(row.state))throw new Error("Este recurso não está disponível para "+(mode==="repair"?"reparo":"download")+".");
       const job=await context.api("/api/resources/start","POST",{id,action:mode,approve:true,approve_install:mode==="prepare"&&id==="ollama"});

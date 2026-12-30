@@ -54,7 +54,7 @@ function acc_web_action(string $a,array $u): never {
     if(($u['role']??'')!=='client')throw new DomainException('A Central online está disponível somente na área do cliente.');
     if($a==='device_code'){acc_generate($u);exit;}
     if($a!=='device_revoke'&&!entitlement($u))throw new DomainException('Ative um plano antes de usar a Central.');
-    $id=(int)txt('device',20);
+    $id=filter_var(txt('device',20),FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);if($id===false)throw new DomainException('Computador inválido.');
     if($a==='device_revoke'){
         acc_tx(function()use($u,$id){q('SELECT id FROM ph_users WHERE id=? FOR UPDATE',[$u['id']]);acc_owned((int)$u['id'],$id,true);q('UPDATE ph_devices SET active=0,revoked=1,last_seen=0,allow_mission=0,allow_computer=0,allow_chat=0,allow_history=0,allow_update=0,allow_settings=0,client_version="",generation="" WHERE id=?',[$id]);acc_retire($id);history_clear($id);settings_clear($id);});
         notice('Computador desconectado. Tarefas já recebidas devem ser gerenciadas na Central.');go('devices');
@@ -86,7 +86,7 @@ function acc_web_action(string $a,array $u): never {
             $existing=q('SELECT id,kind,generation,delivery FROM ph_device_jobs WHERE id=? AND device_id=?',[$rid,$id])->fetch();
             if($existing){if($existing['kind']!=='update'||$existing['generation']!==$d['generation'])throw new DomainException('Identificador inválido.');return;}
             q("UPDATE ph_device_jobs SET delivery='expired',message='Sem confirmação; confira a Central.' WHERE device_id=? AND delivery IN ('pending','sent') AND created<?",[$id,time()-90]);
-            $active=q("SELECT id,delivery,job_status FROM ph_device_jobs WHERE device_id=? AND generation=? AND kind='update' AND delivery IN ('pending','sent','accepted') ORDER BY created DESC,id DESC LIMIT 1",[$id,$d['generation']])->fetch();
+            $active=q("SELECT id,delivery,job_status FROM ph_device_jobs WHERE device_id=? AND generation=? AND kind='update' AND delivery IN ('pending','sent','accepted') AND (delivery<>'accepted' OR job_status NOT IN ('completed','success','up_to_date','failed','error','cancelled','interrupted','interrompida','rejected')) ORDER BY created DESC,id DESC LIMIT 1",[$id,$d['generation']])->fetch();
             if($active&&!acc_update_terminal($active))throw new DomainException('Já existe uma atualização em andamento neste computador.');
             q('INSERT INTO ph_device_jobs (id,device_id,generation,kind,objective,created) VALUES (?,?,?,?,?,?)',[$rid,$id,$d['generation'],'update','update',time()]);
         });
@@ -94,7 +94,7 @@ function acc_web_action(string $a,array $u): never {
     }
     if($a==='device_cancel'){
         $rid=txt('job',32);if(!acc_id($rid))throw new DomainException('Tarefa inválida.');
-        acc_tx(function()use($u,$id,$rid){acc_lock_user((int)$u['id']);acc_owned((int)$u['id'],$id,true);$row=q("UPDATE ph_device_jobs SET delivery='cancelled',message='Envio cancelado antes da entrega.' WHERE id=? AND device_id=? AND delivery='pending'",[$rid,$id]);if(!$row->rowCount())throw new DomainException('O envio já saiu da fila. Confira a situação na Central.');});
+        acc_tx(function()use($u,$id,$rid){acc_lock_user((int)$u['id']);acc_owned((int)$u['id'],$id,true);$row=q("UPDATE ph_device_jobs SET delivery='cancelled',message='Envio cancelado antes da entrega.' WHERE id=? AND device_id=? AND kind IN ('mission','computer','chat') AND delivery='pending'",[$rid,$id]);if(!$row->rowCount())throw new DomainException('O envio já saiu da fila. Confira a situação na Central.');});
         notice('Envio cancelado.');go('operation',$id);
     }
     if($a==='device_submit'){
@@ -219,7 +219,7 @@ function acc_device(array $p): array {
         q('UPDATE ph_devices SET last_seen=?,allow_mission=?,allow_computer=?,allow_chat=?,client_version=? WHERE id=?',[time(),($pol['mission']??false)===true?1:0,($pol['computer']??false)===true?1:0,($pol['chat']??false)===true?1:0,$version,$id]);
         $update=($pol['update']??false)===true;if($update!==!empty($d['allow_update']))q('UPDATE ph_devices SET allow_update=? WHERE id=?',[$update?1:0,$id]);
         $settings=($pol['settings']??false)===true;if($settings!==!empty($d['allow_settings']))q('UPDATE ph_devices SET allow_settings=? WHERE id=?',[$settings?1:0,$id]);
-        if(!$settings){if(!empty($d['allow_settings']))settings_clear($id);}elseif(isset($s['config_sync'])){try{$configOk=settings_sync($id,$g,$s['config_sync']);}catch(DomainException){$configOk=false;}} 
+        if(!$settings){if(!empty($d['allow_settings']))settings_clear($id);}elseif(isset($s['config_sync'])){try{$configOk=settings_sync($id,$g,$s['config_sync']);}catch(DomainException|TypeError|JsonException){$configOk=false;}} 
         $history=($pol['history']??false)===true;
         if($history!==!empty($d['allow_history']))q('UPDATE ph_devices SET allow_history=? WHERE id=?',[$history?1:0,$id]);
         if(!$history){if(!empty($d['allow_history']))history_clear($id);}
@@ -235,7 +235,10 @@ function acc_device(array $p): array {
         if($j&&($pol[$j['kind']]??false)!==true){q("UPDATE ph_device_jobs SET delivery='rejected',message='Permissão local não disponível.' WHERE id=? AND device_id=?",[$j['id'],$id]);$j=false;}
         if($j&&$j['kind']==='chat'&&$history){$j['chat_id']=(string)(q('SELECT chat_id FROM ph_device_jobs WHERE id=? AND device_id=? AND generation=?',[$j['id'],$id,$g])->fetchColumn()??'');}
         if($j){q("UPDATE ph_device_jobs SET delivery='sent',sent=? WHERE id=? AND device_id=?",[time(),$j['id'],$id]);$j['generation']=$g;}
-        return ['ok'=>true,'licensed'=>true,'command'=>$j?:null,'account'=>$account]+(($historyOk??true)?[]:['history_ok'=>false])+(isset($configOk)?['config_ok'=>$configOk]:[]);
+        // Confirm what was committed on this same authenticated device, not
+        // merely what the client requested. A portal pause is independent.
+        $effective=acc_owned((int)$hint['user_id'],$id);$policyAck=[];foreach(['chat','history','update','settings'] as $key)$policyAck[$key]=!empty($effective['allow_'.$key]);
+        return ['ok'=>true,'licensed'=>true,'command'=>$j?:null,'account'=>$account,'policy_ack'=>$policyAck]+(($historyOk??true)?[]:['history_ok'=>false])+(isset($configOk)?['config_ok'=>$configOk]:[]);
     });
 }
 function acc_reply(array $out,int $status=200): never {http_response_code($status);header('Content-Type: application/json; charset=utf-8');echo json_encode($out,JSON_UNESCAPED_UNICODE|JSON_INVALID_UTF8_SUBSTITUTE);exit;}

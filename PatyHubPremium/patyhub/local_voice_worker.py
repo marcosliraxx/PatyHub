@@ -43,8 +43,8 @@ def main():
             for segment in segments:
                 value=str(segment.text or "").strip()
                 if not value:continue
-                if length+len(value)>12000:break
-                words.append(value);length+=len(value)+1
+                if length+len(value)+(1 if words else 0)>12000:return 15
+                length+=len(value)+(1 if words else 0);words.append(value)
         stage=14
         encoded=json.dumps({"text":" ".join(words)},ensure_ascii=True)
         if output is not None:

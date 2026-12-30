@@ -44,7 +44,7 @@ function apply(doc,{afterSend=false}={}){
  const sameReceipt=oldHistory===nextHistory&&!oldChat&&!!nextChat&&url().searchParams.has('request');
  const preserve=!!text.value&&!afterSend&&changed&&!sameReceipt;
  const old=anchor(),near=old.scrollHeight-old.scrollTop-old.clientHeight<48,scroll=old.scrollTop;
- changePart(next,'header');changePart(next,'messages');changePart(next,'catalog');if(!app.querySelector('[data-part=update] details[open]'))changePart(next,'update');
+ changePart(next,'header');changePart(next,'messages');changePart(next,'catalog');const updateOpen=app.querySelector('[data-part=update] details[open]'),oldUpdate=app.querySelector('[data-part=update] .device-update'),newUpdate=next.querySelector('[data-part=update] .device-update');if(!updateOpen||oldUpdate?.dataset.updateBusy!==newUpdate?.dataset.updateBusy||oldUpdate?.dataset.updateAllowed!==newUpdate?.dataset.updateAllowed)changePart(next,'update');
  const newScroll=anchor();newScroll.scrollTop=(near||afterSend||changed)?newScroll.scrollHeight:scroll;
  if(!preserve){app.dataset.chat=nextChat;app.dataset.history=nextHistory;app.dataset.canonical=next.dataset.canonical;form.setAttribute('action',url().href);canonicalize();for(const key of ['csrf','chat_id','sync_chat','request_id']){const v=next.querySelector('[name="'+key+'"]');if(v&&(!networkRetry||key!=='request_id'))form.elements[key].value=v.value;}}
  app.dataset.ready=next.dataset.ready;app.dataset.pending=next.dataset.pending;blocked=preserve;allowed();

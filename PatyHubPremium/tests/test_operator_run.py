@@ -67,6 +67,33 @@ class OperatorTest(unittest.TestCase):
         self.assertIn("1 ação",d["result"]);self.assertIn("provedor",d["result"])
         self.assertEqual(self.req("/api/chat/"+self.cid)["operators"][0]["id"],p["id"])
         self.req("/api/operator/start",p,code=400)
+    def test_model_done_without_any_action_is_partial(self):
+        self.engine.caller=lambda *a:json.dumps({"action":"done","result":"Já fiz tudo."})
+        p=self.prep();self.req("/api/operator/start",p);d=self.wait(p["id"])
+        self.assertEqual(d["status"],"partial",d)
+        self.assertIn("Nenhuma ação",d["result"])
+        self.assertFalse(self.sessions[0].actions)
+    def test_revoked_credential_during_operator_inference_stops_effect(self):
+        p=self.prep();self.release.clear();self.req("/api/operator/start",p)
+        deadline=time.monotonic()+2
+        while not self.calls and time.monotonic()<deadline:time.sleep(.01)
+        self.assertTrue(self.calls)
+        self.store.set_secret(self.pid,"new-credential");self.release.set()
+        d=self.wait(p["id"])
+        self.assertEqual(d["status"],"cancelled",d)
+        self.assertFalse(self.sessions[0].actions)
+    def test_privacy_change_during_inference_discards_action(self):
+        from patyhub.sandbox_runtime.browser_stream import gate
+        p=self.prep();self.release.clear();self.req("/api/operator/start",p)
+        deadline=time.monotonic()+2
+        while not self.calls and time.monotonic()<deadline:time.sleep(.01)
+        self.assertTrue(self.calls)
+        try:
+            gate.set(True);gate.set(False);self.release.set()
+            d=self.wait(p["id"])
+            self.assertEqual(d["status"],"failed",d)
+            self.assertFalse(self.sessions[0].actions)
+        finally:gate.set(False)
     def test_changed_credential_rejected(self):
         p=self.prep();self.store.set_secret(self.pid,"changed")
         self.req("/api/operator/start",p,code=400);self.assertFalse(self.sessions or self.calls)

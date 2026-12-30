@@ -4,7 +4,7 @@
   "use strict";
   let dialog, canvas, preview, banner, routeSelect, routeInfo, question, approved, cloudApproved, cloudRow, reviewSteps, routeMissing, captureSection, reviewApproval, routeCard, refreshRoutes;
   let captureBtn, analyzeBtn, cancelBtn, result, captureLabel;
-  let routes=[],routesReady=false,limits={max_bytes:1000000,max_edge:1600,max_pixels:2000000};
+  let routes=[],routesReady=false,routesLoading=false,routeGeneration=0,limits={max_bytes:1000000,max_edge:1600,max_pixels:2000000};
   let selectedImage=false, stream=null, capturing=false, running=false, nonce=null, generation=0, controller=null;
   let dragStart=null;
   const el=(tag,text,cls)=>{const node=document.createElement(tag);if(text!=null)node.textContent=text;if(cls)node.className=cls;return node;};
@@ -24,12 +24,12 @@
   function sync(){
     const p=route();cloudRow.hidden=!p||p.local;reviewApproval.hidden=!p||p.local;
     routeCard.hidden=routesReady&&routes.length===1&&compatible(p)&&p.local;refreshRoutes.hidden=routesReady&&compatible(p);
-    const locked=running||capturing;
-    routeSelect.disabled=locked;question.disabled=locked;approved.disabled=locked||!selectedImage;
+    const locked=running||capturing;refreshRoutes.disabled=routesLoading||locked;
+    routeSelect.disabled=locked||routesLoading;question.disabled=locked;approved.disabled=locked||!selectedImage;
     cloudApproved.disabled=locked||!selectedImage;
     captureBtn.disabled=locked||!routesReady||!compatible(p)||!navigator.mediaDevices?.getDisplayMedia;
     captureSection.hidden=!routesReady||!compatible(p);routeMissing.hidden=!routesReady||compatible(p);reviewSteps.hidden=!selectedImage;
-    analyzeBtn.disabled=locked||!selectedImage||!compatible(p)||!question.value.trim()||(!p.local&&(!approved.checked||!cloudApproved.checked));
+    analyzeBtn.disabled=locked||!routesReady||!selectedImage||!compatible(p)||!question.value.trim()||(!p.local&&(!approved.checked||!cloudApproved.checked));
     cancelBtn.disabled=!locked&&!selectedImage;
     window.PatyCompanion?.sync?.();
   }
@@ -43,8 +43,8 @@
     resetApproval();
   }
   async function loadRoutes(){
-    if(!isOpen()||capturing||running)return;
-    const epoch=generation;routesReady=false;report("Verificando os destinos de interpretação…");sync();
+    if(!isOpen()||capturing||running||routesLoading)return;
+    const epoch=generation,query=++routeGeneration;routesLoading=true;routesReady=false;report("Verificando os destinos de interpretação…");resetApproval();
     try{
       const data=await api("/api/vision/routes");
       if(epoch!==generation||!isOpen())return;
@@ -61,6 +61,7 @@
       // There is no default cloud approval, even when a remote route is selected.
       describeRoute();if(!routes.length)report("Ainda não há um destino de IA configurado para interpretar imagens.",true);else if(!navigator.mediaDevices?.getDisplayMedia)report("Seleção de tela indisponível neste navegador. Use Edge ou Chrome atualizado.",true);else report("");
     }catch(e){if(epoch===generation&&isOpen()){routes=[];routesReady=false;routeSelect.replaceChildren(el("option","Provedores indisponíveis"));describeRoute();report(e.message,true);}}
+    finally{if(query===routeGeneration){routesLoading=false;sync();}}
   }
   function create(){
     if(dialog)return;
@@ -80,7 +81,7 @@
       if(!dragStart||!selectedImage)return;
       const end=point(event),start=dragStart;dragStart=null;
       const x=Math.floor(Math.min(start.x,end.x)),y=Math.floor(Math.min(start.y,end.y));
-      const w=Math.ceil(Math.abs(start.x-end.x)),h=Math.ceil(Math.abs(start.y-end.y));
+      const w=Math.ceil(Math.max(start.x,end.x))-x,h=Math.ceil(Math.max(start.y,end.y))-y;
       if(w<2||h<2)return;
       const ctx=canvas.getContext("2d");ctx.fillStyle="#000000";ctx.fillRect(x,y,w,h);
       resetApproval();report("Área ocultada. Confere a prévia de novo antes de enviar.");
@@ -184,7 +185,7 @@
     if(analyzeBtn.disabled||running||!selectedImage||!route())return;
     const p=route(),epoch=++generation;
     running=true;sync();report(p.local?"Verificando modelo de visão local.":"Preparando autorização de envio para o destino revisado.");
-    let privateNonce=null;
+    let privateNonce=null,completed=false;
     try{
       const blob=await png();
       if(!blob||blob.size>limits.max_bytes)throw Error("A imagem revisada excede o limite. Recapture antes de autorizar.");
@@ -196,32 +197,34 @@
       const setup=await api("/api/vision/prepare","POST",{provider_id:p.id,route_token:p.route_token,question:question.value,
         image_sha256:digest,approve_capture:p.local||approved.checked,approve_cloud:!p.local&&cloudApproved.checked});
       privateNonce=setup.nonce;
-      if(epoch!==generation||!isOpen()){await api("/api/vision/cancel","POST",{nonce:privateNonce}).catch(()=>{});return;}
+      if(epoch!==generation||!isOpen()){void cancelNonce(privateNonce);return;}
       nonce=privateNonce;controller=new AbortController();
       report("Interpretando uma imagem no modelo escolhido. Nenhuma ação será executada.");
       const answer=await api("/api/vision/analyze","POST",{nonce:privateNonce,image:toBase64(bytes)},controller.signal);
       if(epoch!==generation||!isOpen())return;
-      result.replaceChildren(el("h3","Interpretação da captura"),el("small",answer.model+" · "+(answer.local?"Ollama local":"Provedor externo"),"muted"),
+      completed=true;result.replaceChildren(el("h3","Interpretação da captura"),el("small",answer.model+" · "+(answer.local?"Ollama local":"Provedor externo"),"muted"),
         el("p",answer.answer,"vision-answer"),el("small","Resultado de IA; verifique a imagem e não trate a resposta como execução de uma tarefa.","muted"));
       result.hidden=false;report("Interpretação recebida. A imagem não foi adicionada à conversa ou à memória.");
     }catch(e){
       if(epoch===generation&&isOpen())report(e.message||"A interpretação não foi concluída.",true);
     }finally{
+      if(privateNonce&&!completed&&epoch===generation){void cancelNonce(privateNonce);}
       if(privateNonce&&epoch===generation&&nonce===privateNonce)nonce=null;
       if(epoch===generation){controller=null;running=false;resetApproval();sync();}
     }
   }
+  async function cancelNonce(current){
+    const cancelController=new AbortController(),timeout=setTimeout(()=>cancelController.abort(),3500);
+    try{await api("/api/vision/cancel","POST",{nonce:current},cancelController.signal);}catch(e){}finally{clearTimeout(timeout);}
+  }
   async function cancelAndWipe(){
     if(!dialog)return;
-    generation++;const current=nonce;nonce=null;const ctl=controller;controller=null;
+    generation++;routeGeneration++;routesLoading=false;const current=nonce;nonce=null;const ctl=controller;controller=null;
     stopTracks(stream);if(ctl)ctl.abort();
     running=false;capturing=false;wipe();
     // Clear local data immediately; cooperative server cancellation follows.
     if(isOpen())report("Captura descartada. Se já autorizaste o envio, uma chamada em andamento poderá ter sido processada.");
-    if(current){
-      const cancelController=new AbortController(),timeout=setTimeout(()=>cancelController.abort(),3500);
-      try{await api("/api/vision/cancel","POST",{nonce:current},cancelController.signal);}catch(e){}finally{clearTimeout(timeout);}
-    }
+    if(current)await cancelNonce(current);
   }
   async function open(){
     create();if(!window.PatyOverlay){if(typeof toast==="function")toast("O painel de visão não está disponível nesta versão.",true);return}

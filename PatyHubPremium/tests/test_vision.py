@@ -158,6 +158,20 @@ class TestVision(unittest.TestCase):
         with self.assertRaises(VisionError):self.prep(custom,approve_cloud=False)
         self.assertFalse(self.requests)
 
+    def test_invalid_token_payloads_reject_without_leaking_error_and_expire(self):
+        pid=self.provider();row=self.route(pid)
+        for invalid in ('ç'*64,[],None):
+            with self.assertRaises(VisionError):self.prep(row,route_token=invalid)
+        with self.assertRaises(VisionError):self.vision.prepare([])
+        setup=self.prep(row)
+        for invalid in ('ç'*43,[],None):
+            with self.assertRaises(VisionError):self.vision.analyze({'nonce':invalid,'image':self.image})
+            self.assertFalse(self.vision.cancel({'nonce':invalid})['cancelled'])
+        self.vision.pending['expires']=time.monotonic()-1
+        with self.assertRaises(VisionError):self.analyze(setup)
+        self.assertIsNone(self.vision.pending)
+        self.assertFalse(self.requests)
+
     def test_pending_expiry_and_cancel_and_active_cancellation(self):
         row=self.route(self.provider())
         p=self.prep(row)

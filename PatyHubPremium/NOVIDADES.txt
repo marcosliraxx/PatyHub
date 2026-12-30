@@ -1,3 +1,13 @@
+PATYHUB 4.0.21
+
+- Auditoria integrada: permissão remota salva e confirmação do portal separadas; progresso de configurações, revisão concorrente e retorno confiáveis.
+- Atualizador preserva a porta local, verifica a instalação, reconhece o bloqueio de conta durante a recuperação sem ignorar a autenticação.
+- IA local evita duas inferências simultâneas, melhora saudações, instruções e estado do modelo.
+- Voz: preserva resposta textual quando áudio falha, trata cancelamento, tempos limites e ditado longo.
+- Operador e fila: nova checagem de autorização, desktop e privacidade antes de agir; sem confundir resposta do modelo com execução real.
+- Recursos e visão: tratamento de manifestos inválidos, reparos, progresso e região de captura protegida.
+- Portal: melhora confirmação, controles e isolamento dos pedidos, sem ampliar permissões automaticamente.
+
 PATYHUB 4.0.20
 
 - Saudações curtas e proporcionais: um “oi” recebe uma resposta breve, sem repetir exemplos de instruções.

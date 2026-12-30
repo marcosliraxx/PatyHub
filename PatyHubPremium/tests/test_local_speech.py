@@ -85,7 +85,8 @@ class SpeechTest(unittest.TestCase):
                 def wait(self,timeout=None):return self.returncode
             svc=LocalVoice(root,speech_runtime=lambda _:(root/'python',root/'model',root/'voices'),process_factory=Process)
             svc._reuse_speech_worker=True
-            first=svc.synthesize(payload('a'*32));second=svc.synthesize(payload('b'*32))
+            first=svc.synthesize(payload('a'*32));old_cache,old_epoch=svc._speech_cache,svc._speech_idle_epoch;second=svc.synthesize(payload('b'*32))
+            svc._expire_speech_worker(old_cache,old_epoch);self.assertIsNone(workers[0].poll(),'old idle timer cannot stop reused worker')
             self.assertEqual(first,second);self.assertEqual(len(workers),1);self.assertEqual(workers[0].assert_args[-2:],["--serve","--local"])
             self.assertTrue(all(not pathlib.Path(req["input"]).exists() and not pathlib.Path(req["output"]).exists() for req in requests))
             self.assertEqual(svc._speech_idle_timer.interval,45)

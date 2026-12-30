@@ -32,10 +32,12 @@ def prepare(directory: Path, emit=print, manager_factory=ResourceManager, wait=t
                 status=manager.job_status(job_id)
                 msg=status.get("message") or ""
                 pct=status.get("progress")
-                detail=f"{msg} ({pct}%)" if isinstance(pct,int) and not isinstance(pct,bool) else msg
+                scope=status.get('progress_scope')
+                measured=isinstance(pct,int) and not isinstance(pct,bool) and 0<=pct<=100 and status.get('status') in ('running','pending')
+                detail=f"{msg} ({scope+' · ' if isinstance(scope,str) else ''}{pct}%)" if measured else msg
                 if detail!=last:
                     emit(f"Recursos: {title} - {detail}"[:230]);last=detail
-                if status.get("status")!="running":
+                if status.get("status") not in ("running","pending"):
                     if status.get("status")!="success":failed.append(id)
                     break
                 wait(.35)

@@ -120,6 +120,60 @@ class AutonomyTest(unittest.TestCase):
         self.assertEqual(self.store.get(KIND,a["id"])["status"],"queued")
         self.assertEqual(self.store.get(KIND,b["id"])["status"],"queued")
 
+    def test_operator_guard_stops_when_desktop_locks_or_policy_changes(self):
+        from patyhub.engine import Cancelled
+        self.configure(computer=True)
+        j=self.enqueue("computer")
+        self.queue.desktop_probe=lambda:True
+        self.queue._change(j["id"],"dispatching",operator_id="operator-fixture")
+        cancel=threading.Event();self.engine.operator.active["operator-fixture"]=cancel
+        try:
+            self.queue.guard_operator("operator-fixture")
+            self.assertFalse(cancel.is_set())
+            self.queue.desktop_probe=lambda:False
+            with self.assertRaises(Cancelled):self.queue.guard_operator("operator-fixture")
+            self.assertTrue(cancel.is_set())
+            self.queue.desktop_probe=lambda:True;cancel.clear()
+            self.store.set_secret(self.pid,"changed")
+            with self.assertRaises(Cancelled):self.queue.guard_operator("operator-fixture")
+            self.assertTrue(cancel.is_set())
+        finally:self.engine.operator.active.pop("operator-fixture",None)
+    def test_real_queued_operator_rechecks_desktop_after_model_call(self):
+        self.configure(computer=True);self.queue.desktop_probe=lambda:True
+        actions=[]
+        class Session:
+            def __init__(self,scope,cancel):pass
+            def __enter__(self):return self
+            def __exit__(self,*args):pass
+            def observe(self):return {"mode":"computer","active":None}
+            def act(self,action):actions.append(action);return {"ok":True,"observation":{}}
+        self.engine.operator.computer_factory=Session
+        def operator_caller(*args):
+            self.entered.set()
+            self.release.wait(3)
+            return json.dumps({"action":"done","result":"Concluído"})
+        self.engine.caller=operator_caller
+        self.release.clear()
+        job=self.queue.enqueue({"kind":"computer","objective":"Verifique a configuração do aplicativo de exemplo"})
+        try:
+            self.queue.tick();self.assertTrue(self.entered.wait(2))
+            # No queue polling between the loss of desktop and model return.
+            self.queue.desktop_probe=lambda:False;self.release.set()
+            end=time.monotonic()+3
+            while self.engine.operator.active and time.monotonic()<end:time.sleep(.01)
+            self.assertFalse(self.engine.operator.active)
+            self.queue.tick()
+            self.assertEqual(self.store.get(KIND,job["id"])["status"],"cancelled")
+            self.assertFalse(actions)
+        finally:self.release.set()
+    def test_failed_executor_evidence_is_failure_not_interrupted(self):
+        self.configure()
+        j=self.enqueue("mission")
+        c=self.engine.chat.create("fixture")
+        op=self.store.create("operator",{"chat_id":c,"status":"failed","error":"Erro confirmado","events":[],"result":""})
+        self.queue._change(j["id"],"running",operator_id=op["id"])
+        self.queue._finish_from_evidence(self.store.get(KIND,j["id"]),fallback="interrupted")
+        self.assertEqual(self.store.get(KIND,j["id"])["status"],"failed")
     def test_recover_never_replays_dispatched(self):
         self.configure();a=self.enqueue();b=self.enqueue()
         self.queue._change(a["id"],"dispatching","Crash marker")

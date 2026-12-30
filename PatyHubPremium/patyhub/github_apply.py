@@ -10,6 +10,7 @@ import re
 import secrets
 import shutil
 import sqlite3
+import stat
 import subprocess
 import sys
 import time
@@ -129,9 +130,11 @@ def restore_db(directory, file):
             source.backup(target)
 
 
-def launch(app, directory):
+def launch(app, directory, port=0):
     # Same interpreter/virtual environment; no shell, no elevated process.
-    return subprocess.Popen([sys.executable, str(app / "app.py"), "--data-dir", str(directory)],
+    args=[sys.executable, str(app / "app.py"), "--data-dir", str(directory)]
+    if type(port) is int and 1<=port<=65535:args.extend(["--port",str(port)])
+    return subprocess.Popen(args,
                 cwd=str(app.parent), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL, close_fds=True, creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
 
@@ -149,7 +152,7 @@ def ready(process, directory, previous_nonce, timeout=35):
             try:
                 with opener.open(url + "/",timeout=2) as response:
                     body=response.read(200000)
-                    if response.status == 200 and (b"paty-token" in body or b"paty-login-page" in body):
+                    if response.status == 200 and (b"paty-token" in body or b"paty-login-page" in body or b"paty-access-page" in body):
                         # App only writes running.json after its full check passed.
                         return True
             except OSError:
@@ -158,21 +161,32 @@ def ready(process, directory, previous_nonce, timeout=35):
     return False
 
 
+def plain(path):
+    try:
+        for item in (path,*path.parents):
+            st=item.lstat()
+            if stat.S_ISLNK(st.st_mode) or int(getattr(st,"st_file_attributes",0))&0x400:return False
+        return True
+    except OSError:return False
+
+
 def valid(args):
     if os.name != "nt" or not os.environ.get("LOCALAPPDATA"):
         return False
-    local = Path(os.environ["LOCALAPPDATA"]).resolve()
-    if args.app.resolve() != (local / "Programs" / "PatyHubPremium").resolve():
+    local = Path(os.environ["LOCALAPPDATA"]).absolute()
+    expected = local / "Programs" / "PatyHubPremium"
+    data = local / "PatyHubPremium"
+    if args.app.absolute() != expected or args.data.absolute() != data:
         return False
-    if args.app.is_symlink() or args.stage.is_symlink() or args.stage.parent.resolve() != args.app.parent.resolve():
+    if args.stage.parent.absolute() != expected.parent or not re.fullmatch("PatyHub-update-stage-[0-9a-f]{32}",args.stage.name):
         return False
-    if not re.fullmatch("PatyHub-update-stage-[0-9a-f]{32}", args.stage.name):
-        return False
-    if args.data.resolve() != (local / "PatyHubPremium").resolve():
+    if not all(plain(path) for path in (expected,data,args.stage,args.stage/"app.py")):
         return False
     if not re.fullmatch("[0-9a-f]{32}", args.nonce) or not re.fullmatch("[0-9a-f]{40}", args.commit):
         return False
-    if not re.fullmatch("[0-9]{1,6}\\.[0-9]{1,6}\\.[0-9]{1,6}", args.version):
+    if not re.fullmatch(r"[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}", args.version):
+        return False
+    if type(args.port) is not int or not 0<=args.port<=65535:
         return False
     return args.app.is_dir() and args.stage.is_dir() and (args.stage / "app.py").is_file()
 
@@ -219,7 +233,7 @@ def run(args):
         unlock(lock);lock = None
         set_status("restarting","Instalação concluída. Verificando a abertura...",96)
         operation = "abertura da nova Central"
-        process = launch(app,data)
+        process = launch(app,data,args.port)
         if not ready(process,data,args.nonce):
             raise RuntimeError("startup")
         set_status("success","Atualização concluída e Central reaberta.",100)
@@ -250,7 +264,7 @@ def run(args):
             if lock:
                 unlock(lock); lock=None
             if stopped:
-                launch(app,data)
+                launch(app,data,args.port)
             set_status("failed","A atualização não concluiu na etapa de "+operation+diagnostic(failure)+
                        ". A versão anterior foi preservada.",0)
         except Exception:

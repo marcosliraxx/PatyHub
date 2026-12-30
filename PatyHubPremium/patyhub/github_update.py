@@ -415,9 +415,12 @@ def hidden_flags():
 def installed_root_ok(root, directory=None):
     if os.name != "nt" or not os.environ.get("LOCALAPPDATA"):
         return False
-    expected = Path(os.environ["LOCALAPPDATA"]) / "Programs" / "PatyHubPremium"
-    return (Path(root).resolve() == expected.resolve() and not expected.is_symlink() and
-            (directory is None or Path(directory).resolve() == (Path(os.environ["LOCALAPPDATA"]) / "PatyHubPremium").resolve()))
+    from .windows_startup import _plain
+    local=Path(os.environ["LOCALAPPDATA"]).absolute()
+    expected=local/"Programs"/"PatyHubPremium"
+    data=local/"PatyHubPremium"
+    return (Path(root).absolute()==expected and _plain(expected) and _plain(expected/"app.py",file=True)
+            and (directory is None or (Path(directory).absolute()==data and _plain(data))))
 
 
 class GitHubUpdater:

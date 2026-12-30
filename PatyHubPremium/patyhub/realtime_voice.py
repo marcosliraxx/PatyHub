@@ -77,7 +77,7 @@ class RealtimeVoice:
                 key = self.store.secret(p)
             except Exception:
                 continue
-            if not isinstance(key, str) or not key:
+            if not isinstance(key, str) or not key or len(key)>4096 or any(ord(x)<33 for x in key):
                 continue
             accounts.append({"id": p["id"], "name": str(p.get("name") or "OpenAI")[:200],
                              "url": MODEL_URL, "model": MODEL, "voice": VOICE})
@@ -110,12 +110,12 @@ class RealtimeVoice:
     @staticmethod
     def _preferences(value):
         if value is None:value={}
-        if not isinstance(value,dict) or set(value)-{"voice","rate","style","maturity"}:
+        if not isinstance(value,dict) or set(value)-{"voice","rate","style","maturity","preview"}:
             raise RealtimeError("Preferências de voz inválidas.")
-        voice=value.get("voice",VOICE);rate=value.get("rate",1.0);style=value.get("style","natural");maturity=value.get("maturity","neutral")
-        if voice not in REALTIME_VOICES or type(rate) not in (int,float) or not .75<=rate<=1.5 or not isinstance(style,str) or style not in STYLE or not isinstance(maturity,str) or maturity not in MATURITY:
+        voice=value.get("voice",VOICE);rate=value.get("rate",1.0);style=value.get("style","natural");maturity=value.get("maturity","neutral");preview=value.get("preview",False)
+        if voice not in REALTIME_VOICES or type(rate) not in (int,float) or not .75<=rate<=1.5 or not isinstance(style,str) or style not in STYLE or not isinstance(maturity,str) or maturity not in MATURITY or type(preview) is not bool:
             raise RealtimeError("Selecione uma voz e preferências disponíveis.")
-        return {"voice":voice,"rate":float(rate),"style":style,"maturity":maturity}
+        return {"voice":voice,"rate":float(rate),"style":style,"maturity":maturity,**({"preview":True} if preview else {})}
 
     def prepare(self, provider_id, preferences=None):
         prefs=self._preferences(preferences)
@@ -130,7 +130,7 @@ class RealtimeVoice:
         return {"provider": provider, "model": MODEL, "voice": prefs["voice"],"preferences":prefs,
                 "consent_key": consent_key, "max_session_seconds": MAX_SESSION_SECONDS,
                 "expires_in_seconds": CONSENT_SECONDS,
-                "notice": NOTICE}
+                "notice": "A amostra usa a voz OpenAI selecionada e pode consumir créditos. O microfone permanece desligado; apenas as preferências de voz são enviadas." if prefs.get("preview") else NOTICE}
 
     def start(self, provider_id, consent_key, approve):
         if approve is not True:
@@ -151,7 +151,7 @@ class RealtimeVoice:
             _, key, fingerprint=self._snapshot(provider_id,prefs)
             if not hmac.compare_digest(fingerprint,saved["fingerprint"]):
                 raise RealtimeError("A autorização expirou ou a conta mudou. Prepare a ligação de novo.")
-            self._active = {"id": sid, "deadline": time.monotonic() + MAX_SESSION_SECONDS}
+            self._active = {"id": sid, "deadline": time.monotonic() + MAX_SESSION_SECONDS + TOKEN_TTL + 30}
 
         try:
             token, expires_at = self._mint(key,prefs)
@@ -161,6 +161,7 @@ class RealtimeVoice:
             with self.lock:
                 if not self._active or self._active["id"] != sid:
                     raise RealtimeError("Ligação cancelada.")
+                self._active["deadline"]=time.monotonic()+MAX_SESSION_SECONDS+TOKEN_TTL
             return {"client_secret": token, "expires_at": expires_at, "model": MODEL,
                     "voice": prefs["voice"], "session_id": sid, "max_session_seconds": MAX_SESSION_SECONDS}
         except Exception:
@@ -191,7 +192,7 @@ class RealtimeVoice:
                     +STYLE[prefs["style"]]+" "+MATURITY[prefs["maturity"]]
                 ),
                 "tools": [], "tool_choice": "none",
-                "audio": {"input": {"turn_detection": {"type": "server_vad",
+                "audio": {"input": {"turn_detection": None if prefs.get("preview") else {"type": "server_vad",
                            "create_response": True, "interrupt_response": True}},
                           "output": {"voice": prefs["voice"],"speed":prefs["rate"]}},
             },

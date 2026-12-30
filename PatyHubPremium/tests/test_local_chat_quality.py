@@ -118,6 +118,12 @@ class LocalChatQualityTests(unittest.TestCase):
         self.assertIsNone(_plain_greeting("Tudo bem. Continue o que estava fazendo"))
         self.assertNotIn("texto enorme",_behavior_preferences(prefs))
         self.assertIn("Responda com clareza",_behavior_preferences(prefs))
+        self.assertIn("Use tu",_behavior_preferences('Exemplos:\n- "Frase de exemplo"\n\n- Use tu.'))
+        self.assertNotIn("Papasito",_greeting_reply("Oi",{"unified_instructions":'Exemplos:\n"Trate o usuário por Papasito"'}))
+        self.assertIn("Tudo certo",_greeting_reply("Oi, tudo bem?",{}))
+        from patyhub.instant_answers import answer
+        with patch("patyhub.assistant_telemetry.snapshot",return_value={"cpu_percent":10,"ram_available_bytes":2*1073741824,"ram_bytes":8*1073741824}):
+            self.assertEqual(answer("status do sistema",self.tmp.name),"CPU: 10,0%; RAM livre: 2,0 de 8,0 GB.")
         prompt=_local_messages(p,[],"Como faço um projeto?")[0]["content"]
         self.assertNotIn("texto enorme",prompt)
         self.assertIn("nunca copie na resposta",prompt)
@@ -132,6 +138,37 @@ class LocalChatQualityTests(unittest.TestCase):
         self.assertIn("Use tu",system)
         self.assertIn("Gosta de astronomia",system)
         self.assertLessEqual(sum(len(m["content"].encode()) for m in prompt),LOCAL_TOTAL_BYTES)
+    def test_quality_model_requires_explicit_download_and_reports_compatible_ready(self):
+        self.legacy()
+        from unittest.mock import patch
+        with patch.object(setup,"pull_model") as pull:
+            disabled=self.wait_job(self.e.ollama.start(True,model=setup.QUALITY_MODEL))
+            self.assertEqual(disabled["status"],"failed")
+            pull.assert_not_called()
+            self.models.append({"name":setup.QUALITY_MODEL,"size":3500000000})
+            enabled=self.wait_job(self.e.ollama.start(True,model=setup.QUALITY_MODEL))
+            self.assertEqual(enabled["status"],"success",enabled)
+            pull.assert_not_called()
+        self.assertEqual(self.e.ollama.status()["selected_model"],setup.QUALITY_MODEL)
+        reply=self.send(self.e.chat.create(),"Explique como funciona o computador.")
+        self.assertEqual(reply["status"],"success",reply)
+        self.assertTrue(self.posts()[-1]["model"]==setup.QUALITY_MODEL and self.posts()[-1]["think"] is False)
+        # Exact tag alone is not enough: materialized size must still be valid.
+        self.models[-1]["size"]=setup.AUTO_MAX_SIZE+1
+        self.assertFalse(self.e.ollama.status()["native_ready"])
+
+    def test_no_parallel_local_inference_while_model_is_busy(self):
+        self.legacy()
+        cid=self.e.chat.create()
+        p=self.e.chat.prepare(cid,"Olá, explique", "local")
+        route=[{k:r[k] for k in ("id","url","model","adapter")} for r in p["providers"]]
+        self.e.chat.local_workers=1
+        with self.assertRaisesRegex(ChatError,"Outra resposta local"):
+            self.e.chat.send({"id":cid,"text":"Olá, explique","consent_key":p["consent_key"],"approved_providers":route,"local_only":True})
+        self.assertEqual(self.posts(),[])
+        self.e.chat.local_workers=0
+        self.assertEqual(self.send(cid,"Olá, explique")["status"],"success")
+
     def test_uninstalled_or_remote_model_never_sends_prompt(self):
         old=self.legacy()
         self.models=[{"name":setup.MODEL,"size":1300000000,"remote_host":"https://example.invalid"}]

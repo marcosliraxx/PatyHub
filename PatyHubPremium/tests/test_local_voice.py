@@ -99,4 +99,16 @@ class VoiceTests(unittest.TestCase):
             self.assertEqual(calls[0][0],str(model));self.assertTrue(calls[0][1]["local_files_only"])
             self.assertEqual(calls[1][1]["language"],"pt");self.assertFalse(calls[1][1]["vad_filter"]);self.assertEqual(calls[1][0].dtype.name,"float32")
 
+    def test_worker_reports_overflow_instead_of_silent_truncation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            r=Path(tmp);model=r/"model";model.mkdir();(model/"model.bin").write_bytes(b"fake")
+            audio=r/"audio.wav";audio.write_bytes(wav());out=r/"result.json"
+            class MockModel:
+                def __init__(self,*a,**kw):pass
+                def transcribe(self,*a,**kw):return [types.SimpleNamespace(text="x"*12001)],None
+            fake=types.SimpleNamespace(WhisperModel=MockModel)
+            with patch.dict(sys.modules,{"faster_whisper":fake}),patch.object(sys,"argv",["worker.py",str(model),str(audio),str(out)]):
+                self.assertEqual(local_voice_worker.main(),15)
+            self.assertFalse(out.exists())
+
 if __name__=="__main__":unittest.main()

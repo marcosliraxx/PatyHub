@@ -31,11 +31,11 @@ class InstallerResourcesTests(unittest.TestCase):
                 def job_status(self,id):
                     assert self.job==id
                     self.n+=1
-                    if self.n==1:return {"status":"running","progress":32,"message":"Baixando"}
+                    if self.n==1:return {"status":"pending","progress":32,"progress_scope":"arquivo atual","message":"Baixando"}
                     self.job=None
                     return {"status":"success","progress":100,"message":"Pronto"}
             self.assertEqual(prepare(root,emit=lines.append,manager_factory=Manager,wait=lambda _:None),0)
-            self.assertEqual(calls,list(CORE));self.assertTrue(any("32%" in x for x in lines))
+            self.assertEqual(calls,list(CORE));self.assertTrue(any("arquivo atual · 32%" in x for x in lines))
             self.assertTrue(lines[-1].endswith("verificados."))
             self.assertEqual(existing.read_text(),"dados")
 

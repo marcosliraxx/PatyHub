@@ -80,6 +80,10 @@
         // Permission revocation and deleted chats must erase rendered history,
         // even when a user is scrolling or using the chat selector.
         if(panel.dataset.livePanel === "history" && panel.dataset.historyEnabled === "1" && (replacement.dataset.historyEnabled !== "1" || (panel.dataset.activeChat && panel.dataset.activeChat !== replacement.dataset.activeChat))) { replacePanel(panel,replacement); continue; }
+        if(panel.dataset.livePanel==='connections'){
+          const oldUpdate=panel.querySelector('.device-update'),newUpdate=replacement.querySelector('.device-update');
+          if(oldUpdate?.dataset.updateBusy!==newUpdate?.dataset.updateBusy||oldUpdate?.dataset.updateAllowed!==newUpdate?.dataset.updateAllowed){replacePanel(panel,replacement);continue;}
+        }
         if (panel.contains(document.activeElement) || panel.querySelector("details[open]") || panel.dataset.dirty === "1") {
           if (panel.dataset.livePanel === "composer") {
             const button = panel.querySelector('button[type="submit"]');

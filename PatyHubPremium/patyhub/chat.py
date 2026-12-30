@@ -67,19 +67,22 @@ def _behavior_preferences(value):
     from the inference excerpt, especially important on small local models.
     """
     if not isinstance(value,str):return ""
-    lines=[];example=False
+    lines=[];example=False;blank_after_example=False
     for line in value.splitlines():
         stripped=line.strip()
         if re.search(r"(?i)\bexemplos?\b[^:]{0,65}:\s*$",stripped):
-            example=True
+            example=True;blank_after_example=False
             continue
         if not stripped:
             # Blank lines do not end a run of quoted examples.
             lines.append("")
+            blank_after_example=example
             continue
         quoted=bool(re.match(r"^(?:[-*•]\s*)?[“\"‘']",stripped))
         if example and quoted:
+            blank_after_example=False
             continue
+        if example and blank_after_example:example=False
         if example and re.match(r"^(?:[-*•]\s+|\d+[.)]\s+)",stripped):
             # Do not consume a numbered heading or actual new instruction.
             if re.match(r"^\d+[.)]\s+",stripped):example=False
@@ -102,11 +105,14 @@ def _greeting_reply(text,profile):
     raw=profile.get("unified_instructions","")
     nick=""
     if isinstance(raw,str):
+        raw=_behavior_preferences(raw)
         match=re.search(r"(?i)\b(?:cham[ea]|trate)\s+(?:o\s+usu[aá]rio|me|a\s+pessoa)\s+(?:preferencialmente\s+)?(?:por|de)\s+[“\"']?([^\W\d_]{2,24})",raw)
         if match and not re.search(r"(?i)\bn[aã]o\s+$",raw[max(0,match.start()-15):match.start()]):
             proposed=match.group(1)
             if proposed.casefold() not in {"paty","pati","usuário","pessoa","amor","gostoso","gostosa","safado","safada","meu","minha"}:nick=", "+proposed
     phrase={"bom dia":"Bom dia","boa tarde":"Boa tarde","boa noite":"Boa noite"}.get(kind,"Oi")
+    if re.search(r"(?i)\btudo (?:bem|bom)\b",text):
+        return f"{phrase}{nick}! Tudo certo por aqui. E contigo?"
     return f"{phrase}{nick}! Tudo bem por aí?"
 
 def _local_messages(profile, history, text, *, voice=False, voice_style="natural", voice_maturity="neutral"):
@@ -184,7 +190,7 @@ class ChatService:
     def __init__(self,engine):
         self.engine=engine; self.store=engine.store
         self.lock=threading.RLock()
-        self.prepared={};self.jobs={};self.active={};self.workers=0;self.closed=False
+        self.prepared={};self.jobs={};self.active={};self.workers=0;self.local_workers=0;self.closed=False
         # Interrupted jobs never resume or retransmit messages on reopening.
         for c in self.store.all("chat"):
             if c.get("status")=="running":
@@ -401,6 +407,8 @@ class ChatService:
             if data.get("local_only") is True and not prepared.get("local_only"):
                 raise ChatError("A IA local mudou. Prepare a conversa novamente.")
             local_only=prepared.get("local_only") is True
+            if local_only and self.local_workers:
+                raise ChatError("Outra resposta local ainda está em andamento. Aguarde terminar antes de enviar outra.")
             from .ollama_setup import local_choice
             if local_only and (len(pairs)!=1 or not all(self._safe_local_pair(pair) for pair in pairs)
                                 or local_choice(self.store)!=prepared.get("local_choice")):
@@ -441,13 +449,16 @@ class ChatService:
             if len(self.jobs)>=128:raise ChatError("Muitas conversas recentes; aguarde um pouco.")
             job={"id":jid,"chat_id":id,"cancel":cancel,"status":"running","deadline":deadline,"ended":0,"local_only":local_only,"partial":"" if local_only else None}
             self.jobs[jid]=job;self.active[id]=jid;self.workers+=1
+            if local_only:self.local_workers+=1
             def save(doc):
                 if not doc["messages"] and doc["title"]=="Nova conversa":doc["title"]=" ".join(text.split())[:65]
                 doc["messages"].append(_message("user",text))
                 doc.update(status="running",error="")
             try:self.store.modify("chat",id,save)
             except Exception:
-                self.jobs.pop(jid,None);self.active.pop(id,None);self.workers-=1;raise
+                self.jobs.pop(jid,None);self.active.pop(id,None);self.workers-=1
+                if local_only:self.local_workers-=1
+                raise
         def timeout():
             with self.lock:
                 cancel.set()
@@ -510,6 +521,7 @@ class ChatService:
                 with self.lock:
                     if job["status"]=="running":self._finish(id,jid,"timeout","Prazo da resposta encerrado.")
                     self.workers-=1
+                    if local_only:self.local_workers-=1
         timer.start();threading.Thread(target=worker,daemon=True).start()
         return jid
     def status(self,id,jid,cancel=False):

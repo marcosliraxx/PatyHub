@@ -21,7 +21,7 @@ NATIVE_TOKEN = DEFAULT_ORIGIN + "/index.php?device_token=1"
 NATIVE_VERIFICATION = DEFAULT_ORIGIN + "/?view=native_authorize&request="
 NATIVE_CLIENT = "patyhub-windows"
 NATIVE_GRANT = "urn:ietf:params:oauth:grant-type:device_code"
-NATIVE_UA = "PatyHubPremium/4.0.20 (native device authorization)"
+NATIVE_UA = "PatyHubPremium/4.0.21 (native device authorization)"
 
 
 def account_mode(rec):
@@ -78,6 +78,7 @@ class HostedMobile:
         self.remote_updates=RemoteUpdates(self)
         from .remote_settings import RemoteSettings
         self.remote_settings=RemoteSettings(self);self._settings_priority=False
+        self._portal_ack=None;self._portal_ack_at=0.0;self._portal_ack_generation=None;self._config_state="waiting";self._config_total=0
         self.thread=threading.Thread(target=self._loop,name="PatyHub-HostedMobile",daemon=True)
         if start:self.thread.start()
 
@@ -390,6 +391,40 @@ class HostedMobile:
                 self.message="Não foi possível confirmar a licença no portal."
             return self.settings()
 
+    def _portal_permissions(self,rec):
+        """Read-only acknowledgement of actual server flags, never a new grant."""
+        saved_settings=bool(account_mode(rec) and rec.get("enabled") and rec.get("generation") and
+                            rec.get("settings_generation")==rec["generation"] and rec.get("remote_settings_enabled") is True)
+        fresh=bool(self.access_verified() and self._portal_ack_generation==rec.get("generation") and
+                   self._portal_ack is not None and 0<=time.monotonic()-self._portal_ack_at<30)
+        flags=self._portal_ack if fresh else {}
+        state="disabled" if not saved_settings else "unavailable" if not fresh else self._config_state
+        if fresh and saved_settings and flags.get("settings") is not True:state="waiting"
+        total=self._config_total if saved_settings else 0
+        sent=min(total,self.remote_settings.offset) if saved_settings else 0
+        if saved_settings and self.remote_settings.gen!=rec.get("generation"):sent=0;total=0
+        return {"confirmed":fresh,**{key:flags.get(key) for key in ("chat","history","update","settings")},
+                "config_state":state,"config_sent_bytes":sent,"config_total_bytes":total}
+
+    def _record_portal_ack(self,rec,answer,snapshot):
+        if not account_mode(rec) or not self.access_verified():
+            self._portal_ack=None;return
+        ack=answer.get("policy_ack")
+        # Older servers return no acknowledgement. Never infer a server grant
+        # from the client's outgoing request or a generic HTTP success.
+        keys={"chat","history","update","settings"}
+        if not isinstance(ack,dict) or set(ack)!=keys or any(type(ack[k]) is not bool for k in keys):
+            self._portal_ack=None;return
+        if self._portal_ack_generation!=rec["generation"]:
+            self._config_state="waiting";self._config_total=0
+        self._portal_ack=dict(ack);self._portal_ack_at=time.monotonic();self._portal_ack_generation=rec["generation"]
+        if not ack["settings"]:
+            self._config_state="waiting";self._config_total=0
+        elif "config_sync" in snapshot:
+            self._config_total=snapshot["config_sync"]["instructions"]["total"]
+            if answer.get("config_ok") is True:
+                self._config_state="confirmed" if self.remote_settings.offset>=self._config_total else "sending"
+            elif answer.get("config_ok") is False:self._config_state="rejected"
     def settings(self):
         with self.lock:
             rec=self._record()
@@ -403,7 +438,10 @@ class HostedMobile:
                     "verification_url":pending["url"] if pending and pending["expires"]>time.time() else "",
                     "account_verified":bool(rec.get("enabled") and self.connected and self.identity_confirmed and time.monotonic()-self.last<30 and self._identity(rec) and (not self._required() or self.access_verified())),
                     "connected":bool(rec.get("enabled") and self.connected and time.monotonic()-self.last<30),
-                    "message":self.message,"raw_screen":False,"remote_chat":self._chat_allowed(rec),"sync_history":self._history_allowed(rec),"remote_update":self.remote_updates.granted(rec),"remote_update_supported":self.remote_updates.supported(),"remote_settings":self.remote_settings.granted(rec)}
+                    "message":self.message,"raw_screen":False,"remote_chat":self._chat_allowed(rec),"sync_history":self._history_allowed(rec),"remote_update":self.remote_updates.granted(rec),"remote_update_supported":self.remote_updates.supported(),"remote_settings":self.remote_settings.granted(rec),
+                    "remote_update_saved":bool(account_mode(rec) and rec.get("enabled") and rec.get("generation") and rec.get("update_generation")==rec["generation"] and rec.get("remote_update_enabled") is True),
+                    "remote_settings_saved":bool(account_mode(rec) and rec.get("enabled") and rec.get("generation") and rec.get("settings_generation")==rec["generation"] and rec.get("remote_settings_enabled") is True),
+                    "portal_permissions":self._portal_permissions(rec)}
 
     def enroll_account(self,email,password,name):
         """Bind this installation using one explicit Windows installer login.
@@ -484,6 +522,7 @@ class HostedMobile:
             if action=="remote_settings":
                 try:self.remote_settings.configure(rec,data)
                 except StoreError as exc:raise RemoteError(str(exc)) from None
+                self._config_state="waiting";self._config_total=0
                 return self.settings()
             if action=="remote_update":
                 from .github_update import UpdateError
@@ -748,8 +787,12 @@ class HostedMobile:
             if settings and enabled:
                 try:
                     config=self.remote_settings.build(rec)
-                    if config is not None:snapshot["config_sync"]=config
-                except Exception:pass # config failure must not drop account or chat
+                    if config is not None:
+                        snapshot["config_sync"]=config
+                        self._config_total=config["instructions"]["total"]
+                        if self.remote_settings.offset<self._config_total or not self.remote_settings.last_sync_at:
+                            self._config_state="sending"
+                except Exception:self._config_state="rejected" # preserve account/chat, surface sync failure
             elif not settings:self.remote_settings.reset()
             # Alternate large mirrors instead of letting a long profile or
             # chat page exceed the relay cap and drop the licensed connection.
@@ -757,7 +800,8 @@ class HostedMobile:
             if size()>720000 and "chat_sync" in snapshot and "config_sync" in snapshot:
                 self._settings_priority=not self._settings_priority
                 snapshot.pop("chat_sync" if self._settings_priority else "config_sync")
-            if size()>720000:snapshot.pop("config_sync",None)
+            if size()>720000:
+                if snapshot.pop("config_sync",None) is not None:self._config_state="too_large"
             return snapshot
         return {"policy":{"mission":enabled and _submit_allowed(policy,"mission"),
                           "computer":enabled and _submit_allowed(policy,"computer")},"jobs":jobs}
@@ -810,6 +854,7 @@ class HostedMobile:
                 if "config_sync" in snapshot and self.remote_settings.granted(rec):
                     if answer.get("config_ok") is True:self.remote_settings.ack(rec["generation"])
                     elif answer.get("config_ok") is False:self.remote_settings.reset()
+                self._record_portal_ack(rec,answer,snapshot)
                 command=answer.get("command")
                 if self._required() and not self.access_verified():return
                 if command:

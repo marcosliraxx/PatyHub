@@ -4,7 +4,14 @@ declare(strict_types=1);
 // The final job is committed only after byte count + SHA-256 verification.
 function settings_upload_locked(array $u,array $d,array $p):array{
  $action=$p['action']??null;$id=(int)$d['id'];$g=$d['generation'];$upload=$p['upload_id']??null;$expected=$p['expected_revision']??null;
- if(!acc_id($upload)||!settings_hash($expected))throw new DomainException('Pedido inválido.');settings_expected($u,$d,'instructions',$expected);
+ if(!acc_id($upload)||!settings_hash($expected))throw new DomainException('Pedido inválido.');
+ // Lost HTTP response after commit: acknowledge the exact existing job in the
+ // same device/generation, never enqueue it again or reveal its payload.
+ if($action==='instruction_commit'&&entitlement($u)&&!empty($d['allow_settings'])&&!empty($d['active'])&&empty($d['revoked'])){
+   $done=q("SELECT j.id FROM ph_device_jobs j JOIN ph_device_settings_payloads p ON p.job_id=j.id WHERE j.id=? AND j.device_id=? AND j.generation=? AND j.kind='settings' AND p.section='instructions' AND p.expected_revision=?",[$upload,$id,$g,$expected])->fetchColumn();
+   if($done)return ['ok'=>true,'request_id'=>$upload];
+ }
+ settings_expected($u,$d,'instructions',$expected);
  q('DELETE FROM ph_device_settings_uploads WHERE device_id=? AND created<?',[$id,time()-3600]);
  $r=q('SELECT * FROM ph_device_settings_uploads WHERE upload_id=? AND device_id=? AND generation=? FOR UPDATE',[$upload,$id,$g])->fetch();
  if($action==='instruction_chunk'){

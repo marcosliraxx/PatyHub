@@ -176,6 +176,31 @@ class ResourceManagerTest(unittest.TestCase):
             with self.assertRaisesRegex(ResourceError,'Versão fixada'):
                 _validate_requirements(plan,[missing_or_wrong])
 
+    def test_malformed_marker_does_not_break_status_or_offer_overwrite(self):
+        with tempfile.TemporaryDirectory() as root:
+            mgr=self.manager(root);slot=_slot(root,'vision');slot.mkdir(parents=True)
+            marker=slot/'verified.json'
+            for invalid in ([],None,42,{'schema':True}):
+                marker.write_text(json.dumps(invalid))
+                row=next(x for x in mgr.status()['resources'] if x['id']=='vision')
+                self.assertEqual(row['state'],'needs_attention')
+                self.assertFalse(row['can_install'])
+                self.assertFalse(row['can_repair'])
+                self.assertTrue(marker.exists())
+
+    def test_known_repair_with_low_disk_does_not_require_download_space(self):
+        with tempfile.TemporaryDirectory() as root:
+            mgr=self.manager(root)
+            def manifest(directory,id,full=False,allow_failed=False):
+                return {'verified_at':1} if id=='vision' and allow_failed else None
+            with patch('patyhub.resource_manager._manifest',side_effect=manifest),patch('patyhub.resource_manager.hardware',return_value={'disk_free_bytes':0,'ram_bytes':10**12}),patch('patyhub.resource_manager._compatible',return_value=True),patch.object(mgr,'_install') as install:
+                row=next(x for x in mgr.status()['resources'] if x['id']=='vision')
+                self.assertEqual(row['state'],'verification_failed')
+                self.assertTrue(row['can_repair'])
+                mgr.start({'id':'vision','approve':True,'action':'repair'})
+                self.assertEqual(self.done(mgr)['status'],'success')
+                install.assert_called_once()
+
     def test_path_escape_and_env(self):
         with tempfile.TemporaryDirectory() as root,tempfile.TemporaryDirectory() as other:
             r=Path(root)/'Resources'

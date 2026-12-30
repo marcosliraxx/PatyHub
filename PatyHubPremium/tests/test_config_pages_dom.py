@@ -36,6 +36,8 @@ const context=vm.createContext({window,document,console,localStorage:storage,nav
  let data={ok:true};
  if(path==="/api/hosted-mobile/settings"){
    if(body?.action==="enable")hosted={mode:"account",enabled:true,connected:true,account_verified:true,account:{name:"Cliente Teste",email:"teste@example.org",avatar:"data:image/jpeg;base64,/9j/2Q=="}};
+   if(body?.action==="remote_update"){hosted.remote_update_saved=body.enabled;hosted.remote_update=body.enabled;hosted.portal_permissions={confirmed:false,update:null,settings:null};}
+   if(body?.action==="remote_settings"){hosted.remote_settings_saved=body.enabled;hosted.remote_settings=body.enabled;hosted.portal_permissions={confirmed:false,update:null,settings:null,config_state:"waiting"};}
    data={ok:true,...hosted};
  }
  if(path==="/api/security/settings")data={ok:true,...security};
@@ -77,12 +79,27 @@ const select=s=>document.querySelector(s);
  assert.equal(select("#patyConfigPage h1").textContent,"Celular e computadores");
  assert(!select("#patyHostedCode"));assert(!select("#patyHostedSetup"));assert(!select("#modal").hasAttribute("open"));
  assert(select("#patyCopyMobile"));
- hosted={mode:"account",enabled:true,connected:true,licensed:true,account_verified:true,device_name:"Mesa",account:{name:"Cliente Teste",email:"teste@example.org",avatar:"data:image/jpeg;base64,/9j/2Q=="}};
+ hosted={mode:"account",enabled:true,connected:true,licensed:true,remote_update_supported:true,account_verified:true,device_name:"Mesa",account:{name:"Cliente Teste",email:"teste@example.org",avatar:"data:image/jpeg;base64,/9j/2Q=="}};
  const verify=[...select("#patyHostedBody").querySelectorAll("button")].find(x=>x.textContent==="Conferir conexão");
  assert(verify);await click(verify);
  assert(calls.some(([p,b])=>p==="/api/hosted-mobile/settings"&&b?.action==="refresh"));
  assert(!calls.some(([p,b])=>p==="/api/hosted-mobile/settings"&&b?.action==="enable"));
  assert(select("#patyHostedBody").textContent.includes("teste@example.org"));
+ const byText=text=>[...select("#patyHostedBody").querySelectorAll("button")].find(x=>x.textContent===text);
+ await click(byText("Permitir atualização pelo portal"));
+ assert(calls.some(([p,b])=>p==="/api/hosted-mobile/settings"&&b?.action==="remote_update"&&b.enabled===true&&b.confirmed===true));
+ assert(select("#patyHostedBody").textContent.includes("Aguardando confirmação do portal."));
+ await click(byText("Sincronizar configurações com o portal"));
+ assert(calls.some(([p,b])=>p==="/api/hosted-mobile/settings"&&b?.action==="remote_settings"&&b.enabled===true&&b.confirmed===true));
+ hosted.portal_permissions={confirmed:true,update:true,settings:true,config_state:"confirmed"};
+ // Invoke the actual page polling callback alongside other 3s intervals.
+ for(const [fn,ms] of intervals.filter(([,ms])=>ms===3000)){await fn();await delay()}
+ assert(select("#patyHostedBody").textContent.includes("Portal confirmou a disponibilidade."));
+ assert(select("#patyHostedBody").textContent.includes("Configurações sincronizadas."));
+ hosted.remote_update=false;hosted.portal_permissions={confirmed:false,update:null,settings:null,config_state:"unavailable"};
+ for(const [fn,ms] of intervals.filter(([,ms])=>ms===3000)){await fn();await delay()}
+ assert(byText("Desativar atualização remota"),"local saved grant remains revocable even if current portal availability is false");
+
  assert.equal(select("#accountAvatar").getAttribute("src"),"data:image/jpeg;base64,/9j/2Q==");
  assert(!select("#accountAvatar").hidden);assert(select("#accountInitials").hidden);
  assert.equal(select("#accountChipName").textContent,"Cliente Teste");

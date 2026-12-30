@@ -280,7 +280,7 @@ class VisionService:
                 "one_shot":True,"capture":"browser_selected_surface","continuous":False}
 
     def prepare(self,data):
-        if data.get("approve_capture") is not True:
+        if not isinstance(data,dict) or data.get("approve_capture") is not True:
             raise VisionError("Confirme a captura revisada antes de enviar.")
         question=data.get("question");digest=data.get("image_sha256")
         if (not isinstance(question,str) or not 0<len(question.strip())<=MAX_QUESTION
@@ -292,7 +292,7 @@ class VisionService:
             self._gate()
             provider,secret,row=self._snapshot(data.get("provider_id"))
             supplied=data.get("route_token")
-            if not isinstance(supplied,str) or not hmac.compare_digest(supplied,row["route_token"]):
+            if not isinstance(supplied,str) or not re.fullmatch(r"[a-f0-9]{64}",supplied) or not hmac.compare_digest(supplied,row["route_token"]):
                 raise VisionError("O provedor selecionado mudou. Revise o destino novamente.")
             if not row["local"] and data.get("approve_cloud") is not True:
                 raise VisionError("Autorize o envio específico da imagem ao provedor externo.")
@@ -304,12 +304,13 @@ class VisionService:
             return {"nonce":nonce,"expires_in":TOKEN_TTL,"destination":row["destination"],"local":row["local"]}
 
     def analyze(self,data):
-        nonce=data.get("nonce")
+        nonce=data.get("nonce") if isinstance(data,dict) else None
         with self.lock:
             self._gate()
             p=self.pending
-            if (not p or not isinstance(nonce,str) or not hmac.compare_digest(nonce,p["nonce"]) or
-                time.monotonic()>p["expires"] or p["privacy_generation"]!=privacy_gate.generation or self.active):
+            if p and (time.monotonic()>p["expires"] or p["privacy_generation"]!=privacy_gate.generation):
+                self.pending=None;p=None
+            if (not p or not isinstance(nonce,str) or not re.fullmatch(r"[A-Za-z0-9_-]{43}",nonce) or not hmac.compare_digest(nonce,p["nonce"]) or self.active):
                 raise VisionError("Autorização de imagem ausente, expirada ou já utilizada.")
             # Consume before decoding. Even a rejected payload must be
             # reviewed again rather than silently retried.
@@ -340,9 +341,9 @@ class VisionService:
                 if self.active and self.active["nonce"]==nonce:self.active=None
 
     def cancel(self,data):
-        nonce=data.get("nonce")
+        nonce=data.get("nonce") if isinstance(data,dict) else None
         cancelled=False
-        if isinstance(nonce,str):
+        if isinstance(nonce,str) and re.fullmatch(r"[A-Za-z0-9_-]{43}",nonce):
             with self.lock:
                 if self.pending and hmac.compare_digest(nonce,self.pending["nonce"]):
                     self.pending=None;cancelled=True

@@ -1,6 +1,6 @@
 import hashlib,json,tempfile,threading,time,unittest
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock,patch
 from patyhub.engine import Engine
 from patyhub.store import Store,StoreError
 from patyhub.hosted_mobile import HostedMobile,RemoteError
@@ -46,6 +46,41 @@ class RemoteSettingsTests(unittest.TestCase):
   self.opt();rec=self.r._record()
   self.assertFalse(self.r._process(rec,self.command(objective="https://bad.invalid"))["accepted"])
   self.assertIsNone(self.r._process(rec,self.command(extra="anything")))
+ def test_portal_confirmation_is_not_inferred_from_saved_permission(self):
+  self.opt()
+  self.assertTrue(self.r.settings()["remote_settings_saved"])
+  self.assertFalse(self.r.settings()["portal_permissions"]["confirmed"])
+  self.assertIsNone(self.r.settings()["portal_permissions"]["settings"])
+  self.e.chat.profile_save({"instructions":"preferência de teste"})
+  seen=[]
+  def request(url,data):
+   seen.append(data["action"])
+   return {"ok":True,"licensed":True,"account":{"id":101,"email":"qa@example.invalid","name":"QA"},
+           "policy_ack":{"chat":False,"history":False,"update":False,"settings":True},"config_ok":True}
+  self.r.request=request;self.r.tick()
+  a=self.r.settings()["portal_permissions"]
+  self.assertTrue(a["confirmed"]);self.assertTrue(a["settings"])
+  self.assertEqual(a["config_state"],"confirmed")
+  self.assertEqual(a["config_sent_bytes"],len("preferência de teste".encode()))
+  self.assertIn("poll",seen)
+  self.r.configure({"action":"remote_settings","enabled":False})
+  self.assertFalse(self.r.settings()["remote_settings_saved"])
+  # Last confirmed remote state may be true until a new poll; this is not
+  # a local permission. An old server cannot provide confirmation.
+  self.assertTrue(self.r.settings()["portal_permissions"]["settings"])
+  self.assertEqual(self.r.settings()["portal_permissions"]["config_state"],"disabled")
+  self.r.request=lambda *a:{"ok":True,"licensed":True,"account":{"id":101,"email":"qa@example.invalid","name":"QA"}}
+  self.r.tick()
+  self.assertFalse(self.r.settings()["portal_permissions"]["confirmed"])
+  self.assertIsNone(self.r.settings()["portal_permissions"]["settings"])
+ def test_config_rejection_and_generation_never_claim_success(self):
+  self.opt();rec=self.r._record();snapshot=self.r._snapshot(rec)
+  ack={"policy_ack":{"chat":False,"history":False,"settings":True,"update":False},"config_ok":False}
+  self.r._record_portal_ack(rec,ack,snapshot)
+  self.assertEqual(self.r.settings()["portal_permissions"]["config_state"],"rejected")
+  rec["generation"]="b"*32;self.r._write(rec)
+  self.assertFalse(self.r.settings()["portal_permissions"]["confirmed"])
+  self.assertFalse(self.r.settings()["remote_settings_saved"])
  def test_instruction_pages_unicode_and_ack(self):
   self.opt();text="Conteúdo 🙂"*30000;self.e.chat.profile_save({"instructions":text})
   rec=self.r._record();m=self.r.remote_settings
@@ -78,6 +113,19 @@ class RemoteSettingsTests(unittest.TestCase):
   self.receipt("appearance",rev,prefs)
   self.assertEqual(self.run_command()["status"],"completed")
   self.assertEqual(appearance_settings.get(self.e.store)["values"],prefs)
+ def test_remote_appearance_race_preserves_newer_desktop_edit(self):
+  self.opt();m=self.r.remote_settings
+  values,revision=m.capture()
+  rec=self.r._record();self.assertTrue(self.r._process(rec,self.command())["accepted"])
+  old=appearance_settings.get(self.e.store)
+  real_capture=m.capture
+  def capture_then_desktop_edit():
+   value,rev=real_capture()
+   appearance_settings.save(self.e.store,dict(old["values"],theme="blue"),expected_revision=old["revision"])
+   return value,rev
+  with patch.object(m,"capture",side_effect=capture_then_desktop_edit):
+   with self.assertRaises(StoreError):m.apply(self.rid,self.gen,"appearance",revision,dict(values["appearance"],theme="rose"))
+  self.assertEqual(appearance_settings.get(self.e.store)["values"]["theme"],"blue")
  def test_revoke_preserves_local_and_stops_remote(self):
   self.opt();rec=self.r._record();self.r._process(rec,self.command())
   self.r.configure({"action":"remote_settings","enabled":False})

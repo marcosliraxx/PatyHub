@@ -45,7 +45,7 @@ function settings_sync(int $id,string $g,mixed $raw):bool{
  q('INSERT INTO ph_device_settings (device_id,generation,revision,values_json,updated) VALUES (?,?,?,?,?) ON DUPLICATE KEY UPDATE revision=VALUES(revision),values_json=VALUES(values_json),updated=VALUES(updated)',[$id,$g,$raw['revision'],$values,time()]);
  if(!isset($raw['instructions']))return true;$p=$raw['instructions'];if(!is_array($p)||!settings_hash($p['revision']??null))throw new DomainException('Revisão de instruções inválida.');$total=settings_int($p['total']??null,0,SETTINGS_TEXT_MAX);$offset=settings_int($p['offset']??null,0,$total);$chunk=settings_str($p['text']??null,SETTINGS_CHUNK);if($offset+strlen($chunk)>$total)throw new DomainException('Página de instruções inválida.');
  $row=q('SELECT instruction_revision,instruction_total,instruction_received FROM ph_device_settings WHERE device_id=? AND generation=?',[$id,$g])->fetch();$rev=$p['revision'];
- if($row['instruction_revision']===$rev&&(int)$row['instruction_total']===$total&&(int)$row['instruction_received']===$total&&$offset===$total&&$chunk==='')return true;
+ if($row['instruction_revision']===$rev&&(int)$row['instruction_total']===$total&&(int)$row['instruction_received']===$total&&$offset===$total&&$chunk==='')return $total!==0||hash_equals($rev,hash('sha256',''));
  if($row['instruction_revision']!==$rev||((int)$row['instruction_total'])!==$total){q('UPDATE ph_device_settings SET instruction_revision=?,instruction_total=?,instruction_received=0,instruction_text=? WHERE device_id=? AND generation=?',[$rev,$total,'',$id,$g]);$row=['instruction_received'=>0];}
  $received=(int)$row['instruction_received'];$previous=$received>0?(string)q('SELECT instruction_text FROM ph_device_settings WHERE device_id=? AND generation=?',[$id,$g])->fetchColumn():'';
  if($offset!==$received)return $offset+strlen($chunk)<=$received&&hash_equals(substr($previous,$offset,strlen($chunk)),$chunk); // only exact duplicate is acknowledged
@@ -78,6 +78,13 @@ function settings_cache(array $u,array $d):?array{
  if(!entitlement($u)||empty($d['allow_settings'])||!empty($d['revoked']))return null;
  $r=q('SELECT s.* FROM ph_device_settings s JOIN ph_devices d ON d.id=s.device_id AND d.generation=s.generation WHERE d.user_id=? AND d.id=? AND d.revoked=0 AND d.allow_settings=1',[(int)$u['id'],(int)$d['id']])->fetch();return $r?:null;
 }
+function settings_cache_meta(array $u,array $d):?array{
+ if(!entitlement($u)||empty($d['allow_settings'])||!empty($d['revoked']))return null;
+ $r=q('SELECT s.revision,s.updated,s.instruction_revision,s.instruction_total,s.instruction_received FROM ph_device_settings s JOIN ph_devices d ON d.id=s.device_id AND d.generation=s.generation WHERE d.user_id=? AND d.id=? AND d.revoked=0 AND d.allow_settings=1',[(int)$u['id'],(int)$d['id']])->fetch();return $r?:null;
+}
+function settings_meta_full(?array $cache):bool{
+ return $cache&&settings_hash($cache['instruction_revision']??null)&&(int)$cache['instruction_received']===(int)$cache['instruction_total']&&((int)$cache['instruction_total']!==0||hash_equals($cache['instruction_revision'],hash('sha256','')));
+}
 function settings_expected(array $u,array $d,string $section,string $expected):array{
  if(!acc_online($d)||!empty($d['paused'])||empty($d['allow_settings'])||!settings_hash($expected))throw new DomainException('Configuração remota indisponível neste computador.');
  $cache=settings_cache($u,$d);if(!$cache)throw new DomainException('Aguarde a sincronização da configuração.');$actual=$section==='instructions'?$cache['instruction_revision']:$cache['revision'];if(!hash_equals((string)$actual,$expected))throw new DomainException('Configuração mudou no computador. Atualize antes de salvar.');
@@ -89,12 +96,19 @@ function settings_queue_locked(array $u,array $d,string $rid,string $section,str
  $existing=q('SELECT j.id,j.kind,j.generation,p.section,p.expected_revision,p.payload FROM ph_device_jobs j LEFT JOIN ph_device_settings_payloads p ON p.job_id=j.id WHERE j.id=? AND j.device_id=?',[$rid,$id])->fetch();
  if($existing){if($existing['kind']!=='settings'||$existing['generation']!==$g||$existing['section']!==$section||$existing['expected_revision']!==$expected||$existing['payload']!==$payload)throw new DomainException('Identificador reutilizado.');return;}
  q("UPDATE ph_device_jobs SET delivery='expired',message='Sem confirmação; confira a Central.' WHERE device_id=? AND delivery IN ('pending','sent') AND created<?",[$id,time()-90]);
- $old=q("SELECT id,delivery,job_status FROM ph_device_jobs WHERE device_id=? AND generation=? AND kind='settings' AND delivery IN ('pending','sent','accepted') ORDER BY created DESC,id DESC LIMIT 1",[$id,$g])->fetch();if($old&&!settings_terminal($old))throw new DomainException('Há uma alteração em andamento. Aguarde o retorno.');
+ $old=q("SELECT id,delivery,job_status FROM ph_device_jobs WHERE device_id=? AND generation=? AND kind='settings' AND delivery IN ('pending','sent','accepted') AND (delivery<>'accepted' OR job_status NOT IN ('completed','success','up_to_date','failed','error','cancelled','interrupted','interrompida','rejected','applied','conflict','timeout','partial')) ORDER BY created DESC,id DESC LIMIT 1",[$id,$g])->fetch();if($old&&!settings_terminal($old))throw new DomainException('Há uma alteração em andamento. Aguarde o retorno.');
  q('INSERT INTO ph_device_jobs (id,device_id,generation,kind,objective,created) VALUES (?,?,?,?,?,?)',[$rid,$id,$g,'settings','settings',time()]);
  q('INSERT INTO ph_device_settings_payloads (job_id,section,expected_revision,payload) VALUES (?,?,?,?)',[$rid,$section,$expected,$payload]);
 }
 function settings_terminal(array $j):bool{return acc_update_terminal($j)||in_array($j['job_status']??'',['applied','conflict','timeout','partial'],true);}
 function settings_fetch(array $d,array $p):array{
  if(empty($d['allow_settings'])||!empty($d['paused'])||!acc_id($p['request_id']??null))throw new DomainException('Configuração não autorizada.');$offset=settings_int($p['offset']??null,0,SETTINGS_PAYLOAD_MAX);
- $r=q("SELECT p.section,p.expected_revision,p.payload,j.delivery,j.job_status FROM ph_device_settings_payloads p JOIN ph_device_jobs j ON j.id=p.job_id WHERE j.id=? AND j.device_id=? AND j.generation=? AND j.kind='settings' AND j.delivery IN ('sent','accepted')",[$p['request_id'],$d['id'],$d['generation']])->fetch();if(!$r||settings_terminal($r))throw new DomainException('Configuração indisponível.');$payload=$r['payload'];$total=strlen($payload);if($offset>$total||($offset<$total&&(ord($payload[$offset])&0xC0)===0x80))throw new DomainException('Posição inválida.');$text=acc_str(substr($payload,$offset),SETTINGS_CHUNK);return ['ok'=>true,'section'=>$r['section'],'expected_revision'=>$r['expected_revision'],'total'=>$total,'offset'=>$offset,'text'=>$text,'sha256'=>hash('sha256',$payload)];
+ // Return only the requested byte window from MySQL, not an entire
+ // multi-megabyte profile for every 100k page. The whole-payload digest is
+ // computed on the same private immutable row and remains protocol-identical.
+ $r=q("SELECT p.section,p.expected_revision,OCTET_LENGTH(p.payload) AS total,SHA2(p.payload,256) AS sha256,SUBSTRING(CAST(p.payload AS BINARY),?,?) AS chunk,j.delivery,j.job_status FROM ph_device_settings_payloads p JOIN ph_device_jobs j ON j.id=p.job_id WHERE j.id=? AND j.device_id=? AND j.generation=? AND j.kind='settings' AND j.delivery IN ('sent','accepted')",[$offset+1,SETTINGS_CHUNK,$p['request_id'],$d['id'],$d['generation']])->fetch();
+ if(!$r||settings_terminal($r)||!settings_hash($r['sha256']??null))throw new DomainException('Configuração indisponível.');$total=(int)$r['total'];$text=(string)$r['chunk'];
+ if($offset>$total||($offset<$total&&($text===''||(ord($text[0])&0xC0)===0x80)))throw new DomainException('Posição inválida.');
+ while($text!==''&&!preg_match('//u',$text))$text=substr($text,0,-1);if($text===''&&$offset<$total)throw new DomainException('Página inválida.');
+ return ['ok'=>true,'section'=>$r['section'],'expected_revision'=>$r['expected_revision'],'total'=>$total,'offset'=>$offset,'text'=>$text,'sha256'=>$r['sha256']];
 }

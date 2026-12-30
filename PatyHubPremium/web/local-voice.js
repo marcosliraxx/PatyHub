@@ -4,7 +4,7 @@
  * The mic is released before transcription, text send or local speech output.
  */
 (() => {
-  const MAX_SECONDS=30,TARGET_RATE=16000,SESSION_MS=10*60*1000,MAX_TURNS=20;
+  const MAX_SECONDS=30,TARGET_RATE=16000,SESSION_MS=10*60*1000,MAX_TURNS=20,MAX_DRAFT=64000;
   let op=null,conversation=null,pendingConsent=null,needsResource=false,notice="",observer=null,preflight=null,preflightEpoch=0,preflightTimer=null,startRequest=null;
   const el=id=>document.getElementById(id);
   const selected=()=>page==="chat"?chatKey():null;
@@ -69,7 +69,7 @@
     const input=el("chatInput");if(input&&conversation)input.readOnly=true;
   }
   function alive(session){
-    return conversation===session&&!document.hidden&&!el("shell")?.hidden&&selected()===session.key&&(Date.now()<session.deadline||Boolean(session.finishing&&op?.session===session&&["processing","synthesizing","speaking"].includes(op.state)));
+    return conversation===session&&!document.hidden&&!el("shell")?.hidden&&selected()===session.key&&(Date.now()<session.deadline||Boolean(op?.session===session&&["processing","synthesizing","speaking"].includes(op.state)));
   }
   function clearConversation(s){
     clearTimeout(s.limitTimer);clearTimeout(s.nextTimer);s.abort?.abort();closePlayback(s);
@@ -191,7 +191,7 @@
       const brain=await brainResource();
       if(startRequest!==request)return;
       startRequest=null;
-      if(request.key!==selected()||document.hidden||blocked()||chatDraft().trim()){closePlayback(request);return}
+      if(request.key!==selected()||document.hidden||blocked()||chatDraft().trim()){closePlayback(request);setStatus("");return}
       if(state.ready===true&&state.speech_ready===true&&(!brain||brain.state==="ready")){startReadyConversation(playback);return}
       closePlayback(request);setStatus("");void voicePreflight("conversation");
     }catch(e){if(startRequest===request){startRequest=null;closePlayback(request);setStatus(e.message||"Não foi possível verificar a voz local.")}}
@@ -218,7 +218,7 @@
   }
   function cleanup(v){
     if(!v)return;
-    clearTimeout(v.timer);
+    clearTimeout(v.timer);v.speechAbort?.();v.speechAbort=null;
     if(v.processor){v.processor.onaudioprocess=null;try{v.processor.disconnect()}catch(e){}}
     for(const item of [v.source,v.mute])try{item?.disconnect()}catch(e){}
     for(const track of v.stream?.getTracks()||[])try{track.stop()}catch(e){}
@@ -284,8 +284,8 @@
       if(!text){finishOp(v,"Nenhuma fala reconhecida. Grave outra vez.");return}
       if(v.session){await sendTurn(v,text);return}
       const draft=chatDraft(),combined=(draft?draft+" ":"")+text;
-      setChatDraft(combined.slice(0,12000),false);
-      finishOp(v,combined.length>12000?"Texto inserido até o limite do campo. Confira antes de enviar.":"");
+      if(combined.length>MAX_DRAFT){finishOp(v,"A gravação não foi anexada: ultrapassaria 64 mil caracteres. O texto anterior foi preservado.");return;}
+      setChatDraft(combined,false);finishOp(v,"");
     }catch(error){if(op===v){clearTimeout(v.timer);finishOp(v,error.message||"Não foi possível transcrever.")}}
     finally{audio=null;v.samples=[];v.total=0}
   }
@@ -370,22 +370,34 @@
       s.nextTimer=setTimeout(()=>{if(alive(s))beginRecord(s)},300);
     }catch(error){if(conversation===s){stopConversation(error.message||"Não foi possível concluir a conversa.");}}
   }
-  function speechChunks(text){
+  function speechChunks(text,allowEmpty=false){
     text=chatNaturalText(String(text||" ")).replace(/!\[([^\]]*)\]\([^)]*\)/g,"$1").replace(/\[([^\]]+)\]\([^)]*\)/g,"$1").replace(/https?:\/\/[^\s)]+/gi,"").replace(/[\p{Extended_Pictographic}\uFE0F\u200D]/gu,"").replace(/^\s*[-#*>]+\s*/gm,"").replace(/[`*_#]/g,"").replace(/\s+/g," ").trim();
-    if(!text)throw Error("A resposta não contém texto para falar.");
-    if(text.length>64000)throw Error("A resposta de voz ultrapassou o limite de 64 mil caracteres.");
+    if(!text){if(allowEmpty)return [];throw Error("A resposta não contém texto para falar.");}
+    if(text.length>128000||text.length>64000&&Array.from(text).length>64000)throw Error("A resposta de voz ultrapassou o limite de 64 mil caracteres.");
     const chunks=[];
     while(text.length>240){
       let at=Math.max(text.lastIndexOf(". ",240),text.lastIndexOf("! ",240),text.lastIndexOf("? ",240));if(at<100)at=text.lastIndexOf(" ",240);
       if(at<1)at=240;else at++;
+      // Never split a UTF-16 surrogate pair into invalid text.
+      if(at<text.length&&/[\uD800-\uDBFF]/.test(text[at-1])&&/[\uDC00-\uDFFF]/.test(text[at]))at--;
       chunks.push(text.slice(0,at));text=text.slice(at).trim();
     }
     if(text)chunks.push(text);return chunks;
   }
-  async function playSpeech(v,text){
+  function boundedSpeech(v,task,ms,message,onTimeout=()=>{}){
+    return new Promise((resolve,reject)=>{
+      let settled=false,timer;
+      const done=(fn,value)=>{if(settled)return;settled=true;clearTimeout(timer);if(v.speechAbort===abort)v.speechAbort=null;fn(value)};
+      const abort=()=>done(reject,Error("Voz encerrada."));
+      v.speechAbort=abort;
+      timer=setTimeout(()=>{try{onTimeout()}catch(e){}done(reject,Error(message))},ms);
+      Promise.resolve().then(task).then(result=>done(resolve,result),error=>done(reject,error));
+    });
+  }
+  async function playSpeech(v,text,allowEmpty=false){
     const holder=v.session||v,ctx=holder.playback,native=nativePlayback();
     if(!native&&!ctx)throw Error("Saída de áudio indisponível.");
-    const chunks=speechChunks(text);
+    const chunks=speechChunks(text,allowEmpty);let played=0;
     for(const part of chunks){
       if(op!==v||(v.session&&!alive(v.session)))return;
       // A new job id for each chunk prevents cancellation tombstones from
@@ -394,6 +406,7 @@
       setStatus("Preparando voz neural "+voiceName()+"…");
       const rate=Math.min(1.5,Math.max(.75,Number(window.PatyVoicePrefs?.rate?.()||1)||1)),voice=voiceId();
       const params={job_id:v.id,text:part,rate,...(voice==="pf_dora"?{}:{voice})};
+      const cancelSpeech=()=>{v.abort?.abort();api("/api/local-voice/cancel","POST",{job_id:v.id}).catch(()=>{})};
       if(native){
         const id=v.id;let finished=false,pollTimer;
         const poll=async()=>{
@@ -408,40 +421,45 @@
         };
         pollTimer=setTimeout(poll,150);
         try{
-          const result=await api("/api/local-voice/synthesize","POST",{...params,playback:"native"},v.abort.signal);
+          const result=await boundedSpeech(v,()=>api("/api/local-voice/synthesize","POST",{...params,playback:"native"},v.abort.signal),320000,"A reprodução local excedeu o tempo de espera. O texto foi preservado.",cancelSpeech);
           if(op!==v||(v.session&&!alive(v.session)))return;
           if(result.played!==true||result.playback!=="native"||result.local!==true)throw Error("O Windows não confirmou a reprodução da voz neural.");
         }finally{finished=true;clearTimeout(pollTimer)}
-        continue;
+        played++;continue;
       }
-      const result=await api("/api/local-voice/synthesize","POST",params,v.abort.signal);
+      const result=await boundedSpeech(v,()=>api("/api/local-voice/synthesize","POST",params,v.abort.signal),135000,"A geração de voz excedeu o tempo de espera. O texto foi preservado.",cancelSpeech);
       if(op!==v||(v.session&&!alive(v.session)))return;
       if(result.mime!=="audio/wav"||result.local!==true||typeof result.audio!=="string"||result.audio.length>12000000)throw Error("Áudio neural inválido.");
       const raw=atob(result.audio),bytes=Uint8Array.from(raw,c=>c.charCodeAt(0));
-      const buffer=await ctx.decodeAudioData(bytes.buffer);
+      const buffer=await boundedSpeech(v,()=>ctx.decodeAudioData(bytes.buffer),15000,"Não foi possível decodificar o áudio da resposta.");
       if(op!==v||(v.session&&!alive(v.session)))return;
-      await ctx.resume();if(op!==v)return;
+      await boundedSpeech(v,()=>ctx.resume(),15000,"O navegador não ativou a saída de áudio.");if(op!==v)return;
       v.state="speaking";if(v.session)v.session.state="speaking";
       setStatus("Paty está falando com a voz neural local.");
-      await new Promise((resolve,reject)=>{
+      const playbackLimit=Math.min(190000,Math.max(8000,(Number.isFinite(buffer.duration)?buffer.duration:30)*1000+8000));
+      await boundedSpeech(v,()=>new Promise((resolve,reject)=>{
         const source=ctx.createBufferSource();holder.speechSource=source;source.buffer=buffer;source.connect(ctx.destination);
         source.onended=()=>{try{source.disconnect()}catch(e){}if(holder.speechSource===source)holder.speechSource=null;resolve()};
         try{source.start()}catch(e){reject(e)}
-      });
+      }),playbackLimit,"O navegador não confirmou o fim do áudio. O texto foi preservado.",()=>{try{holder.speechSource?.stop()}catch(e){}});
+      played++;
     }
+    return played;
   }
   // Cumulative, monotonic text from the authenticated native local chat.
   // Speak complete sentences (or natural clauses), once each, while the model
   // continues generating. Never accept tool/reasoning fields or execute text.
   function speechQueue(v){
-    let raw="",cursor=0,tail=Promise.resolve(),failure=null,queued=0,finished=false;
+    let raw="",cursor=0,tail=Promise.resolve(),failure=null,queued=0,finished=false,spoken=0;
     const active=()=>op===v&&alive(v.session)&&!failure;
     function add(part){
       if(!part.trim())return;
       queued++;
-      tail=tail.then(async()=>{if(active())await playSpeech(v,part)}).catch(error=>{
+      tail=tail.then(async()=>{if(active())spoken+=await playSpeech(v,part,true)||0}).catch(error=>{
         failure=error;
-        if(op===v&&conversation===v.session)stopConversation(error.message||"A voz neural não conseguiu reproduzir a resposta.");
+        // Audio failure is independent of the model response. Let the text
+        // job finish and remain in history; never cancel inference for TTS.
+        if(op===v&&conversation===v.session){v.state="processing";v.session.state="processing";setStatus("A voz falhou. A resposta continua em texto.");}
       }).finally(()=>{
         queued--;
         if(!queued&&!finished&&active()){v.state="processing";v.session.state="processing";setStatus("Paty está preparando a resposta…");}
@@ -449,7 +467,7 @@
     }
     function push(value,final=false){
       if(!active())return;
-      if(typeof value!=="string"||value.length>64000){if(final)throw Error("Resposta inválida para voz.");return;}
+      if(typeof value!=="string"||value.length>128000||value.length>64000&&Array.from(value).length>64000){if(final)throw Error("Resposta inválida para voz.");return;}
       const next=value.trimStart();
       if(final){
         const consumed=raw.slice(0,cursor).trimEnd();
@@ -486,7 +504,7 @@
         add(pending.slice(0,end));cursor+=end;
       }
     }
-    return {push,async finish(text){push(text,true);await tail;if(failure)throw failure}};
+    return {push,async finish(text){push(text,true);await tail;if(failure)throw Error((failure.message||"A voz neural falhou.")+" O texto foi preservado.");if(active()&&!spoken)throw Error("A resposta não contém texto para falar. Confira a conversa.");}};
   }
   async function speakText(text,previewMode=false){
     if(conversation)return;

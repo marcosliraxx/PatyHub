@@ -101,13 +101,14 @@ def _manifest(directory,id,*,full=False,allow_failed=False):
         marker=_safe_chain(slot/'verified.json')
         if marker.stat().st_size>128*1024:return None
         data=json.loads(marker.read_text(encoding='utf-8'))
-        if data.get('schema')!=1 or data.get('id')!=id or data.get('requires')!=SPECS[id]['requires'] or data.get('python')!=_python_tag() or (data.get('verification_failed') and not allow_failed):return None
+        if not isinstance(data,dict) or data.get('schema')!=1 or data.get('id')!=id or data.get('requires')!=SPECS[id]['requires'] or data.get('python')!=_python_tag() or (data.get('verification_failed') and not allow_failed):return None
         py=_safe_chain(_python(slot))
         if not py.is_file():return None
         lock=_safe_chain(slot/'packages.lock')
-        if not lock.is_file() or _digest(lock)!=data.get('lock_sha256'):return None
+        if not lock.is_file() or lock.stat().st_size>256*1024 or _digest(lock)!=data.get('lock_sha256'):return None
         if id=='faster-whisper':
-            if data.get('model_revision')!=MODEL_REVISION or data.get('model_sha256',{}).get('model.bin')!=MODEL_SHA256:return None
+            hashes=data.get('model_sha256')
+            if data.get('model_revision')!=MODEL_REVISION or not isinstance(hashes,dict) or hashes.get('model.bin')!=MODEL_SHA256:return None
             for name in MODEL_FILES:
                 f=_safe_chain(slot/'model'/name)
                 if not f.is_file() or not f.stat().st_size:return None
@@ -244,15 +245,15 @@ class ResourceManager:
             state='ready' if manifest else ('verification_failed' if failed else 'unsupported' if not _compatible() else 'insufficient_resources' if blocked else 'not_prepared')
             # An incomplete or corrupt pre-existing directory is not a new
             # install. Never offer to delete or overwrite unknown profile data.
-            if state=='not_prepared':
+            if state in ('not_prepared','unsupported','insufficient_resources'):
                 try:
                     if _slot(self.directory,id).exists():state='needs_attention'
                 except ResourceError:state='needs_attention'
             try:host_version=importlib.metadata.version({'faster-whisper':'faster-whisper','kokoro':'kokoro-onnx','vision':'Pillow'}[id])
             except (importlib.metadata.PackageNotFoundError,OSError,ValueError):host_version=None
             rows.append({'id':id,'title':s['title'],'state':state,'description':s['description'],'approx_mb':s['approx_mb'],
-                         'can_install':not blocked and state!='needs_attention','installed':bool(manifest),'min_disk_bytes':s['disk'],'min_ram_bytes':s['ram'],
-                         'can_repair':bool(failed and not blocked),
+                         'can_install':not blocked and state=='not_prepared','installed':bool(manifest),'min_disk_bytes':s['disk'],'min_ram_bytes':s['ram'],
+                         'can_repair':bool(failed and _compatible() and (hw['ram_bytes'] is None or hw['ram_bytes']>=s['ram'])),
                          'verified_at':manifest.get('verified_at') if manifest else None,'requires':s['requires'],'host_dependency_version':host_version,
                          'integration':{'faster-whisper':'local_voice','kokoro':'neural_speech','vision':'dependency_only'}[id]})
         return {'hardware':hw,'resources':rows,**self.progress()}
@@ -304,7 +305,9 @@ class ResourceManager:
             if id in SPECS:
                 s=SPECS[id];hw=hardware(self.directory)
                 if not _compatible():raise ResourceError('Preparação disponível para Python 3.11–3.14 em x64; outro ambiente requer instalação manual compatível.')
-                if not _manifest(self.directory,id) and ((hw['disk_free_bytes'] is not None and hw['disk_free_bytes']<s['disk']) or (hw['ram_bytes'] is not None and hw['ram_bytes']<s['ram'])):raise ResourceError('Espaço em disco ou memória física insuficientes para o recurso.')
+                existing=_manifest(self.directory,id,allow_failed=True)
+                if not existing and ((hw['disk_free_bytes'] is not None and hw['disk_free_bytes']<s['disk']) or (hw['ram_bytes'] is not None and hw['ram_bytes']<s['ram'])):raise ResourceError('Espaço em disco ou memória física insuficientes para o recurso.')
+                if existing and hw['ram_bytes'] is not None and hw['ram_bytes']<s['ram']:raise ResourceError('Memória física insuficiente para verificar o recurso.')
             job={'id':uuid.uuid4().hex,'resource_id':id,'action':action,'status':'running','phase':'checking','message':'Verificando recurso local.','progress':None,'error':None,'cancel':threading.Event(),'approve_install':data.get('approve_install') is True}
             self.job=job
             threading.Thread(target=self._run,args=(job,),daemon=True,name='patyhub-resource').start()

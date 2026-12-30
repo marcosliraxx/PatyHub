@@ -16,6 +16,7 @@ MAX_SECONDS=30
 SAMPLE_RATE=16000
 MAX_AUDIO=44+MAX_SECONDS*SAMPLE_RATE*2
 MAX_TEXT=12000
+MAX_STT_RESULT=MAX_TEXT*12+128
 MAX_SPEECH_TEXT=1200
 from .voice_catalog import LOCAL_DEFAULT,LOCAL_VOICES
 MAX_SPEECH_AUDIO=44+24000*180*2
@@ -84,7 +85,7 @@ class LocalVoice:
         self._active=None
         self._closed=False
         self._cancelled={}
-        self._speech_cache=None;self._speech_idle_timer=None;self._speech_last_job=None
+        self._speech_cache=None;self._speech_idle_timer=None;self._speech_last_job=None;self._speech_idle_epoch=0
         self._reuse_speech_worker=process_factory is None
 
     def _prepared_runtime(self):
@@ -209,10 +210,10 @@ class LocalVoice:
                     raise LocalVoiceError("A transcrição local excedeu o tempo de espera.") from None
                 if active["cancel"].is_set():raise LocalVoiceError("Transcrição cancelada.")
                 if process.returncode!=0:
-                    errors={2:"Arquivos do Whisper não encontrados.",10:"O ambiente do Whisper não conseguiu carregar as bibliotecas locais.",11:"O Whisper não conseguiu ler a gravação PCM.",12:"O Whisper não conseguiu carregar o modelo local.",13:"O Whisper não conseguiu interpretar a gravação.",14:"O Whisper não conseguiu gerar o texto."}
+                    errors={2:"Arquivos do Whisper não encontrados.",10:"O ambiente do Whisper não conseguiu carregar as bibliotecas locais.",11:"O Whisper não conseguiu ler a gravação PCM.",12:"O Whisper não conseguiu carregar o modelo local.",13:"O Whisper não conseguiu interpretar a gravação.",14:"O Whisper não conseguiu gerar o texto.",15:"A transcrição excedeu 12 mil caracteres. Grave trechos menores para evitar cortes."}
                     raise LocalVoiceError(errors.get(process.returncode,"O motor local não conseguiu transcrever.")+" (Código "+str(int(process.returncode or 0))+").")
                 try:
-                    if not output.is_file() or output.stat().st_size>80000:raise ValueError("bad response")
+                    if not output.is_file() or output.stat().st_size>MAX_STT_RESULT:raise ValueError("bad response")
                     result=json.loads(output.read_text(encoding="ascii"))
                     text=result.get("text") if isinstance(result,dict) else None
                     if not isinstance(text,str) or len(text)>MAX_TEXT:raise ValueError("bad response")
@@ -236,6 +237,7 @@ class LocalVoice:
 
     def _drop_speech_worker(self):
         # Caller holds the service lock. Only the process we created is stopped.
+        self._speech_idle_epoch+=1
         if self._speech_idle_timer:self._speech_idle_timer.cancel();self._speech_idle_timer=None
         cache=self._speech_cache;self._speech_cache=None;self._speech_last_job=None
         if not cache:return
@@ -249,14 +251,15 @@ class LocalVoice:
             except (OSError,subprocess.TimeoutExpired):pass
         except (AttributeError,OSError):pass
 
-    def _expire_speech_worker(self,cache):
+    def _expire_speech_worker(self,cache,epoch):
         with self._lock:
-            if self._speech_cache is cache:self._drop_speech_worker()
+            if self._speech_cache is cache and self._speech_idle_epoch==epoch and not (self._active and self._active.get("process") is cache[1]):self._drop_speech_worker()
 
     def _cached_synthesize(self,runtime,worker,inp,out,active):
         done=out.with_suffix(".done")
         with self._lock:
             if active["cancel"].is_set():raise LocalVoiceError("Voz neural cancelada.")
+            self._speech_idle_epoch+=1
             if self._speech_idle_timer:self._speech_idle_timer.cancel();self._speech_idle_timer=None
             if self._speech_cache and (self._speech_cache[0]!=runtime or self._speech_cache[1].poll() is not None):
                 self._drop_speech_worker()
@@ -309,7 +312,7 @@ class LocalVoice:
                 raise LocalVoiceError("Voz neural cancelada.")
             if self._active:raise LocalVoiceError("Aguarde ou cancele o turno de voz atual.")
             runtime=self._prepared_speech_runtime()
-            if not runtime:raise LocalVoiceError("Prepare a Voz neural brasileira (Dora) em Recursos.")
+            if not runtime:raise LocalVoiceError("Prepare a Voz neural brasileira em Recursos.")
             active={"id":jid,"cancel":threading.Event(),"process":None};self._active=active
         try:
             python,model,voices=map(Path,runtime)
@@ -356,7 +359,8 @@ class LocalVoice:
                         self._speech_last_job=jid
                         # Begin the idle timeout only after synthesis/playback
                         # completes. Explicit stop/revoke/shutdown evicts now.
-                        self._speech_idle_timer=threading.Timer(45,self._expire_speech_worker,args=(cache,))
+                        self._speech_idle_epoch+=1
+                        self._speech_idle_timer=threading.Timer(45,self._expire_speech_worker,args=(cache,self._speech_idle_epoch))
                         self._speech_idle_timer.daemon=True;self._speech_idle_timer.start()
                     else:self._drop_speech_worker()
 

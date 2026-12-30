@@ -308,3 +308,25 @@ class TestBackup(unittest.TestCase):
 
 
 if __name__=="__main__":unittest.main()
+
+
+class TestWorkerReadiness(unittest.TestCase):
+    def test_recovery_screen_is_healthy_but_does_not_unlock_account(self):
+        from patyhub.github_apply import ready
+        from unittest.mock import Mock
+        with TemporaryDirectory() as tmp:
+            path=Path(tmp)
+            (path/"running.json").write_text(json.dumps({"nonce":"1"*32,"url":"http://127.0.0.1:8766"}))
+            process=Mock();process.poll.return_value=None
+            response=Mock(status=200);response.read.return_value=b'<meta name="paty-access-page" content="1">'
+            response.__enter__ = Mock(return_value=response);response.__exit__=Mock(return_value=None)
+            opener=Mock();opener.open.return_value=response
+            with patch("patyhub.github_apply.urllib.request.build_opener",return_value=opener):
+                self.assertTrue(ready(process,path,"2"*32,timeout=1))
+            opener.open.assert_called_once_with("http://127.0.0.1:8766/",timeout=2)
+
+    def test_restart_preserves_port(self):
+        from patyhub.github_apply import launch
+        with patch("patyhub.github_apply.subprocess.Popen") as popen:
+            launch(Path("/test/app"),Path("/test/data"),8768)
+        self.assertEqual(popen.call_args.args[0][-2:],["--port","8768"])

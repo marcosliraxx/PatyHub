@@ -314,7 +314,8 @@ class OllamaInApp:
             active=self.job["id"] if self.job and self.job["status"]=="running" else None
         compatible=setup.auto_candidates(models)
         preferred=setup.local_choice(self.engine.store)
-        ready=[p for p in self.engine.store.all("provider") if p.get("model") in ids and
+        compatible_ids={m["id"] for m in compatible}
+        ready=[p for p in self.engine.store.all("provider") if p.get("model") in compatible_ids and
                setup.exact_local_route(p) and not p.get("secret_enc") and not p.get("surrogate") and
                setup.tested_local_route(p,self.engine.store.secret(p))]
         selected=(preferred if any(p["model"]==preferred for p in ready) else None) if preferred else next((m["id"] for m in compatible if any(p["model"]==m["id"] for p in ready)),None)

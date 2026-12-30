@@ -32,6 +32,7 @@ with sync_playwright() as pw:
         queries, posts = [], []
         stale, paused, devices_case = [False], [False], ["devices"]
         history_enabled = [True]
+        update_override=[None]
 
         def route(req):
             path = urlparse(req.request.url)
@@ -68,7 +69,7 @@ with sync_playwright() as pw:
                 else:
                     raise AssertionError(action)
             if view=="operation" and query.get("qa_update"):
-                case=query["qa_update"][0]
+                case=update_override[0] or query["qa_update"][0]
             elif view=="operation" and query.get("chat") and history_enabled[0]:
                 case="history" if query.get("chat")==["c"*32] else "history-foreign"
             elif view in ("devices", "downloads"):
@@ -117,10 +118,11 @@ with sync_playwright() as pw:
         expect(page.locator(".device-update")).to_contain_text("v4.0.17")
         page.locator(".update-confirm summary").click()
         expect(page.get_by_role("button",name="Confirmar atualização")).to_be_visible();assert not posts
+        update_override[0]="update-old";page.clock.fast_forward(8000);expect(page.get_by_role("button",name="Confirmar atualização")).to_have_count(0);expect(page.get_by_role("button",name="Atualizar aplicativo")).to_be_disabled();update_override[0]=None
         page.goto("http://portal.test/?view=operation&device=101&qa_update=update-running")
         expect(page.locator(".device-update")).to_contain_text("Instalando pacote oficial");expect(page.get_by_role("button",name="Confirmar atualização")).to_have_count(0)
         page.goto("http://portal.test/?view=operation&device=101&qa_update=update-old")
-        expect(page.locator(".device-update")).to_contain_text("Autorize atualizações remotas");expect(page.get_by_role("button",name="Confirmar atualização")).to_have_count(0)
+        expect(page.locator(".device-update")).to_contain_text("Permitir atualização pelo portal");expect(page.get_by_role("button",name="Confirmar atualização")).to_have_count(0)
         page.goto("http://portal.test/?view=operation&device=101")
 
         # Selecting another device is explicit; offline never exposes Send.

@@ -17,9 +17,10 @@ try{
       return settings_upload_locked($u,$d,$p);
    });settings_http_json($out);
  }
- $cache=settings_cache($u,$d);$values=$cache?json_decode($cache['values_json'],true,32,JSON_THROW_ON_ERROR):[];
- $full=$cache&&settings_hash($cache['instruction_revision'])&&(int)$cache['instruction_received']===(int)$cache['instruction_total']&&hash_equals($cache['instruction_revision'],hash('sha256',(string)$cache['instruction_text']));
- $job=q("SELECT j.id,j.delivery,j.job_status,j.progress,j.result,j.error,j.message,p.section FROM ph_device_jobs j JOIN ph_devices d ON d.id=j.device_id AND d.generation=j.generation LEFT JOIN ph_device_settings_payloads p ON p.job_id=j.id WHERE d.user_id=? AND d.id=? AND d.revoked=0 AND j.kind='settings' ORDER BY j.created DESC,j.id DESC LIMIT 1",[(int)$u['id'],(int)$id])->fetch();
+ $stateOnly=($_GET['state']??null)==='1';
+ $cache=$stateOnly?settings_cache_meta($u,$d):settings_cache($u,$d);$values=!$stateOnly&&$cache?json_decode($cache['values_json'],true,32,JSON_THROW_ON_ERROR):[];
+ $full=settings_meta_full($cache)&&($stateOnly||hash_equals($cache['instruction_revision'],hash('sha256',(string)$cache['instruction_text'])));
+ $job=q("SELECT j.id,j.delivery,j.job_status,j.progress,j.result,j.error,j.message,p.section FROM ph_device_jobs j JOIN ph_devices d ON d.id=j.device_id AND d.generation=j.generation LEFT JOIN ph_device_settings_payloads p ON p.job_id=j.id WHERE d.user_id=? AND d.id=? AND d.revoked=0 AND d.allow_settings=1 AND j.kind='settings' ORDER BY j.created DESC,j.id DESC LIMIT 1",[(int)$u['id'],(int)$id])->fetch();
  $busy=$job&&!settings_terminal($job);$ready=$cache&&acc_online($d)&&empty($d['paused'])&&!$busy;
  if(($_GET['state']??null)==='1')settings_http_json(['ok'=>true,'authorized'=>!empty($d['allow_settings']),'ready'=>(bool)$ready,'busy'=>(bool)$busy,'revision'=>$cache['revision']??'','instruction_revision'=>$cache['instruction_revision']??'','received'=>(int)($cache['instruction_received']??0),'total'=>(int)($cache['instruction_total']??0),'full'=>(bool)$full,'label'=>$job?($busy?'Alteração em andamento':(in_array($job['job_status'],['completed','success','applied'],true)?'Alteração aplicada':'Alteração não concluída')):'','detail'=>$job?trim(implode(' · ',array_filter([$job['progress']??'',$job['message']??'',$job['error']??'',$job['result']??'']))):'']);
 }catch(DomainException $ex){if($method==='POST'||($_GET['state']??null)==='1')settings_http_json(['ok'=>false,'error'=>$ex->getMessage()],$method==='POST'?409:403);http_response_code(403);echo '<p>'.e($ex->getMessage()).'</p><a href="/mobile/">Computadores</a>';exit;}

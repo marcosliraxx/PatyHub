@@ -1,7 +1,7 @@
 "use strict";
 (() => {
   const id="patyRemoteSettingsButton";
-  let configRoot=null,configPage="";
+  let configRoot=null,configPage="",hostedRefresh=null;
   const configPages=new Set(["remote-open","security-open","uninstall-open"]);
   const configHeading=(title,subtitle)=>'<div class="section-heading"><div><h1>'+esc(title)+'</h1><p>'+esc(subtitle)+'</p></div></div>';
   function pageLayout(root,title,subtitle,body){
@@ -9,14 +9,14 @@
   }
   function mount(target,page){
     if(configRoot?.parentNode===target&&configPage===page)return;
-    configRoot=document.createElement("section");configRoot.id="patyConfigPage";
+    hostedRefresh=null;configRoot=document.createElement("section");configRoot.id="patyConfigPage";
     configPage=page;target.replaceChildren(configRoot);
     const root=configRoot;
     if(page==="remote-open")renderHosted(root);
     else if(page==="security-open")renderLocalSecurity(root);
     else renderUninstall(root);
   }
-  function deactivate(){configRoot=null;configPage=""}
+  function deactivate(){configRoot=null;configPage="";hostedRefresh=null}
   window.PatyRemoteSettings={
     open:()=>navigate("remote-open"),
     localSecurity:()=>navigate("security-open"),
@@ -86,7 +86,7 @@
     catch(e){renderAccountChip({enabled:true,mode:"account",account_verified:false})}
     finally{clearTimeout(timer);chipBusy=false}
   }
-  refreshAccountChip();setInterval(refreshAccountChip,5000);
+  refreshAccountChip();setInterval(refreshAccountChip,5000);setInterval(()=>{if(!document.hidden)void hostedRefresh?.()},3000);
   let brandVersion="",brandBusy=false;
   async function refreshBranding(){
     if(brandBusy||document.hidden)return;brandBusy=true;
@@ -113,9 +113,32 @@
     const target=root.querySelector("#patyHostedBody"),copy=root.querySelector("#patyCopyMobile");
     if(!target)return;
     copy.onclick=async()=>{try{await navigator.clipboard.writeText("https://patyhub.digital.log.br/");toast("Endereço copiado.")}catch(e){toast("Abra patyhub.digital.log.br no celular.")}};
-    let busy=false;
+    let busy=false,lastRenderKey="";
+    const stateKey=d=>JSON.stringify([d.enabled,d.mode,d.licensed,d.account_verified,d.connected,d.device_name,d.message,d.account,d.sync_history,d.remote_update,d.remote_update_supported,d.remote_settings,d.remote_update_saved,d.remote_settings_saved,d.portal_permissions]);
+    async function refreshHosted(){
+      if(busy||!target.isConnected)return;
+      busy=true;
+      try{const ctl=new AbortController(),timer=setTimeout(()=>ctl.abort(),8000);try{render(await api("/api/hosted-mobile/settings","GET",undefined,ctl.signal))}finally{clearTimeout(timer)}}
+      catch(e){if(target.isConnected)addPageError(root,e)}
+      finally{busy=false}
+    }
+    async function grantChange(action,wanted,button,key,extra={}){
+      if(busy||button.disabled)return;busy=true;button.disabled=true;
+      try{
+        const result=await timedPost("/api/hosted-mobile/settings",{action,enabled:wanted,confirmed:true,...extra},30000);
+        render(result);
+        // The response can reflect an unavailable relay or a lost local grant.
+        // Never imply a successful portal authorization from a successful HTTP status alone.
+        const granted=result[key+"_saved"]??result[key];
+        if(granted!==wanted)throw Error("A Central não confirmou a alteração. Confira a conexão e tente novamente.");
+        root.querySelector(".form-error")?.remove();
+      }catch(e){
+        if(target.isConnected)addPageError(root,e);
+        try{render(await api("/api/hosted-mobile/settings"))}catch(_){}
+      }finally{busy=false;if(button.isConnected)button.disabled=false}
+    }
     function render(d){
-      if(!target.isConnected)return;target.replaceChildren();renderAccountChip(d);
+      if(!target.isConnected)return;const key=stateKey(d);if(key===lastRenderKey)return;lastRenderKey=key;target.replaceChildren();renderAccountChip(d);
       const el=(tag,text,cls)=>{const n=document.createElement(tag);if(text)n.textContent=text;if(cls)n.className=cls;return n};
       const card=el("div",null,"config-status");
       card.append(el("strong",d.device_name||"Computador PatyHub"),el("p",d.account_verified?"Conta confirmada":d.licensed?"Licença confirmada · verificando conexão":"Conta aguardando confirmação","small"));
@@ -127,19 +150,29 @@
         share.append(el("strong","Conversas e histórico no portal"),el("p",d.sync_history?"Sincronização autorizada neste computador":"Sincronização desativada","small"),el("p","As conversas de texto deste computador, inclusive o histórico anterior, serão copiadas ao portal privado da tua conta. A IA local continua respondendo neste computador. Arquivos, chaves e imagens da tela não são sincronizados.","small muted"));
         const grant=el("button",d.sync_history?"Desativar sincronização":"Sincronizar conversas com o portal",d.sync_history?"secondary compact":"primary compact");
         grant.type="button";grant.disabled=!d.sync_history&&!d.licensed;
-        grant.onclick=async()=>{if(busy)return;busy=true;grant.disabled=true;try{render(await timedPost("/api/hosted-mobile/settings",{action:"remote_chat",enabled:!d.sync_history,sync_history:!d.sync_history,confirmed:true},30000));}catch(e){addPageError(root,e)}finally{busy=false;grant.disabled=false}};
+        grant.onclick=()=>grantChange("remote_chat",!d.sync_history,grant,"sync_history",{sync_history:!d.sync_history});
         share.append(grant);target.append(share);
-        const update=el("div",null,"config-status");
-        update.append(el("strong","Atualizar pelo portal"),el("p",d.remote_update?"Atualização remota autorizada":"Atualização remota desativada","small"),el("p","Permite que tua conta solicite a instalação da versão oficial pelo portal quando a Central estiver livre. O computador precisa ficar ligado; a Central será reiniciada e teus dados preservados.","small muted"));
-        const permit=el("button",d.remote_update?"Desativar atualização remota":"Permitir atualização pelo portal",d.remote_update?"secondary compact":"primary compact");
-        permit.type="button";permit.disabled=!d.remote_update&&(!d.licensed||!d.remote_update_supported);
-        permit.onclick=async()=>{if(busy)return;busy=true;permit.disabled=true;try{render(await timedPost("/api/hosted-mobile/settings",{action:"remote_update",enabled:!d.remote_update,confirmed:true},30000));}catch(e){addPageError(root,e)}finally{busy=false;permit.disabled=false}};
+        const update=el("div",null,"config-status"),updateGranted=d.remote_update_saved??d.remote_update;
+        update.append(el("strong","Atualizar pelo portal"),el("p",updateGranted?"Atualização remota autorizada neste computador":"Atualização remota desativada","small"),el("p","Permite que tua conta solicite a instalação da versão oficial pelo portal quando a Central estiver livre. O computador precisa ficar ligado; a Central será reiniciada e teus dados preservados.","small muted"));
+        const permit=el("button",updateGranted?"Desativar atualização remota":"Permitir atualização pelo portal",updateGranted?"secondary compact":"primary compact");
+        permit.type="button";permit.disabled=!updateGranted&&(!d.licensed||!d.remote_update_supported);
+        permit.onclick=()=>grantChange("remote_update",!updateGranted,permit,"remote_update");
+        if(updateGranted)update.append(el("p",d.portal_permissions?.confirmed===true&&d.portal_permissions.update===true?"Portal confirmou a disponibilidade.":d.portal_permissions?.confirmed===true&&d.portal_permissions.update===false?"Portal recebeu o estado, mas a atualização não está disponível.":"Aguardando confirmação do portal.","small muted"));
         update.append(permit);target.append(update);
-        const config=el("div",null,"config-status");
-        config.append(el("strong","Configurações pelo portal"),el("p",d.remote_settings?"Configuração remota autorizada":"Configuração remota desativada","small"),el("p","Sincroniza as instruções, preferências, memória, agentes e ajustes deste computador com tua conta privada. Não transfere chaves de API, senhas, arquivos nem capturas. Autorizações novas de acesso e segurança permanecem locais.","small muted"));
-        const remoteConfig=el("button",d.remote_settings?"Desativar configurações remotas":"Sincronizar configurações com o portal",d.remote_settings?"secondary compact":"primary compact");
-        remoteConfig.type="button";remoteConfig.disabled=!d.remote_settings&&!d.licensed;
-        remoteConfig.onclick=async()=>{if(busy)return;busy=true;remoteConfig.disabled=true;try{render(await timedPost("/api/hosted-mobile/settings",{action:"remote_settings",enabled:!d.remote_settings,confirmed:true},30000));}catch(e){addPageError(root,e)}finally{busy=false;remoteConfig.disabled=false}};
+        const config=el("div",null,"config-status"),configGranted=d.remote_settings_saved??d.remote_settings;
+        config.append(el("strong","Configurações pelo portal"),el("p",configGranted?"Configuração remota autorizada neste computador":"Configuração remota desativada","small"),el("p","Sincroniza as instruções, preferências, memória, agentes e ajustes deste computador com tua conta privada. Não transfere chaves de API, senhas, arquivos nem capturas. Autorizações novas de acesso e segurança permanecem locais.","small muted"));
+        const remoteConfig=el("button",configGranted?"Desativar configurações remotas":"Sincronizar configurações com o portal",configGranted?"secondary compact":"primary compact");
+        remoteConfig.type="button";remoteConfig.disabled=!configGranted&&!d.licensed;
+        remoteConfig.onclick=()=>grantChange("remote_settings",!configGranted,remoteConfig,"remote_settings");
+        if(configGranted)config.append(el("p",d.portal_permissions?.confirmed===true&&d.portal_permissions.settings===true?"Portal confirmou a disponibilidade.":d.portal_permissions?.confirmed===true&&d.portal_permissions.settings===false?"Portal recebeu o estado, mas as configurações não estão disponíveis.":"Aguardando confirmação do portal.","small muted"));
+        if(configGranted&&d.portal_permissions){
+          const p=d.portal_permissions;
+          const message={waiting:"Aguardando envio das configurações.",sending:"Enviando configurações ao portal…",confirmed:"Configurações sincronizadas.",rejected:"Portal recusou as configurações. Confira a conexão.",too_large:"Configurações ultrapassam o tamanho permitido.",unavailable:"Sincronização indisponível."}[p.config_state];
+          if(message)config.append(el("p",message,"small muted"));
+          if(p.config_state==="sending"&&Number.isSafeInteger(p.config_sent_bytes)&&Number.isSafeInteger(p.config_total_bytes)&&p.config_total_bytes>0){
+            const progress=el("progress");progress.max=p.config_total_bytes;progress.value=Math.max(0,Math.min(p.config_sent_bytes,p.config_total_bytes));progress.setAttribute("aria-label","Envio das configurações");config.append(progress);
+          }
+        }
         config.append(remoteConfig);target.append(config);
 
       }
@@ -149,7 +182,7 @@
       if(d.enabled){const logout=el("button","Sair desta conta","dangerbutton compact");logout.type="button";group.append(logout);logout.onclick=()=>confirm("Sair desta conta?","O acesso à Paty será bloqueado neste computador até autorizar novamente pelo portal. Os demais computadores e os teus dados são preservados.",async()=>{await timedPost("/api/hosted-mobile/settings",{action:"disable"},30000);lockAccountShell()},"Sair");}
       else {const enter=el("button","Autorizar conta","primary compact");enter.type="button";group.append(enter);enter.onclick=()=>lockAccountShell();}
     }
-    try{render(await api("/api/hosted-mobile/settings"))}catch(err){target.textContent=err.message}
+    hostedRefresh=refreshHosted;await refreshHosted();
   }
   function addPageError(root,error){
     root.querySelector(".form-error")?.remove();

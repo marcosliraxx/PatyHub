@@ -89,6 +89,17 @@ class RealtimeTests(unittest.TestCase):
         with self.assertRaises(RealtimeError):self.voice.prepare("direct",{"rate":10})
         with self.assertRaises(RealtimeError):self.voice.prepare("direct",{"prompt":"secret"})
 
+    def test_preview_is_consent_bound_and_has_no_server_vad(self):
+        prep=self.voice.prepare("direct",{"voice":"cedar","preview":True})
+        self.assertTrue(prep["preferences"]["preview"])
+        self.assertIn("microfone permanece desligado",prep["notice"])
+        call=self.voice.start("direct",prep["consent_key"],True)
+        session=json.loads(self.opener.requests[-1][0].data)["session"]
+        self.assertIsNone(session["audio"]["input"]["turn_detection"])
+        self.assertEqual(session["audio"]["output"]["voice"],"cedar")
+        self.voice.stop(call["session_id"])
+        with self.assertRaises(RealtimeError):self.voice.prepare("direct",{"preview":"true"})
+
     def test_ga_mint_request_and_ephemeral_only(self):
         result = self.start()
         self.assertEqual(result["client_secret"], "ek_fixture_secret")

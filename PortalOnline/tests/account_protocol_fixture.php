@@ -128,8 +128,9 @@ function q(string $sql,array $p=[]): Result {
     if(str_starts_with($s,'select ')&&str_contains($s,'from ph_device_jobs where id=? and device_id=?')){
         $r=$d->jobs[$p[0]]??null;if(str_starts_with($s,'select chat_id '))return new Result($r&&$r['device_id']==(int)$p[1]&&$r['generation']===$p[2]?($r['chat_id']??false):false);return new Result($r&&$r['device_id']==(int)$p[1]?$r:false);
     }
-    if(str_starts_with($s,'select id,delivery,job_status from ph_device_jobs where device_id=?')){ $r=array_values(array_filter($d->jobs,fn($j)=>$j['device_id']===(int)$p[0]&&$j['generation']===$p[1]&&$j['kind']==='update'&&in_array($j['delivery'],['pending','sent','accepted'],true)));usort($r,fn($a,$b)=>[$b['created'],$b['id']]<=>[$a['created'],$a['id']]);return new Result($r[0]??false); }
+    if(str_starts_with($s,'select id,delivery,job_status from ph_device_jobs where device_id=?')){ $r=array_values(array_filter($d->jobs,fn($j)=>$j['device_id']===(int)$p[0]&&$j['generation']===$p[1]&&$j['kind']==='update'&&in_array($j['delivery'],['pending','sent','accepted'],true)&&!acc_update_terminal($j)));usort($r,fn($a,$b)=>[$b['created'],$b['id']]<=>[$a['created'],$a['id']]);return new Result($r[0]??false); }
     if(str_starts_with($s,'update ph_device_jobs set delivery=cancelled,message=atualização cancelada')){ $j=$d->jobs[$p[0]]??null;if($j&&$j['device_id']===(int)$p[1]&&$j['generation']===$p[2]&&$j['kind']==='update'&&$j['delivery']==='pending'){$d->jobs[$p[0]]['delivery']='cancelled';return new Result(1);}return new Result(0); }
+    if(str_starts_with($s,'update ph_device_jobs set delivery=cancelled,message=envio cancelado')){ $j=$d->jobs[$p[0]]??null;if($j&&$j['device_id']===(int)$p[1]&&in_array($j['kind'],['mission','computer','chat'],true)&&$j['delivery']==='pending'){$d->jobs[$p[0]]['delivery']='cancelled';return new Result(1);}return new Result(0); }
     if(str_starts_with($s,'update ph_device_jobs set delivery=cancelled')){
         foreach($d->jobs as &$j)if($j['device_id']==(int)$p[0]&&in_array($j['delivery'],['pending','sent'],true))$j['delivery']='cancelled';
         unset($j);return new Result;
@@ -299,12 +300,12 @@ function update_request(array $u,int $id,string $rid,bool $confirm=true):void{$_
 function cancel_update(array $u,int $id,string $rid):void{$_POST=['device'=>(string)$id,'job'=>$rid];try{acc_web_action('device_update_cancel',$u);}catch(Redirected $e){if($e->getMessage()!=='operation')throw $e;}}
 rejects(fn()=>update_request($a,$ida,$up),'legacy client never authorizes update');
 $upol=['snapshot'=>['policy'=>['update'=>true,'mission'=>true],'client_version'=>'v4.0.17']];device($ta,$ga,'poll',$upol);
-check($db->devices[$ida]['allow_update']===1,'explicit local updater permission recorded');
+check($db->devices[$ida]['allow_update']===1,'explicit local updater permission recorded');check(device($ta,$ga,'poll',$upol)['policy_ack']===['chat'=>false,'history'=>false,'update'=>true,'settings'=>false],'persisted account policy ACK true/false exact');
 rejects(fn()=>submit($a,$ida,$up,'update','arbitrary verb'),'generic submit cannot issue update');
 rejects(fn()=>update_request($a,$ida,$up,false),'explicit update confirmation required');
 rejects(fn()=>update_request($b,$ida,$up),'foreign client cannot update device');
 update_request($a,$ida,$up);update_request($a,$ida,$up);check($db->jobs[$up]['objective']==='update'&&$db->jobs[$up]['kind']==='update','same request idempotent, server ignores untrusted objective');
-rejects(fn()=>update_request($a,$ida,$up2),'duplicate pending update denied');
+rejects(fn()=>update_request($a,$ida,$up2),'duplicate pending update denied');$_POST=['device'=>(string)$ida,'job'=>$up];rejects(fn()=>acc_web_action('device_cancel',$a),'generic cancel cannot target updater');check($db->jobs[$up]['delivery']==='pending','generic cancel preserves special job');
 rejects(fn()=>cancel_update($b,$ida,$up),'foreign update cancellation denied');
 cancel_update($a,$ida,$up);check($db->jobs[$up]['delivery']==='cancelled','pending update cancelled');
 update_request($a,$ida,$up2);$command=device($ta,$ga,'poll',$upol)['command'];check($command===['id'=>$up2,'kind'=>'update','objective'=>'update','generation'=>$ga],'fixed four-key command sent to selected PC');
@@ -312,11 +313,12 @@ rejects(fn()=>cancel_update($a,$ida,$up2),'delivered update cannot be cancelled 
 device($ta,$ga,'ack',['ack'=>['id'=>$up2,'accepted'=>true]]);device($ta,$ga,'poll',['snapshot'=>['policy'=>['update'=>true],'jobs'=>[['request_id'=>$up2,'kind'=>'update','status'=>'installing','progress'=>'Aplicando pacote']]]]);check($db->jobs[$up2]['job_status']==='installing','actual progress recorded');
 rejects(fn()=>update_request($a,$ida,$up3),'installing update blocks another request');
 device($ta,$ga,'poll',['snapshot'=>['policy'=>['update'=>true],'client_version'=>'v4.0.18','jobs'=>[['request_id'=>$up2,'kind'=>'update','status'=>'completed','result'=>'Versão confirmada']]]]);check($db->jobs[$up2]['job_status']==='completed'&&$db->devices[$ida]['client_version']==='v4.0.18','completion and version separately reported');
-update_request($a,$ida,$up3);check(device($ta,$ga,'poll',$policy)['command']===null&&!$db->devices[$ida]['allow_update']&&$db->jobs[$up3]['delivery']==='rejected','withdrawn permission prevents update dispatch');
+update_request($a,$ida,$up3);$sameSecond=str_repeat('f',32);$db->jobs[$sameSecond]=array_replace($db->jobs[$up3],['id'=>$sameSecond,'delivery'=>'accepted','job_status'=>'completed']);rejects(fn()=>update_request($a,$ida,$up4),'same-second terminal row cannot hide active update');unset($db->jobs[$sameSecond]);check(device($ta,$ga,'poll',$policy)['command']===null&&!$db->devices[$ida]['allow_update']&&$db->jobs[$up3]['delivery']==='rejected','withdrawn permission prevents update dispatch');
 $badConfig=['snapshot'=>['policy'=>['settings'=>true,'mission'=>true],'config_sync'=>['revision'=>'bad']]];
-$answer=device($ta,$ga,'poll',$badConfig);check(($answer['config_ok']??null)===false&&$db->devices[$ida]['allow_settings']===1,'invalid config page explicitly NACKed without breaking poll');
+$answer=device($ta,$ga,'poll',$badConfig);check(($answer['config_ok']??null)===false&&$db->devices[$ida]['allow_settings']===1,'invalid config page explicitly NACKed without breaking poll');check($answer['policy_ack']['settings']===true,'policy ACK independent of config validation');
+$badShape=['snapshot'=>['policy'=>['settings'=>true,'mission'=>true],'config_sync'=>['revision'=>str_repeat('e',64),'values'=>['appearance'=>'malformed']]]];$answer=device($ta,$ga,'poll',$badShape);check(($answer['config_ok']??null)===false&&$answer['ok'],'malformed nested config NACK preserves poll');
 rejects(fn()=>submit($a,$ida,str_repeat('8',32),'settings','arbitrary command'),'generic submit cannot invoke settings');
-device($ta,$ga,'poll',$policy);check(!$db->devices[$ida]['allow_settings'],'legacy/withdrawn settings permission disabled');
+$answer=device($ta,$ga,'poll',$policy);check(!$db->devices[$ida]['allow_settings'],'legacy/withdrawn settings permission disabled');check($answer['policy_ack']===['chat'=>false,'history'=>false,'update'=>false,'settings'=>false],'withdrawn and omitted flags acknowledged false');
 rejects(fn()=>device($ta,$ga,'settings_fetch',['request_id'=>str_repeat('8',32),'offset'=>0]),'settings fetch disabled after opt-out');
 $rid3=str_repeat('3',32);submit($a,$ida,$rid3);
 device($ta,$gc,'activate');

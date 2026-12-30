@@ -2,7 +2,7 @@
 import os,subprocess,json,hashlib
 from pathlib import Path
 from playwright.sync_api import sync_playwright,expect
-base=Path(__file__).resolve().parents[1];php=os.getenv('PHP_BIN','php');html=subprocess.check_output([php,'-n',str(base/'tests/settings-render-fixture.php')],text=True)
+base=Path(__file__).resolve().parents[1];php=os.getenv('PHP_BIN','php');html=subprocess.check_output([php,'-n',str(base/'tests/settings-render-fixture.php')],text=True);busy_html=subprocess.check_output([php,'-n',str(base/'tests/settings-render-fixture.php'),'busy'],text=True)
 with sync_playwright() as p:
  opts={'headless':True,'args':['--no-sandbox']}
  if os.getenv('CHROMIUM_BIN'):opts['executable_path']=os.environ['CHROMIUM_BIN']
@@ -25,12 +25,13 @@ with sync_playwright() as p:
      assert payload['action']=='device_settings' and payload['section']=='appearance' and payload['payload']['theme']=='blue' and payload['expected_revision']==rev;busy[0]=True;out={'ok':True,'request_id':payload['request_id']}
     r.fulfill(status=200,content_type='application/json',body=json.dumps(out));return
    if 'state=1' in url:r.fulfill(status=200,content_type='application/json',body=json.dumps({'ok':True,'authorized':True,'ready':not busy[0],'busy':busy[0],'revision':rev,'instruction_revision':instr,'received':15,'total':15,'full':True,'label':'','detail':''}));return
-   r.fulfill(status=200,content_type='text/html',body=html)
+   r.fulfill(status=200,content_type='text/html',body=busy_html if 'qa_busy=1' in url else html)
   page.route('https://portal.test/**',route);page.goto('https://portal.test/device-settings.php?device=11')
   expect(page.get_by_role('heading',name='Configurações',exact=True)).to_be_visible();expect(page.get_by_role('heading',name='Aparência e voz')).to_be_visible();expect(page.get_by_role('heading',name='Memórias')).to_be_visible();assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
   assert not page.locator('input[type=password]').count();assert 'Chaves' in page.locator('#provedores').inner_text();assert page.locator('#memoria textarea').first.get_attribute('maxlength')=='500'
   if os.getenv('QA_SCREENSHOT_DIR'):page.screenshot(path=str(Path(os.environ['QA_SCREENSHOT_DIR'])/f'paty-settings-{width}.png'))
   if width==390:
+   page.goto('https://portal.test/device-settings.php?device=11&qa_busy=1');page.clock.install();recover=page.locator('form[data-section=appearance] button[type=submit]');expect(recover).to_be_disabled();page.clock.fast_forward(2000);expect(recover).to_be_enabled();expect(page.locator('form[data-section=startup] button[type=submit]')).to_be_disabled();expect(page.locator('form[data-section=local_model] button[type=submit]')).to_be_disabled();print('PASS busy settings reload re-enables eligible controls only');page.goto('https://portal.test/device-settings.php?device=11');
    app=page.locator('form[data-section=appearance]');app.locator('[name=theme]').select_option('blue');app.get_by_role('button',name='Salvar').click();expect(page.locator('#settings-status')).to_have_text('Alteração enviada');assert sent[-1]['payload']['theme']=='blue';expect(app.get_by_role('button',name='Salvar')).to_be_disabled()
   else:
    field=page.locator('form[data-section=instructions] textarea');field.evaluate("el=>{el.value='🙂'.repeat(2000000);el.dispatchEvent(new Event('input',{bubbles:true}));}");page.locator('form[data-section=instructions]').get_by_role('button',name='Salvar instruções').click();expect(page.locator('#settings-status')).to_have_text('Alteração enviada',timeout=40000);assert len([p for p in sent if p['action']=='instruction_chunk'])==80;assert len(data)==8000000

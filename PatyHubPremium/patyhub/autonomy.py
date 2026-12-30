@@ -510,7 +510,7 @@ class AutonomyService:
             if j.get("operator_id"):
                 o = self.store.get("operator",j["operator_id"])
                 return {"status":o["status"],"progress":o["status"],"events":[{"time":e.get("time"),"text":str(e.get("text",""))[:500]} for e in o.get("events",[])[-8:]],
-                        "result":str(o.get("result",""))[:12000],"error":str(o.get("error",""))[:1000]}
+                        "result":str(o.get("result",""))[:12000],"error":str(o.get("error",""))[:1000],"result_source":o.get("result_source","")}
         except StoreError:
             pass
         return None
@@ -596,6 +596,26 @@ class AutonomyService:
                 if c:c.cancel.set();c.wake()
                 raise Cancelled(reason or "Permissão autônoma revogada.")
 
+    def guard_operator(self, operator_id):
+        """Revalidate the exact queue grant at operator call/effect boundaries.
+
+        Non-queue operators continue using their own explicit consent. An
+        unattended operator must not continue if the desktop becomes locked,
+        the queue grant changes, or its linked job stops being active.
+        """
+        with self.engine.lock:
+            job=next((j for j in self.store.all(KIND) if j.get("operator_id")==operator_id),None)
+            if job is None:return
+            policy=self._policy()
+            valid,reason=self._check_valid(policy,"computer")
+            if (not account_allowed(self.engine) or not valid or
+                    policy.get("revision")!=job.get("policy_revision") or
+                    job.get("status") not in {"dispatching","running"} or
+                    self.stop_event.is_set() or not self.desktop_probe()):
+                cancel=self.engine.operator.active.get(operator_id)
+                if cancel:cancel.set()
+                raise Cancelled(reason or "Autorização ou desktop interativo indisponível. Operação interrompida.")
+
     def _finish_from_evidence(self,j,fallback=None):
         evidence=self._evidence(j)
         if not evidence:
@@ -610,7 +630,11 @@ class AutonomyService:
         counts=evidence.get("counts",{})
         if state in {"aguardando_acoes","partial"} or any(counts.get(x,0) for x in ("pendente","bloqueada","incerta")):
             status="review"
-            error=("A pesquisa trouxe resultados parciais; confira os links e as limitações." if state=="partial" else "Existem ações não executadas ou de resultado incerto. Revise a missão; nenhuma aprovação foi presumida.")
+            error=("A pesquisa trouxe resultados parciais; confira os links e as limitações."
+                   if state=="partial" and evidence.get("result_source")=="local_search" else
+                   "A conclusão da operação não foi confirmada. Confira o relato e as ações efetivamente registradas."
+                   if state=="partial" else
+                   "Existem ações não executadas ou de resultado incerto. Revise a missão; nenhuma aprovação foi presumida.")
         elif state in {"concluida","success"}:
             status,error="success",""
         elif state in {"cancelada","cancelled"}:
@@ -618,7 +642,7 @@ class AutonomyService:
         elif state in {"interrompida","timeout"}:
             status,error="interrupted","Execução interrompida; confira efeitos antes de reenviar."
         else:
-            status,error=fallback or "failed",evidence.get("error") or "A execução não foi concluída; consulte as evidências para saber por quê."
+            status,error="failed" if state in {"failed","falhou"} else fallback or "failed",evidence.get("error") or "A execução não foi concluída; consulte as evidências para saber por quê."
         self._change(j["id"],status,"Estado final confirmado: "+status,
                      progress=evidence["progress"],result=evidence["result"],error=error)
 
@@ -679,7 +703,7 @@ class AutonomyService:
                 if j["status"] not in JOB_ACTIVE:continue
                 valid,reason=self._check_valid(p,j["kind"])
                 if not valid or p.get("revision")!=j.get("policy_revision"):
-                    self._cancel(j,reason or "A autorização mudou.")
+                    if j["status"]!="cancelling":self._cancel(j,reason or "A autorização mudou.")
                 if j.get("mission_id") not in self.engine.active and j.get("operator_id") not in self.engine.operator.active:
                     self._finish_from_evidence(self.store.get(KIND,j["id"]),fallback="interrupted")
             # Refresh durable state after reconciliation. A dependent step may

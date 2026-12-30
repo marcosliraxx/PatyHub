@@ -128,12 +128,16 @@ class OperatorService:
         def computer_gate():
             if not account_allowed(self.engine):
                 cancel.set();raise ChatError(ACCESS_MESSAGE)
-            if not computer:return
             with self.engine.lock:
+                autonomy=getattr(self.engine,"autonomy",None)
+                if autonomy:
+                    autonomy.guard_operator(id)
                 try:
                     latest=[self.engine._provider_snapshot(p["id"]) for p,_ in pairs]
-                    approved=self.engine.computer_consent.allowed_local(r["scope"]) if local_only else self.engine.computer_consent.allowed(r["scope"],self.engine.consent.decorate([p for p,_ in latest]))
-                    valid=(self.engine.computer_consent.record().get("revision")==p_revision and self.engine._route_signature(latest)==original_signature and approved)
+                    valid=self.engine._route_signature(latest)==original_signature
+                    if computer:
+                        approved=self.engine.computer_consent.allowed_local(r["scope"]) if local_only else self.engine.computer_consent.allowed(r["scope"],self.engine.consent.decorate([p for p,_ in latest]))
+                        valid=valid and self.engine.computer_consent.record().get("revision")==p_revision and approved
                 except Exception:valid=False
                 if not valid:
                     cancel.set();self._finish(id,"cancelled","A autorização ou conta do modo mudou. Nenhuma nova ação será executada.");raise ChatError("A autorização ou conta do modo mudou.")
@@ -230,9 +234,15 @@ class OperatorService:
                                     " Finalize com {action:'done',result:'relato baseado nas observações'} ou {action:'stop',result:'motivo'}.")
                             computer_gate()
                         system+=RULE
+                        # Never reuse an observation after manual privacy control
+                        # toggled, including while a provider was already in flight.
+                        def inference_gate():
+                            computer_gate()
+                            if gate.blind or generation!=gate.generation:
+                                raise OperatorError("A interface mudou durante o controle manual. Reinicie a operação.")
                         def inference():
                             return self.engine.model_pool.call(pairs,model_snapshot,system,prompt,cancel,deadline,
-                                lambda text:self._event(id,text),computer_gate)
+                                lambda text:self._event(id,text),inference_gate)
                         if remote and getattr(remote,"live",None):
                             from concurrent.futures import ThreadPoolExecutor,wait
                             with ThreadPoolExecutor(max_workers=1) as pool:
@@ -243,6 +253,7 @@ class OperatorService:
                                 reply,p,secret=pending.result()
                         else:reply,p,secret=inference()
                         if cancel.is_set():break
+                        inference_gate()
                         if not reply:raise ChatError("Nenhum provedor autorizado respondeu.")
                         from .engine import parse_json
                         valid_actions=({"done","stop"}|set(COMPUTER_ACTIONS)) if computer else {"navigate","click","type","press","done","stop"}
@@ -255,8 +266,9 @@ class OperatorService:
                             computer_gate()
                             corrected,p,secret=self.engine.model_pool.call(pairs,model_snapshot,
                                 system+" CORRIJA O FORMATO: responda exclusivamente um objeto JSON com action válido. Não repita nenhuma ação já feita.",
-                                prompt,cancel,deadline,lambda text:self._event(id,text),computer_gate)
+                                prompt,cancel,deadline,lambda text:self._event(id,text),inference_gate)
                             if cancel.is_set():break
+                            inference_gate()
                             action=parse_json(corrected)
                         if not isinstance(action.get("action"),str) or action["action"] not in valid_actions:
                             raise ChatError("Ação não permitida ou resposta inválida após correção; operação parada.")
@@ -264,7 +276,13 @@ class OperatorService:
                         if kind in {"done","stop"}:
                             result=_text(action.get("result",""),12000)
                             if not result:raise ChatError("O provedor não informou um resultado.")
-                            if not cancel.is_set():self._finish(id,"success" if kind=="done" else "failed",error="" if kind=="done" else result,result=(f"Operação encerrada após {len(history)} ação(ões) confirmada(s) pela interface. Relato do provedor (confira o resultado): "+result) if kind=="done" else "")
+                            if not cancel.is_set():
+                                if kind=="done":
+                                    status="success" if history else "partial"
+                                    prefix=(f"Operação encerrada após {len(history)} ação(ões) confirmada(s) pela interface. " if history else
+                                            "Nenhuma ação na interface foi confirmada. ")
+                                    self._finish(id,status,result=prefix+"Relato do provedor (confira o resultado): "+result,result_source="provider_report")
+                                else:self._finish(id,"failed",error=result)
                             return
                         if cancel.is_set():break
                         # Act is a bounded implementation with a second cancellation and scope check.
@@ -273,6 +291,9 @@ class OperatorService:
                         if cancel.is_set():break
                         if remote:remote.clear_operator_preview(id)
                         def perform():
+                            # The privacy gate may have waited after the prior
+                            # check; revalidate immediately before the effect.
+                            computer_gate()
                             if generation!=gate.generation:
                                 raise OperatorError("A interface mudou durante o controle manual. Reinicie a operação.")
                             log(self.store,id,kind,"SCOPED")

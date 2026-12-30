@@ -212,6 +212,12 @@ class RemoteSettings:
         return sec,revision,payload
 
     def apply(self,rid,gen,section,revision,d):
+        # Serialize acceptance/revocation with the short local mutation; the
+        # possibly slow fetch and async resource jobs are outside this lock.
+        with self.relay.lock:
+            return self._apply_locked(rid,gen,section,revision,d)
+
+    def _apply_locked(self,rid,gen,section,revision,d):
         self._gate(rid,gen)
         e=self.engine;s=self.store
         from . import appearance_settings as appearance
@@ -225,12 +231,15 @@ class RemoteSettings:
                 e.chat.profile_save({"instructions":text})
             self.profile_revision=None;self.offset=0
             return None
+        # Take the numeric appearance revision *before* checking the global
+        # hash. Reading a new revision after the check would overwrite a
+        # concurrent desktop edit with an older portal form.
+        appearance_revision=appearance.get(s)["revision"] if section=="appearance" else None
         current,current_rev=self.capture()
         if current_rev!=revision:raise StoreError("A configuração do computador mudou. Recarregue o portal antes de salvar.")
         self._gate(rid,gen)
         if section=="appearance":
-            old=appearance.get(s)
-            appearance.save(s,d,expected_revision=old["revision"])
+            appearance.save(s,d,expected_revision=appearance_revision)
         elif section=="startup":
             exact(d,{"enabled"});e.autonomy.workstation({"approve":True,"start_at_login":b(d["enabled"])})
         elif section=="bootstrap":

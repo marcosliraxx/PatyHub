@@ -62,7 +62,7 @@ class VoiceTransportBrowserTest(unittest.TestCase):
             with tempfile.TemporaryDirectory() as tmp:
                 engine=Engine(Store(Path(tmp)))
                 engine.local_voice.status=lambda:{"ready":True,"speech_ready":True,"language":"pt","active":False}
-                engine.local_voice.transcribe=lambda data:{"text":"Olá, tudo bem?","local":True}
+                engine.local_voice.transcribe=lambda data:{"text":"Explique o que é um arquivo PDF.","local":True}
                 wav=io.BytesIO()
                 with wave.open(wav,"wb") as audio:
                     audio.setnchannels(1);audio.setsampwidth(2);audio.setframerate(24000);audio.writeframes(b"\0\0"*12000)
@@ -115,7 +115,7 @@ class VoiceTransportBrowserTest(unittest.TestCase):
                         allowed.set()
                         page.wait_for_function("()=>window.speechCalls===2",timeout=15000)
                         self.assertEqual(spoken,["Olá! Estou pronta para conversar.","Como posso ajudar?"])
-                        self.assertIsNone(seen[0][1]);self.assertEqual(seen[0][0]["messages"][-1]["content"],"Olá, tudo bem?")
+                        self.assertIsNone(seen[0][1]);self.assertEqual(seen[0][0]["messages"][-1]["content"],"Explique o que é um arquivo PDF.")
                         self.assertTrue(any("/api/chat/prepare" in url and json.loads(body)["brain"]=="local" for url,body in requests if body))
                         self.assertFalse(any("/api/chat/cancel" in url for url,_ in requests))
                         self.assertEqual(errors,[])
@@ -123,7 +123,7 @@ class VoiceTransportBrowserTest(unittest.TestCase):
                         # late text must not synthesize, play again, or reopen mic.
                         allowed.clear();body_received.clear()
                         self.assertEqual(page.locator("#shell").get_attribute("data-paty-look"),"orb")
-                        page.evaluate("appearance.look='humanoid';saveAppearance();render(true)")
+                        page.evaluate("saveAppearance('look','humanoid')")
                         self.assertEqual(page.locator("#shell").get_attribute("data-paty-look"),"humanoid")
                         page.wait_for_function("()=>window.micCalls===2",timeout=5000)
                         page.wait_for_function("()=>window.speechCalls===3",timeout=8000)
@@ -162,7 +162,7 @@ class VoiceTransportBrowserTest(unittest.TestCase):
                     page.add_init_script("window.__patyNativeWindow=true; const Native=window.AudioContext; window.AudioContext=class extends Native{constructor(){throw Error('WebAudio must not play native preview')}}")
                     page.goto(server.origin,wait_until="domcontentloaded");page.wait_for_selector(".neural-orb-wrap")
                     for look in ("orb","humanoid"):
-                        page.evaluate(f"appearance.look='{look}';saveAppearance();render(true)")
+                        page.evaluate(f"saveAppearance('look','{look}')")
                         self.assertEqual(page.locator("#shell").get_attribute("data-paty-look"),look)
                         page.evaluate("void window.PatyLocalVoice.preview()")
                         if look=="orb":page.wait_for_function("()=>document.getElementById('localVoiceStatus')?.textContent==='Paty está falando com a voz neural local.'",timeout=10000)

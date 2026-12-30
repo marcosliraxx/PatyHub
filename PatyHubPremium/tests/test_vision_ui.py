@@ -13,7 +13,7 @@ class VisionUITest(unittest.TestCase):
 const fs=require('fs'),vm=require('vm'),assert=require('assert');
 const src=fs.readFileSync(process.argv[1],"utf8");
 const {webcrypto,createHash}=require('crypto');
-let captureCalls=0,stopCalls=0,videoFramesRead=0,redactions=0,apiCalls=[],streamLive=false,active=false;
+let captureCalls=0,stopCalls=0,videoFramesRead=0,redactions=0,redactedBounds=null,apiCalls=[],streamLive=false,active=false;
 class Node{
  constructor(tag){this.tag=tag;this.children=[];this.listeners={};this.attrs={};this.value='';this.checked=false;this.hidden=false;this.open=false;this.disabled=false;this.width=1;this.height=1;this.textContent='';}
  append(...items){for(const n of items){this.children.push(n);if(this.tag==='select'&&!this.value&&n.tag==='option')this.value=n.value;}}
@@ -24,7 +24,7 @@ class Node{
  close(){this.open=false;if(this.listeners.close)this.listeners.close();}
  getBoundingClientRect(){return {left:0,top:0,width:this.width,height:this.height};}
  setPointerCapture(){}
- getContext(){let that=this;return {fillStyle:'',fillRect(x,y,w,h){if(that.width>1&&w<that.width)redactions++;},drawImage(src){if(src.tag==='video'){assert(streamLive);videoFramesRead++;}}};}
+ getContext(){let that=this;return {fillStyle:'',fillRect(x,y,w,h){if(that.width>1&&w<that.width){redactions++;redactedBounds=[x,y,w,h];}},drawImage(src){if(src.tag==='video'){assert(streamLive);videoFramesRead++;}}};}
  toBlob(cb){assert.equal(streamLive,false,'PNG generated only after media stopped');cb(new Blob([redactions?'redacted-frame':'sample-frame']));}
  async play(){}
  requestVideoFrameCallback(cb){setTimeout(cb,0);}
@@ -63,8 +63,8 @@ vm.createContext(ctx);vm.runInContext(src,ctx);
  checks[0].checked=true;checks[0].listeners.change();assert(analyze.disabled,'external approval required');
  checks[1].checked=true;checks[1].listeners.change();assert(!analyze.disabled);
  const canvas=all(d,x=>x.tag==='canvas')[0];
- canvas.listeners.pointerdown({clientX:10,clientY:10,pointerId:1,preventDefault(){}});
- canvas.listeners.pointerup({clientX:20,clientY:18,pointerId:1});assert.equal(redactions,1);
+ canvas.listeners.pointerdown({clientX:10.9,clientY:10.9,pointerId:1,preventDefault(){}});
+ canvas.listeners.pointerup({clientX:20.1,clientY:18.1,pointerId:1});assert.equal(redactions,1);assert.deepEqual(redactedBounds,[10,10,11,9]);
  assert(analyze.disabled,'redaction invalidates approval');assert(!checks[0].checked&&!checks[1].checked);
  checks[0].checked=true;checks[0].listeners.change();checks[1].checked=true;checks[1].listeners.change();
  await analyze.listeners.click();
