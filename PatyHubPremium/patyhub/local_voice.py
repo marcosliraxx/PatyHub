@@ -21,6 +21,9 @@ MAX_SPEECH_AUDIO=44+24000*180*2
 JOB=re.compile(r"[a-f0-9]{32}\Z")
 
 
+def _windows_audio_available():return os.name=="nt"
+
+
 class LocalVoiceError(ValueError):
     pass
 
@@ -80,6 +83,8 @@ class LocalVoice:
         self._active=None
         self._closed=False
         self._cancelled={}
+        self._speech_cache=None;self._speech_idle_timer=None;self._speech_last_job=None
+        self._reuse_speech_worker=process_factory is None
 
     def _prepared_runtime(self):
         if self._runtime is not None:return self._runtime(self.directory)
@@ -104,7 +109,7 @@ class LocalVoice:
                 speech=bool(not self._closed and (self._prepared_speech_runtime() if self._speech_runtime else local_speech_ready(self.directory)))
             except Exception:speech=False
             return {"ready":available,"speech_ready":speech,"speech_voice":"Dora (Kokoro, pt-BR)","active":self._active is not None,"language":"pt",
-                    "max_seconds":MAX_SECONDS,"audio_external":False,
+                    "max_seconds":MAX_SECONDS,"audio_external":False,"native_playing":bool(self._active and self._active.get("native_playing")),
                     "message":"Transcrição local pronta." if available else
                     "Prepare o recurso Voz local (faster-whisper) em Recursos."}
 
@@ -128,8 +133,12 @@ class LocalVoice:
             self._cancelled[jid]=now
             self._cancelled=dict(list(self._cancelled.items())[-128:])
             active=self._active
-            if not active or active["id"]!=jid:return {"cancelled":False}
+            if not active or active["id"]!=jid:
+                if self._speech_cache and self._speech_last_job==jid and (not active or active.get("process") is not self._speech_cache[1]):
+                    self._drop_speech_worker()
+                return {"cancelled":False}
             active["cancel"].set();self._stop_worker(active.get("process"))
+            if self._speech_cache and active.get("process") is self._speech_cache[1]:self._drop_speech_worker()
             return {"cancelled":True}
 
     def busy(self):
@@ -141,11 +150,12 @@ class LocalVoice:
             if self._active:
                 self._active["cancel"].set()
                 self._stop_worker(self._active.get("process"))
+            self._drop_speech_worker()
 
     def close(self):
         with self._lock:
             self._closed=True
-            self.cancel_all()
+            self.cancel_all();self._drop_speech_worker()
 
     def _worker_env(self):
         # Explicit offline mode for model libraries. No inherited provider keys,
@@ -217,11 +227,76 @@ class LocalVoice:
             with self._lock:
                 if self._active is active:self._active=None
 
+    def playback_status(self):
+        with self._lock:
+            active=self._active
+            return {"job_id":active["id"] if active and active.get("native_playing") else None,
+                    "playing":bool(active and active.get("native_playing"))}
+
+    def _drop_speech_worker(self):
+        # Caller holds the service lock. Only the process we created is stopped.
+        if self._speech_idle_timer:self._speech_idle_timer.cancel();self._speech_idle_timer=None
+        cache=self._speech_cache;self._speech_cache=None;self._speech_last_job=None
+        if not cache:return
+        proc=cache[1]
+        try:proc.stdin.close()
+        except (AttributeError,OSError):pass
+        self._stop_worker(proc)
+        try:proc.wait(timeout=.5)
+        except subprocess.TimeoutExpired:
+            try:proc.kill();proc.wait(timeout=.5)
+            except (OSError,subprocess.TimeoutExpired):pass
+        except (AttributeError,OSError):pass
+
+    def _expire_speech_worker(self,cache):
+        with self._lock:
+            if self._speech_cache is cache:self._drop_speech_worker()
+
+    def _cached_synthesize(self,runtime,worker,inp,out,active):
+        done=out.with_suffix(".done")
+        with self._lock:
+            if active["cancel"].is_set():raise LocalVoiceError("Voz neural cancelada.")
+            if self._speech_idle_timer:self._speech_idle_timer.cancel();self._speech_idle_timer=None
+            if self._speech_cache and (self._speech_cache[0]!=runtime or self._speech_cache[1].poll() is not None):
+                self._drop_speech_worker()
+            if self._speech_cache is None:
+                python,model,voices=runtime
+                proc=self._factory([str(python),'-I','-u',str(worker),str(model),str(voices),'--serve','--local'],
+                    cwd=str(self.directory),env=self._worker_env(),stdin=subprocess.PIPE,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
+                self._speech_cache=(runtime,proc)
+            cache=self._speech_cache;proc=cache[1];active["process"]=proc
+            try:
+                request=json.dumps({"input":str(inp),"output":str(out),"done":str(done)},ensure_ascii=True).encode("ascii")+b"\n"
+                if len(request)>8192:raise OSError("invalid path")
+                proc.stdin.write(request);proc.stdin.flush()
+            except (AttributeError,OSError):
+                self._drop_speech_worker();raise LocalVoiceError("Não foi possível iniciar a geração de voz.") from None
+        deadline=time.monotonic()+120
+        success=False
+        try:
+            while time.monotonic()<deadline:
+                if active["cancel"].is_set():raise LocalVoiceError("Voz neural cancelada.")
+                if proc.poll() is not None:raise LocalVoiceError("Kokoro encerrou antes de gerar a voz.")
+                if done.is_file():
+                    try:status=done.read_text(encoding="ascii")
+                    except OSError:status=""
+                    if status:
+                        if status!="0":raise LocalVoiceError("Kokoro não conseguiu gerar a voz.")
+                        success=True;return
+                active["cancel"].wait(.025)
+            raise LocalVoiceError("A geração de voz excedeu o prazo.")
+        finally:
+            with self._lock:
+                if self._speech_cache is cache:
+                    if not success or active["cancel"].is_set():self._drop_speech_worker()
+                    else:active["speech_cache_ready"]=cache
+
     def synthesize(self,data):
         """Explicit local generation, with the same cancellation/ownership as STT."""
-        if not isinstance(data,dict) or set(data)!={"job_id","text","rate"}:
+        if not isinstance(data,dict) or set(data) not in ({"job_id","text","rate"},{"job_id","text","rate","playback"}):
             raise LocalVoiceError("Pedido de voz neural inválido.")
-        jid=_job_id(data["job_id"]);text=data["text"];rate=data["rate"]
+        jid=_job_id(data["job_id"]);text=data["text"];rate=data["rate"];playback=data.get("playback","browser")
+        if playback not in ("native","browser") or playback=="native" and not _windows_audio_available():raise LocalVoiceError("Saída de áudio nativa disponível somente no Windows.")
         if (not isinstance(text,str) or not text.strip() or len(text)>MAX_SPEECH_TEXT or
                 any(ord(c)<32 and c not in '\n\t\r' for c in text) or
                 type(rate) not in (int,float) or not .75<=rate<=1.5):
@@ -240,25 +315,75 @@ class LocalVoice:
             with tempfile.TemporaryDirectory(prefix='patyhub-speech-') as tmp:
                 inp=Path(tmp)/'input.json';out=Path(tmp)/'output.wav'
                 inp.write_text(json.dumps({'text':text,'rate':float(rate)},ensure_ascii=False),encoding='utf-8')
-                args=[str(python),'-I','-u',str(worker),str(model),str(voices),str(inp),str(out)]
-                with self._lock:
-                    if active['cancel'].is_set():raise LocalVoiceError("Voz neural cancelada.")
-                    process=self._factory(args,cwd=tmp,env=self._worker_env(),stdin=subprocess.DEVNULL,
-                        stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
-                    active['process']=process
-                try:process.communicate(timeout=120)
-                except subprocess.TimeoutExpired:
-                    active['cancel'].set();self._stop_worker(process)
-                    try:process.communicate(timeout=5)
-                    except subprocess.TimeoutExpired:process.kill();process.communicate()
-                    raise LocalVoiceError("A geração de voz excedeu o prazo.") from None
+                if self._reuse_speech_worker:
+                    self._cached_synthesize((python,model,voices),worker,inp,out,active)
+                else:
+                    args=[str(python),'-I','-u',str(worker),str(model),str(voices),str(inp),str(out)]
+                    with self._lock:
+                        if active['cancel'].is_set():raise LocalVoiceError("Voz neural cancelada.")
+                        process=self._factory(args,cwd=tmp,env=self._worker_env(),stdin=subprocess.DEVNULL,
+                            stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
+                        active['process']=process
+                    try:process.communicate(timeout=120)
+                    except subprocess.TimeoutExpired:
+                        active['cancel'].set();self._stop_worker(process)
+                        try:process.communicate(timeout=5)
+                        except subprocess.TimeoutExpired:process.kill();process.communicate()
+                        raise LocalVoiceError("A geração de voz excedeu o prazo.") from None
+                    if active["cancel"].is_set():raise LocalVoiceError("Voz neural cancelada.")
+                    if process.returncode!=0:raise LocalVoiceError("Kokoro não conseguiu gerar a voz.")
                 if active['cancel'].is_set():raise LocalVoiceError("Voz neural cancelada.")
-                if process.returncode!=0 or not validate_speech_wav(out):
+                if not validate_speech_wav(out):
                     raise LocalVoiceError("Kokoro não conseguiu gerar a voz. Verifique o recurso em Recursos.")
-                return {'audio':base64.b64encode(out.read_bytes()).decode('ascii'),'mime':'audio/wav','local':True,'voice':'pf_dora'}
+                if playback=="native":
+                    self._play_native(out,active)
+                    active["speech_completed"]=True
+                    return {'played':True,'playback':'native','local':True,'voice':'pf_dora'}
+                result={'audio':base64.b64encode(out.read_bytes()).decode('ascii'),'mime':'audio/wav','local':True,'voice':'pf_dora'}
+                active["speech_completed"]=True
+                return result
         except LocalVoiceError:raise
         except (OSError,ValueError,subprocess.SubprocessError):
             raise LocalVoiceError("Não foi possível executar o motor de voz neural.") from None
         finally:
             with self._lock:
                 if self._active is active:self._active=None
+                cache=active.get("speech_cache_ready")
+                if cache is not None and self._speech_cache is cache:
+                    if active.get("speech_completed") and not active["cancel"].is_set():
+                        self._speech_last_job=jid
+                        # Begin the idle timeout only after synthesis/playback
+                        # completes. Explicit stop/revoke/shutdown evicts now.
+                        self._speech_idle_timer=threading.Timer(45,self._expire_speech_worker,args=(cache,))
+                        self._speech_idle_timer.daemon=True;self._speech_idle_timer.start()
+                    else:self._drop_speech_worker()
+
+    def _play_native(self,path,active):
+        """Play only the validated generated PCM file, never a shell command or
+        system speech reader. Keep its private temp directory until playback
+        ends; actual device volume/audibility remains controlled by Windows.
+        """
+        try:
+            import winsound
+        except ImportError:
+            raise LocalVoiceError("Saída de áudio nativa do Windows indisponível.") from None
+        duration=(path.stat().st_size-44)/48000.0
+        started=False
+        try:
+            with self._lock:
+                if self._active is not active or active["cancel"].is_set():
+                    raise LocalVoiceError("Voz neural cancelada.")
+                winsound.PlaySound(str(path),winsound.SND_FILENAME|winsound.SND_ASYNC|winsound.SND_NODEFAULT)
+                started=True;active["native_playing"]=True
+            # winsound returns once queued. Wait for the validated PCM duration
+            # plus a bounded startup tail so the mic never opens during speech.
+            if active["cancel"].wait(duration+0.12):
+                raise LocalVoiceError("Voz neural cancelada.")
+        except LocalVoiceError:raise
+        except (RuntimeError,OSError,ValueError):
+            raise LocalVoiceError("O Windows não conseguiu reproduzir a voz neural. Confira a saída de áudio e o volume.") from None
+        finally:
+            if started:
+                try:winsound.PlaySound(None,0)
+                except (RuntimeError,OSError):pass
+            with self._lock:active["native_playing"]=False

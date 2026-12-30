@@ -170,7 +170,7 @@ def native_chat(model, messages, cancel, deadline, *, test=False, gate=lambda:No
     checked()
     size=len(messages[-1]["content"].encode("utf-8"))
     tokens=24 if test else (min(LOCAL_MAX_REPLY,112) if voice else (96 if size<=160 else LOCAL_MAX_REPLY))
-    body={"model":model,"messages":messages,"stream":True,"keep_alive":LOCAL_KEEP_ALIVE,
+    body={"model":model,"messages":messages,"stream":True,"keep_alive":"3m" if voice else LOCAL_KEEP_ALIVE,
           "options":{"num_ctx":LOCAL_CONTEXT,"num_predict":tokens,"temperature":0.2,"top_p":0.85,"repeat_penalty":1.1}}
     if model==PREFERRED_MODEL:
         # Only the exact known thinking-capable model receives this field.

@@ -10,3 +10,15 @@ Portal PHP 8.1+ / MySQL para o domínio próprio (cPanel). A área pública e a 
 - O acesso web não é controle remoto universal de tela/terminal; voz, visão e recursos do computador permanecem na Central local. Pausar o acesso impede novas entregas remotas, sem interromper tarefas já recebidas.
 - Não há gateway de pagamento, emissão fiscal ou licenciamento comercial automático. Planos e solicitações são administrados manualmente.
 - O relay legado permanece em public/relay.php; seu código de instalação privado não deve ser publicado. Se a hospedagem devolver HTTP 406 para requisições legítimas, peça revisão específica da regra de segurança ao suporte, sem desativar a proteção global.
+
+## Atualização de instalação existente em cPanel
+
+Preserve o arquivo `storage/portal-config.php`, as sessões, os dados e os
+identificadores reais `PORTAL_DB` e `PORTAL_USER` do
+`storage/portal.php` instalado. O código-fonte de distribuição usa nomes de
+exemplo; não os sobreponha em uma instalação cujo cPanel aplicou prefixos.
+Faça cópia de segurança privada dos arquivos afetados, valide o PHP, execute
+a migração compatível e valide **a conexão MySQL usando o código instalado
+após a publicação**, não apenas antes dela. Confira também a página de login
+(HTTP 200) e que a API rejeita uma credencial de teste inválida (HTTP 403,
+nunca HTTP 503). Não registre senhas nem credenciais de clientes.

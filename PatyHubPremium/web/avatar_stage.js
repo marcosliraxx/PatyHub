@@ -159,7 +159,11 @@ window.stage=(()=>{
  }
  function frame(stamp){
    requestAnimationFrame(frame);
-   if(document.hidden||stamp-last<55)return;
+   // Speech synthesis and the local model have priority over the decoration.
+   // Lower the render load while the session is active, retaining the same
+   // shader and visual state instead of muting or changing the voice.
+   const voiceBusy=window.PatyLocalVoice?.busy?.()===true||["listening","speaking","thinking","connecting"].includes(document.querySelector("[data-paty-orb]")?.dataset.state);
+   if(document.hidden||stamp-last<(voiceBusy?95:55))return;
    last=stamp;
    for(const [canvas,entry] of live)if(!canvas.isConnected)cleanup(canvas,entry);
    for(let canvas of document.querySelectorAll(".presence-particles")){
@@ -173,7 +177,7 @@ window.stage=(()=>{
      parent.classList.add("particles-rendered");parent.dataset.renderLook=entry.look;
      const color=colors[shell?.dataset.patyTheme]||colors.teal;
      if(entry.look==="humanoid"){entry.engine?.setState?.(state==="listening"||state==="thinking"||state==="speaking"?state:["pilot","vision"].includes(state)?"thinking":"idle");continue;}
-     const px=Math.min(620,Math.max(100,Math.round(canvas.clientWidth*Math.min(1.4,window.devicePixelRatio||1))));
+     const px=Math.min(voiceBusy?460:620,Math.max(100,Math.round(canvas.clientWidth*Math.min(voiceBusy?1.1:1.4,window.devicePixelRatio||1))));
      if(canvas.width!==px||canvas.height!==px){canvas.width=px;canvas.height=px;}
      if(entry.state!==state){entry.state=state;entry.since=stamp;}
      let elapsed=(stamp-entry.start)/1000,dt=Math.min(.1,Math.max(.001,(stamp-entry.last)/1000));entry.last=stamp;

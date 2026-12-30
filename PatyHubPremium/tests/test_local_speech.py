@@ -65,6 +65,60 @@ class SpeechTest(unittest.TestCase):
                 except LocalVoiceError as e:errors.append(str(e))
             t=threading.Thread(target=run);t.start();self.assertTrue(reached.wait(1));self.assertTrue(svc.busy())
             self.assertTrue(svc.cancel({'job_id':'a'*32})['cancelled']);t.join(3);self.assertFalse(t.is_alive());self.assertIn('cancelada',errors[0]);self.assertFalse(svc.busy())
+    def test_warm_worker_reuses_exact_model_and_stops_on_last_job_cancel(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=pathlib.Path(tmp);workers=[];requests=[]
+            class Pipe:
+                def write(self,data):
+                    req=json.loads(data);requests.append(req)
+                    pathlib.Path(req["output"]).write_bytes(speech_wav())
+                    pathlib.Path(req["done"]).write_text("0",encoding="ascii")
+                    return len(data)
+                def flush(self):pass
+                def close(self):pass
+            class Process:
+                def __init__(self,args,**kwargs):
+                    self.stdin=Pipe();self.returncode=None;workers.append(self)
+                    self.assert_args=args
+                def poll(self):return self.returncode
+                def terminate(self):self.returncode=-1
+                def wait(self,timeout=None):return self.returncode
+            svc=LocalVoice(root,speech_runtime=lambda _:(root/'python',root/'model',root/'voices'),process_factory=Process)
+            svc._reuse_speech_worker=True
+            first=svc.synthesize(payload('a'*32));second=svc.synthesize(payload('b'*32))
+            self.assertEqual(first,second);self.assertEqual(len(workers),1);self.assertEqual(workers[0].assert_args[-2:],["--serve","--local"])
+            self.assertTrue(all(not pathlib.Path(req["input"]).exists() and not pathlib.Path(req["output"]).exists() for req in requests))
+            self.assertEqual(svc._speech_idle_timer.interval,45)
+            svc.cancel({'job_id':'a'*32});self.assertIsNone(workers[0].poll(),"old job cannot cancel newer cached result")
+            svc.cancel({'job_id':'b'*32});self.assertEqual(workers[0].poll(),-1);self.assertIsNone(svc._speech_cache)
+            svc.close()
+
+    def test_native_windows_playback_wait_cancel_and_cleanup(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=pathlib.Path(tmp);started=threading.Event();paths=[]
+            def play(path,flags):
+                if path is not None:
+                    paths.append(pathlib.Path(path));self.assertTrue(validate_speech_wav(path));self.assertEqual(flags,7);started.set()
+            audio=types.SimpleNamespace(SND_FILENAME=1,SND_ASYNC=2,SND_NODEFAULT=4,PlaySound=Mock(side_effect=play))
+            svc=LocalVoice(root,speech_runtime=lambda _:(root/'python',root/'model',root/'voices'),process_factory=MockProcess)
+            with patch('patyhub.local_voice._windows_audio_available',return_value=True),patch.dict(sys.modules,{'winsound':audio}):
+                result=svc.synthesize({**payload(),'playback':'native'})
+                self.assertEqual(result,{'played':True,'playback':'native','local':True,'voice':'pf_dora'})
+                self.assertFalse(paths[0].exists());audio.PlaySound.assert_called_with(None,0)
+                started.clear();errors=[]
+                def run():
+                    try:svc.synthesize({**payload('c'*32),'playback':'native'})
+                    except LocalVoiceError as e:errors.append(str(e))
+                thread=threading.Thread(target=run);thread.start();self.assertTrue(started.wait(1))
+                self.assertEqual(svc.playback_status(),{'job_id':'c'*32,'playing':True})
+                self.assertTrue(svc.cancel({'job_id':'c'*32})['cancelled']);thread.join(1)
+                self.assertFalse(thread.is_alive());self.assertIn('cancelada',errors[0]);self.assertFalse(paths[-1].exists())
+                self.assertEqual(svc.playback_status(),{'job_id':None,'playing':False});audio.PlaySound.assert_called_with(None,0)
+                audio.PlaySound.side_effect=RuntimeError("fixture device missing")
+                with self.assertRaisesRegex(LocalVoiceError,'Windows não conseguiu reproduzir'):svc.synthesize({**payload('d'*32),'playback':'native'})
+            with patch('patyhub.local_voice._windows_audio_available',return_value=False):
+                with self.assertRaisesRegex(LocalVoiceError,'somente no Windows'):svc.synthesize({**payload('e'*32),'playback':'native'})
+
     def test_verify_canonical_audio(self):
         with tempfile.TemporaryDirectory() as tmp:
             f=pathlib.Path(tmp)/'sound.wav';f.write_bytes(speech_wav());self.assertTrue(validate_speech_wav(f))

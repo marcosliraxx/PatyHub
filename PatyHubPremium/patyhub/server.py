@@ -314,6 +314,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(200,{"ok":True,**self.server.engine.resources.progress()});return
             if path=="/api/vision/routes":
                 self._json(200,{"ok":True,**self.server.engine.vision.routes()});return
+            if path=="/api/local-voice/playback":
+                self._json(200,{"ok":True,**self.server.engine.local_voice.playback_status()});return
             if path=="/api/local-voice/status":
                 self._json(200,{"ok":True,**self.server.engine.local_voice.status()});return
             if path=="/api/ollama/status":

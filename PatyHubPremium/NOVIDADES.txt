@@ -1,3 +1,9 @@
+PATYHUB 4.0.13
+- Reprodução local no Windows pelo áudio do sistema, independente do visual Nuvem/Humanoide e sem leitor do navegador.
+- Menor uso do renderizador durante conversa e modelo de texto local mantido quente durante os turnos.
+- Configuração de voz separada do visual: local sem chave ou conversa em tempo real OpenAI, com autorização explícita e conta API própria.
+- Voz local conserva a Dora neural; a qualidade e latência dependem do hardware. O modo de tempo real é opcional e usa áudio online.
+
 PATYHUB 4.0.12
 - Voz local fala em trechos enquanto a IA ainda gera a resposta, com pausas menores e frases curtas.
 - Conversa pelo portal usa a IA local do computador selecionado, após autorização única em Configurações; não envia históricos privados nem capturas.

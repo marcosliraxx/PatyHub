@@ -122,6 +122,9 @@ class VoiceTransportBrowserTest(unittest.TestCase):
                         # For next turn, cancel after first sentence playback started;
                         # late text must not synthesize, play again, or reopen mic.
                         allowed.clear();body_received.clear()
+                        self.assertEqual(page.locator("#shell").get_attribute("data-paty-look"),"orb")
+                        page.evaluate("appearance.look='humanoid';saveAppearance();render(true)")
+                        self.assertEqual(page.locator("#shell").get_attribute("data-paty-look"),"humanoid")
                         page.wait_for_function("()=>window.micCalls===2",timeout=5000)
                         page.wait_for_function("()=>window.speechCalls===3",timeout=8000)
                         mic.click()
@@ -137,5 +140,35 @@ class VoiceTransportBrowserTest(unittest.TestCase):
                     allowed.set();server.shutdown();server.server_close();engine.shutdown()
         finally:
             allowed.set();ollama.shutdown();ollama.server_close()
+
+    def test_native_preview_independent_of_look(self):
+        import time
+        with tempfile.TemporaryDirectory() as tmp:
+            engine=Engine(Store(Path(tmp)))
+            engine.local_voice.status=lambda:{"ready":True,"speech_ready":True,"language":"pt","active":False}
+            active={"job_id":None,"playing":False};calls=[]
+            def synthesize(data):
+                calls.append(data);self.assertEqual(data["playback"],"native")
+                active.update(job_id=data["job_id"],playing=True)
+                time.sleep(1.5);active.update(job_id=None,playing=False)
+                return {"played":True,"playback":"native","local":True}
+            engine.local_voice.synthesize=synthesize
+            engine.local_voice.playback_status=lambda:dict(active)
+            server=HubServer(engine,WEB,account_verifier=lambda:True);threading.Thread(target=server.serve_forever,daemon=True).start()
+            try:
+                with sync_playwright() as p:
+                    browser=p.chromium.launch(executable_path=BROWSER,args=["--no-sandbox","--disable-dev-shm-usage"])
+                    page=browser.new_page(viewport={"width":1260,"height":820})
+                    page.add_init_script("window.__patyNativeWindow=true; const Native=window.AudioContext; window.AudioContext=class extends Native{constructor(){throw Error('WebAudio must not play native preview')}}")
+                    page.goto(server.origin,wait_until="domcontentloaded");page.wait_for_selector(".neural-orb-wrap")
+                    for look in ("orb","humanoid"):
+                        page.evaluate(f"appearance.look='{look}';saveAppearance();render(true)")
+                        self.assertEqual(page.locator("#shell").get_attribute("data-paty-look"),look)
+                        page.evaluate("void window.PatyLocalVoice.preview()")
+                        if look=="orb":page.wait_for_function("()=>document.getElementById('localVoiceStatus')?.textContent==='Paty está falando com a voz neural local.'",timeout=10000)
+                        page.wait_for_function("()=>document.getElementById('localVoiceStatus')?.textContent==='Amostra reproduzida.'",timeout=10000)
+                    self.assertEqual(len(calls),2)
+                    browser.close()
+            finally:server.shutdown();server.server_close();engine.shutdown()
 
 if __name__=="__main__":unittest.main()
