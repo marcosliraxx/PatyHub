@@ -6,11 +6,11 @@ $src=$argv[1]??'';$live=$argv[2]??'';$view=$argv[3]??'';
 $routes=['admin','admin_clients','admin_plans','admin_orders','admin_support','account','billing','downloads','devices','operation','profile','support'];
 if(!is_dir($src)||!is_file($live)||!in_array($view,$routes,true))throw new RuntimeException('Argumentos QA inválidos.');
 $dir=$src.'/viewqa-'.bin2hex(random_bytes(6));mkdir($dir,0700);$prefix='phqav_'.bin2hex(random_bytes(4)).'_';
-$files=['portal.php','portal-schema.php','account-schema.php','account-devices.php','admin-view.php','customer-view.php'];
+$files=['portal.php','portal-schema.php','account-schema.php','account-devices.php','admin-view.php','customer-view.php','avatar.php','branding.php'];
 try{
  foreach($files as $name){file_put_contents($dir.'/'.$name,str_replace('ph_',$prefix,file_get_contents($src.'/'.$name)));chmod($dir.'/'.$name,0600);}
  file_put_contents($dir.'/portal-config.php',"<?php return require ".var_export($live,true).";\n");chmod($dir.'/portal-config.php',0600);
- require $dir.'/portal.php';require $dir.'/account-devices.php';foreach(array_merge(require $dir.'/portal-schema.php',require $dir.'/account-schema.php') as $sql)db()->exec($sql);
+ require $dir.'/portal.php';require $dir.'/account-devices.php';require $dir.'/avatar.php';require $dir.'/branding.php';foreach(array_merge(require $dir.'/portal-schema.php',require $dir.'/account-schema.php') as $sql)db()->exec($sql);
  $t=fn($name)=>$prefix.$name;$plan=(int)q('SELECT id FROM '.$t('plans').' ORDER BY id LIMIT 1')->fetchColumn();
  foreach(['owner','client','foreign'] as $name){q('INSERT INTO '.$t('users').' (name,email,password_hash,role,status,plan_id) VALUES (?,?,?,?,?,?)',['QA '.$name,$name.'@example.invalid',hash_pass('qa-only-'.bin2hex(random_bytes(12))),$name==='owner'?'owner':'client','active',$plan]);$ids[$name]=(int)db()->lastInsertId();}
  $u=q('SELECT id,name,email,role,status,plan_id FROM '.$t('users').' WHERE id=?',[$ids[str_starts_with($view,'admin')?'owner':'client']])->fetch();
@@ -23,7 +23,7 @@ try{
  $_SESSION=['csrf'=>str_repeat('c',64)];
  // Operational views require an explicit, owned destination.
  if(in_array($view,['operation','account'],true))$_GET['device']=(string)$deviceIds['client'];
- $source=file_get_contents($src.'/index.php');$start=strpos($source,'function field(');$end=strpos($source,'$internal=',$start);if($start===false||$end===false)throw new RuntimeException('Helpers não encontrados.');
+ $source=str_replace('ph_',$prefix,file_get_contents($src.'/index.php'));$start=strpos($source,'function field(');$end=strpos($source,'$internal=',$start);if($start===false||$end===false)throw new RuntimeException('Helpers não encontrados.');
  eval(substr($source,$start,$end-$start));
  set_error_handler(function($severity,$message){if(error_reporting()&$severity)throw new ErrorException($message,0,$severity);return false;});
  ob_start();require $dir.'/'.(str_starts_with($view,'admin')?'admin-view.php':'customer-view.php');$html=ob_get_clean();restore_error_handler();
