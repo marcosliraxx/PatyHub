@@ -38,9 +38,9 @@ class OllamaSetupTests(unittest.TestCase):
 
     def test_pull_fixed_local_model_and_verified_final_list(self):
         stream=Response(b'{"status":"pulling","completed":50,"total":100}\n{"status":"success"}\n')
-        with patch.object(setup,"installed_models",side_effect=[[],[{"id":setup.MODEL,"size":10}]]),patch.object(setup,"check_disk"),patch.object(setup,"_open",return_value=stream) as net:
+        with patch.object(setup,"installed_models",side_effect=[[],[{"id":setup.DOWNLOAD_MODEL,"size":10}]]),patch.object(setup,"check_disk"),patch.object(setup,"_open",return_value=stream) as net:
             setup.pull_model(lambda _:None)
-            net.assert_called_once_with("/api/pull",data={"model":setup.MODEL,"stream":True},timeout=30)
+            net.assert_called_once_with("/api/pull",data={"model":setup.DOWNLOAD_MODEL,"stream":True},timeout=30)
 
     def test_pull_rejects_missing_final_model(self):
         with patch.object(setup,"installed_models",side_effect=[[],[]]),patch.object(setup,"check_disk"),patch.object(setup,"_open",return_value=Response(b'{"status":"success"}\n')):

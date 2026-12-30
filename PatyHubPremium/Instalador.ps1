@@ -410,7 +410,7 @@ $desktop=Check 'Criar atalho na Área de Trabalho' 25 135
 $menu=Check 'Criar atalho no Menu Iniciar' 25 167
 $playwright=Check 'Instalar navegador IA (Playwright + Chromium; download maior)' 25 199
 $launch=Check 'Abrir Central assim que terminar' 25 231
-$ollama=Check 'Preparar IA local sem chave (modelo ~1,3 GB; programa até 4 GB)' 25 263
+$ollama=Check 'IA local + voz + visão (até ~4,5 GB; Ollama até 4 GB)' 25 263
 # Nova instalação: opção habilitada. Atualização: respeita opção anteriormente desmarcada.
 $script:ollamaOptOut=Join-Path $script:data 'ollama-auto.disabled'
 $ollama.Checked=!(Test-Path -LiteralPath $script:ollamaOptOut)
@@ -736,12 +736,13 @@ function Start-OllamaLocal([string]$AppExe) {
     }finally{$env:OLLAMA_HOST=$previous;$env:OLLAMA_NO_CLOUD=$previousCloud}
 }
 function Invoke-OllamaHelper([string]$Venv,[string]$Mode,[int]$Seconds=60,[int]$Percent=95){
-    if($Mode -notin @('--probe','--configure','--download')){throw 'Ação Ollama inválida.'}
+    if($Mode -notin @('--probe','--configure','--download','--approved-install')){throw 'Ação de preparação inválida.'}
     # Keep the native process handle open; Refresh() after exit used to
     # discard the return code even when the local model was found.
     $info=New-Object Diagnostics.ProcessStartInfo
     $info.FileName=$Venv
-    $info.Arguments=(@(@('-X','utf8','-m','patyhub.ollama_setup',$Mode) | ForEach-Object {Quote-Native $_}) -join ' ')
+    $module=if($Mode -eq '--approved-install'){'patyhub.installer_resources'}else{'patyhub.ollama_setup'}
+    $info.Arguments=(@(@('-X','utf8','-m',$module,$Mode) | ForEach-Object {Quote-Native $_}) -join ' ')
     $info.WorkingDirectory=$script:app
     $info.UseShellExecute=$false;$info.CreateNoWindow=$true
     $info.RedirectStandardOutput=$true;$info.RedirectStandardError=$true
@@ -757,13 +758,13 @@ function Invoke-OllamaHelper([string]$Venv,[string]$Mode,[int]$Seconds=60,[int]$
             while(!$eof -and $lineTask.IsCompleted){
                 $line=$lineTask.GetAwaiter().GetResult()
                 if($null -eq $line){$eof=$true;break}
-                if($line.StartsWith('Ollama:') -and $line.Length -le 240){Status $line $Percent}
+                if(($line.StartsWith('Ollama:') -or $line.StartsWith('Recursos:')) -and $line.Length -le 240){Status $line $Percent}
                 $lineTask=$p.StandardOutput.ReadLineAsync()
             }
             if($p.HasExited -and $eof){break}
             if($watch.Elapsed.TotalSeconds -gt $Seconds){
                 try{$p.Kill();$p.WaitForExit()}catch{}
-                throw 'Tempo limite na preparação local do Ollama.'
+                throw 'Tempo limite na preparação dos recursos locais.'
             }
             Start-Sleep -Milliseconds 150;[Windows.Forms.Application]::DoEvents()
         }while($true)
@@ -864,7 +865,7 @@ function Install-OllamaLocal([string]$Venv,[bool]$AllowDownload=$false){
         if($ram -and $ram -lt 4GB){throw 'Memória inferior a 4 GB; preparação local adiada para não sobrecarregar o Windows.'}
         if($probe -eq 11){
             $drive=[IO.DriveInfo]::new([IO.Path]::GetPathRoot($script:data))
-            if($drive.AvailableFreeSpace -lt 8GB){throw 'Espaço insuficiente para instalar o Ollama; reserve 8 GB.'}
+            if($drive.AvailableFreeSpace -lt 10GB){throw 'Espaço insuficiente para instalar o Ollama e o modelo local; reserve 10 GB.'}
             $download=Join-Path $script:data ('OllamaSetup-'+[Guid]::NewGuid().ToString('N')+'.exe')
             $previous=$env:OLLAMA_HOST;$previousCloud=$env:OLLAMA_NO_CLOUD
             $proc=$null
@@ -1046,6 +1047,15 @@ $install.Add_Click({
             Create-Shortcut ([Environment]::GetFolderPath('Programs')) 'Encerrar PatyHub Premium' $pythonw ($entryArgs+' --stop')
         }
         Install-OllamaLocal $venv $ollama.Checked
+        $resourceReady=$true
+        if($ollama.Checked){
+            $modelReady=$false
+            try{$modelReady=(Invoke-OllamaHelper $venv '--probe' 15 98) -eq 0}catch{}
+            Status 'Preparando voz neural, microfone e compartilhamento de tela...' 98
+            try{$voiceReady=(Invoke-OllamaHelper $venv '--approved-install' 6500 98) -eq 0}catch{$voiceReady=$false}
+            $resourceReady=$modelReady -and $voiceReady
+            if(!$resourceReady){Status 'Alguns recursos locais ficaram pendentes. A Central oferece o download direto ao usar cada recurso.' 98}
+        }
         Set-Content -LiteralPath (Join-Path $script:data 'runtime-current.txt') -Value $runtimeName -Encoding ASCII
         Status 'Registrando a opção de desinstalação no Windows...' 98
         try{
@@ -1059,7 +1069,7 @@ $install.Add_Click({
             Status 'Arquivos instalados, autorização pendente. Abra a Central para concluir a conexão; não há uso sem licença ativa.' 99
             return
         }
-        Status 'Instalação concluída. Conta licenciada e Central verificadas.' 100
+        if($resourceReady){Status 'Instalação concluída. Conta licenciada e Central verificadas.' 100}else{Status 'Central instalada. Alguns recursos locais ainda precisam de download.' 100}
         if($launch.Checked){Start-Process -FilePath $pythonw -ArgumentList $entryArgs}
         $script:exitCode=0
         $success=$true

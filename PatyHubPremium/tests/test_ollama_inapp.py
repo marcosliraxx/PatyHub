@@ -96,6 +96,26 @@ class SetupInAppTests(unittest.TestCase):
             start.assert_not_called()
             pull.assert_not_called()
 
+    def test_native_default_activates_installed_compatible_without_replacing_other_provider(self):
+        models=[{"id":setup.PREFERRED_MODEL,"size":2700000000},*MODELS]
+        with patch.object(setup,"installed_models",return_value=models),patch.object(setup,"pull_model") as pull,patch.object(setup,"configure") as generic,patch.object(setup,"select_installed",return_value=("local-new",setup.PREFERRED_MODEL)) as select:
+            job=self.wait(self.service.start(True,native_default=True))
+            self.assertEqual(job["status"],"success",job)
+            self.assertEqual(job["model"],setup.PREFERRED_MODEL)
+            args,kwargs=select.call_args
+            self.assertEqual(args[3],setup.PREFERRED_MODEL)
+            self.assertEqual(kwargs,{"explicit":True})
+            pull.assert_not_called();generic.assert_not_called()
+
+    def test_native_default_fresh_pull_uses_preferred_model(self):
+        models=[{"id":setup.PREFERRED_MODEL,"size":2700000000}]
+        with patch.object(setup,"installed_models",side_effect=[[],models]),patch.object(setup,"pull_model") as pull,patch.object(setup,"configure") as generic,patch.object(setup,"select_installed",return_value=("local-new",setup.PREFERRED_MODEL)) as select:
+            job=self.wait(self.service.start(True,native_default=True))
+            self.assertEqual(job["status"],"success",job)
+            self.assertTrue(pull.call_args.kwargs["compatible_only"])
+            self.assertEqual(select.call_args.args[3],setup.PREFERRED_MODEL)
+            generic.assert_not_called()
+
     def test_unsigned_installer_never_executes_and_temp_file_is_removed(self):
         fake_os=SimpleNamespace(name="nt",environ={"LOCALAPPDATA":self.tmp.name})
         def download(path,*args):path.write_bytes(b"not a real signed executable")

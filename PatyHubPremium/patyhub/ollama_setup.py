@@ -18,8 +18,9 @@ from urllib.request import Request, build_opener, ProxyHandler, HTTPRedirectHand
 BASE = "http://127.0.0.1:11434"
 MODEL = "llama3.2:1b"
 PREFERRED_MODEL = "qwen3.5:2b"
-# Pick the better multilingual model when already installed. MODEL remains
-# the explicitly approved small download; upgrades never pull a new model.
+# Prefer Qwen for a fresh installation. Keep the legacy Llama tag accepted
+# when already installed; upgrades never pull another model automatically.
+DOWNLOAD_MODEL = PREFERRED_MODEL
 AUTO_MODELS = (PREFERRED_MODEL, MODEL)
 LOCAL_CONTEXT = 2048
 LOCAL_MAX_REPLY = 192
@@ -30,7 +31,7 @@ LOCAL_SETTINGS_ID = "chat-choice"
 AUTO_MAX_SIZE = 4 * 1024 ** 3
 SEED_URLS = {"http://localhost:11434/v1", BASE + "/v1"}
 OPT_OUT_FILE = "ollama-auto.disabled"
-MIN_MODEL_DISK = 3 * 1024 ** 3
+MIN_MODEL_DISK = 5 * 1024 ** 3
 NO_MODEL = 10
 OFFLINE = 11
 
@@ -226,7 +227,7 @@ def check_disk():
     while not target.exists() and target.parent != target:
         target = target.parent
     if shutil.disk_usage(target).free < MIN_MODEL_DISK:
-        raise SetupError("Espaço insuficiente. Reserve pelo menos 3 GB para o modelo local.")
+        raise SetupError("Espaço insuficiente. Reserve pelo menos 5 GB para o modelo local.")
 
 
 def pull_model(progress=print, cancel=None, *, compatible_only=False):
@@ -240,7 +241,7 @@ def pull_model(progress=print, cancel=None, *, compatible_only=False):
     deadline = time.monotonic() + 30 * 60
     success = False
     percent = -1
-    with _open("/api/pull", data={"model": MODEL, "stream": True}, timeout=30) as response:
+    with _open("/api/pull", data={"model": DOWNLOAD_MODEL, "stream": True}, timeout=30) as response:
         if response.status != 200:
             raise SetupError("Download do modelo não iniciado.")
         while time.monotonic() < deadline:
@@ -267,7 +268,7 @@ def pull_model(progress=print, cancel=None, *, compatible_only=False):
                 break
     if cancel is not None and cancel.is_set():
         raise SetupError("Preparação cancelada.")
-    if not success or not any(row["id"] == MODEL for row in installed_models()):
+    if not success or not any(row["id"] == DOWNLOAD_MODEL for row in installed_models()):
         raise SetupError("Download não confirmado. Abra o guia do Ollama na Central para tentar novamente.")
 
 
@@ -524,7 +525,7 @@ def main(argv=None):
         return NO_MODEL
     try:
         if not models and args.download:
-            emit("Ollama: baixando llama3.2:1b (~1,3 GB).")
+            emit("Ollama: baixando qwen3.5:2b (~3,1 GB).")
             pull_model(emit, compatible_only=True)
             models = auto_candidates(installed_models())
         if not models:

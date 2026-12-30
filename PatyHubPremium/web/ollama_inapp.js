@@ -3,7 +3,7 @@
 let ollamaJobId=null,ollamaStarting=false,ollamaPollGeneration=0,ollamaAllowInstall=false;
 function ollamaSetupPanel(){
   return panel("Ollama local","Modelos no próprio computador, sem chave de API.",
-    '<p class="small muted">A Central aproveita os modelos já instalados. Se não houver modelo de texto compatível, pode baixar o leve llama3.2:1b (cerca de 1,3 GB), com sua autorização.</p>',
+    '<p class="small muted">A Central aproveita os modelos já instalados. Se não houver modelo de texto compatível, pode baixar qwen3.5:2b (até cerca de 3,1 GB), com sua autorização.</p>',
     button(ollamaJobId?"Acompanhar preparação":"Preparar Ollama","download","ollama-open","primary compact"),"panel-gap");
 }
 function ollamaStatusText(state){
@@ -63,18 +63,18 @@ async function showOllamaPreparation(){
     if(state.active_job_id){ollamaJobId=state.active_job_id;ollamaPoll(ollamaJobId,epoch);return;}
     const notInstalled=state.state==="not_installed",available=["ready","needs_model","offline"].includes(state.state);
     const models=safeData(state.models);
-    const model=String(state.model||"llama3.2:1b");
+    const model=String(state.model||"qwen3.5:2b");
     let html=note(ollamaStatusText(state),state.state!=="ready");
     if(models.length)html+='<div class="small muted">Modelos locais encontrados: '+models.slice(0,12).map(m=>esc(m.id)).join(", ")+'</div>';
     if(notInstalled){
       if(state.can_install===true){
         ollamaAllowInstall=true;
-        html+='<p class="small muted">O PatyHub baixará e verificará a assinatura do instalador oficial (até '+esc(state.install_max_gb||4)+' GB) e preparará somente o modelo leve <strong>'+esc(model)+'</strong> (cerca de '+esc(state.approx_gb||1.3)+' GB), caso necessário. Reserve pelo menos '+esc(state.install_min_free_gb||8)+' GB. A instalação é no teu perfil Windows, sem chave de API.</p><div class="buttonset">'+button("Autorizar, instalar e preparar","download","ollama-start","primary compact","",ollamaStarting)+'</div>';
+        html+='<p class="small muted">O PatyHub baixará e verificará a assinatura do instalador oficial (até '+esc(state.install_max_gb||4)+' GB) e preparará somente o modelo leve <strong>'+esc(model)+'</strong> (cerca de '+esc(state.approx_gb||3.1)+' GB), caso necessário. Reserve pelo menos '+esc(state.install_min_free_gb||10)+' GB. A instalação é no teu perfil Windows, sem chave de API.</p><div class="buttonset">'+button("Autorizar, instalar e preparar","download","ollama-start","primary compact","",ollamaStarting)+'</div>';
       }
       html+='<a class="wizard-key-link" href="https://ollama.com/download/windows" target="_blank" rel="noopener noreferrer">'+ico("download")+'<span>Instalador oficial (alternativa manual)</span>'+ico("arrow")+'</a><div class="buttonset">'+button("Já instalei, consultar","refresh","ollama-open","secondary compact")+'</div>';
     }
     else if(available){
-      html+='<p class="small muted">Ao clicar em Preparar, você autoriza iniciar o Ollama instalado, reutilizar modelo local disponível ou baixar somente <strong>'+esc(model)+'</strong> (cerca de '+esc(state.approx_gb||1.3)+' GB) se não houver modelo compatível. O download pode levar até 30 minutos. A Central testa a resposta local antes de registrar o provedor.</p><div class="buttonset">'+button("Preparar e testar","download","ollama-start","primary compact","",ollamaStarting)+button("Consultar novamente","refresh","ollama-open","secondary compact")+'</div>';
+      html+='<p class="small muted">Ao clicar em Preparar, você autoriza iniciar o Ollama instalado, reutilizar modelo local disponível ou baixar somente <strong>'+esc(model)+'</strong> (cerca de '+esc(state.approx_gb||3.1)+' GB) se não houver modelo compatível. O download pode levar até 30 minutos. A Central testa a resposta local antes de registrar o provedor.</p><div class="buttonset">'+button("Preparar e testar","download","ollama-start","primary compact","",ollamaStarting)+button("Consultar novamente","refresh","ollama-open","secondary compact")+'</div>';
     }else html+='<div class="buttonset">'+button("Consultar novamente","refresh","ollama-open","secondary compact")+'</div>';
     if(Array.isArray(state.compatible_models)&&state.compatible_models.length){
       html+='<section class="drawer-section"><h3>Modelo da conversa</h3><label class="field"><span>Escolher um modelo instalado</span><select id="ollamaModelChoice"><option value="">Automático (recomendado)</option>'+state.compatible_models.map(m=>'<option value="'+esc(m.id)+'"'+(m.id===state.preferred_model?" selected":"")+'>'+esc(m.id)+'</option>').join("")+'</select></label><p class="small muted">Modelo atual: '+esc(state.selected_model||"Aguardando preparação")+'. O Qwen costuma lidar melhor com português.</p></section>';

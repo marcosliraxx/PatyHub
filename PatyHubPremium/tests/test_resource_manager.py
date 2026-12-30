@@ -18,7 +18,7 @@ class ResourceManagerTest(unittest.TestCase):
         engine=SimpleNamespace(store=SimpleNamespace(directory=Path(root)),closing=False,ollama=Mock())
         import threading
         engine.ollama.lock=threading.RLock();engine.ollama.job=None
-        engine.ollama.status.return_value={'configured':True,'state':'ready','installed':True,'can_install':True,'models':[{'id':'local','size':1}]}
+        engine.ollama.status.return_value={'configured':True,'native_ready':True,'selected_model':'qwen3.5:2b','state':'ready','installed':True,'can_install':True,'models':[{'id':'local','size':1}]}
         return ResourceManager(engine)
 
     def done(self,manager):
@@ -50,7 +50,7 @@ class ResourceManagerTest(unittest.TestCase):
             response=mgr.start({'id':'ollama','approve':True,'approve_install':False})
             self.assertEqual(response['job_id'],response['id'])
             self.assertEqual(self.done(mgr)['status'],'success')
-            mgr.engine.ollama.start.assert_called_once_with(approve=True,approve_install=False)
+            mgr.engine.ollama.start.assert_called_once_with(approve=True,approve_install=False,native_default=True)
             mgr.engine.ollama.job_status.assert_called_once_with('existing-job')
 
     def test_cancel_worker(self):

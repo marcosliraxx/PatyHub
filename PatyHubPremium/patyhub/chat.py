@@ -342,7 +342,7 @@ class ChatService:
             cutoff=time.monotonic()-600
             self.jobs={k:v for k,v in self.jobs.items() if v["status"]=="running" or v.get("ended",0)>cutoff}
             if len(self.jobs)>=128:raise ChatError("Muitas conversas recentes; aguarde um pouco.")
-            job={"id":jid,"chat_id":id,"cancel":cancel,"status":"running","deadline":deadline,"ended":0}
+            job={"id":jid,"chat_id":id,"cancel":cancel,"status":"running","deadline":deadline,"ended":0,"local_only":local_only}
             self.jobs[jid]=job;self.active[id]=jid;self.workers+=1
             def save(doc):
                 if not doc["messages"] and doc["title"]=="Nova conversa":doc["title"]=" ".join(text.split())[:65]
@@ -412,9 +412,9 @@ class ChatService:
             job=self.jobs.get(jid)
             if not job or job["chat_id"]!=id:raise ChatError("Resposta não encontrada.")
             if job["status"]=="running" and time.monotonic()>=job["deadline"]:
-                job["cancel"].set();self._finish(id,jid,"timeout","A resposta excedeu o prazo. A chamada pode ter consumido créditos.")
+                job["cancel"].set();self._finish(id,jid,"timeout","A resposta local excedeu o prazo." if job.get("local_only") else "A resposta excedeu o prazo. A chamada pode ter consumido créditos.")
             if cancel and job["status"]=="running":
-                job["cancel"].set();self._finish(id,jid,"cancelled","Resposta cancelada. A chamada já enviada pode ter consumido créditos.")
+                job["cancel"].set();self._finish(id,jid,"cancelled","Resposta local cancelada." if job.get("local_only") else "Resposta cancelada. A chamada já enviada pode ter consumido créditos.")
             return {k:v for k,v in job.items() if k in {"status","error","message"}}
     def mission_prepare(self,data):
         id=data.get("id");mid=data.get("message_id")

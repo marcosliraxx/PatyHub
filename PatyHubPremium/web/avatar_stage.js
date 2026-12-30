@@ -18,10 +18,12 @@ window.PatyCompanion=(()=>{
     return '<span class="paty-presence'+cls+'" data-paty-orb data-state="'+state+'" aria-hidden="true">'+(["hero","dock"].includes(size)?'<canvas class="presence-particles" width="240" height="240" aria-hidden="true"></canvas>':"")+'<span class="presence-halo"></span><span class="presence-ring ring-a"></span><span class="presence-ring ring-b"></span><span class="presence-ring ring-c"></span><span class="presence-core"><i></i><i></i><i></i><i></i></span><span class="presence-beacon"></span></span>';
   }
   const escape=s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+  const chipActive=value=>!["Disponível","Desligada","Inativo","Indisponível"].includes(value);
+  const chipActions={text:"companion-text",voice:"companion-local-conversation",vision:"companion-vision",pilot:"companion-pilot"};
   function indicators(s=snapshot()){
-    return '<div class="presence-indicators" aria-label="Estado da assistente">'+
+    return '<div class="presence-indicators" aria-label="Atividade e ações da assistente">'+
       [["text","Texto"],["voice","Voz"],["vision","Visão"],["pilot","Piloto"]].map(([key,label])=>
-        '<span class="presence-chip'+(!["Disponível","Desligada","Inativo","Indisponível"].includes(s[key])?" is-active":"")+'" data-presence-chip="'+key+'"><i aria-hidden="true"></i><span><b>'+label+'</b><small data-presence-value="'+key+'">'+escape(s[key])+'</small></span></span>').join("")+'</div>';
+        '<button type="button" class="presence-chip'+(chipActive(s[key])?" is-active":"")+'" data-action="'+chipActions[key]+'" data-presence-chip="'+key+'" aria-label="'+label+' · '+escape(s[key])+'"'+(key==="voice"||key==="pilot"?' aria-pressed="'+String(chipActive(s[key]))+'"':'')+'><i aria-hidden="true"></i><span><b>'+label+'</b><small data-presence-value="'+key+'">'+escape(s[key])+'</small></span></button>').join("")+'</div>';
   }
   function headline(s=snapshot()){return '<p class="presence-headline" data-presence-headline role="status" aria-live="polite">'+stateLabels[s.state]+'</p>';}
   function sync(){
@@ -31,7 +33,7 @@ window.PatyCompanion=(()=>{
     for(const node of document.querySelectorAll("[data-presence-headline]"))if(node.textContent!==stateLabels[s.state])node.textContent=stateLabels[s.state];
     for(const node of document.querySelectorAll("[data-presence-value]")){
       const value=s[node.dataset.presenceValue];if(typeof value==="string"&&node.textContent!==value)node.textContent=value;
-      const chip=node.closest(".presence-chip");if(chip)chip.classList.toggle("is-active",!["Disponível","Desligada","Inativo","Indisponível"].includes(value));
+      const chip=node.closest(".presence-chip");if(chip){const active=chipActive(value);chip.classList.toggle("is-active",active);const label=chip.querySelector("b")?.textContent||"";chip.setAttribute("aria-label",label+" · "+value);if(["voice","pilot"].includes(node.dataset.presenceValue))chip.setAttribute("aria-pressed",String(active));}
     }
     for(const b of document.querySelectorAll('[data-action="companion-share"]')){
       const label=s.sharing?"Parar visão":"Compartilhar janela";

@@ -21,7 +21,7 @@ from .access_gate import account_allowed, MESSAGE as ACCESS_MESSAGE
 _MAX_JOB_SECONDS = 65 * 60
 _INSTALL_URL = "https://ollama.com/download/OllamaSetup.exe"
 _MAX_INSTALL_BYTES = 4 * 1024 ** 3
-_MIN_INSTALL_FREE = 8 * 1024 ** 3
+_MIN_INSTALL_FREE = 10 * 1024 ** 3
 _installer_lock = threading.Lock()
 _installer_process = None
 _installer_dir = None
@@ -161,7 +161,7 @@ def _install_missing(progress, cancel):
             _installer_process=_installer_dir=None
         parent=Path(os.environ.get("LOCALAPPDATA") or tempfile.gettempdir())
         if shutil.disk_usage(parent).free<_MIN_INSTALL_FREE:
-            raise setup.SetupError("Reserve pelo menos 8 GB de espaço para instalar o Ollama e o modelo.")
+            raise setup.SetupError("Reserve pelo menos 10 GB de espaço para instalar o Ollama e o modelo.")
         temp=Path(tempfile.mkdtemp(prefix="PatyHub-Ollama-",dir=parent))
         keep=False
         try:
@@ -317,18 +317,18 @@ class OllamaInApp:
         ready=[p for p in self.engine.store.all("provider") if p.get("model") in ids and
                setup.exact_local_route(p) and not p.get("secret_enc") and not p.get("surrogate") and
                setup.tested_local_route(p,self.engine.store.secret(p))]
-        selected=preferred or next((m["id"] for m in compatible if any(p["model"]==m["id"] for p in ready)),None)
-        return {"state":state,"installed":installed,"models":models[:50],"model":setup.MODEL,
+        selected=(preferred if any(p["model"]==preferred for p in ready) else None) if preferred else next((m["id"] for m in compatible if any(p["model"]==m["id"] for p in ready)),None)
+        return {"state":state,"installed":installed,"models":models[:50],"model":setup.DOWNLOAD_MODEL,
                 "compatible_models":compatible,"selected_model":selected,"preferred_model":preferred,
-                "approx_gb":1.3,"configured":configured,"active_job_id":active,
-                "can_install":os.name=="nt","install_max_gb":4,"install_min_free_gb":8, "bootstrap":self.bootstrap_status()}
+                "approx_gb":3.1,"configured":configured,"native_ready":selected is not None,"active_job_id":active,
+                "can_install":os.name=="nt" or state in {"ready","needs_model"},"install_max_gb":4,"install_min_free_gb":10, "bootstrap":self.bootstrap_status()}
 
-    def start(self,approve=False,approve_install=False,model=None):
+    def start(self,approve=False,approve_install=False,model=None,*,native_default=False):
         if not account_allowed(self.engine):raise ValueError(ACCESS_MESSAGE)
         if model is not None and (not isinstance(model,str) or model not in setup.AUTO_MODELS):
             raise ValueError("Escolha um dos modelos locais leves compatíveis já instalados.")
         if approve is not True:
-            raise ValueError("Autorize a preparação do Ollama local e, se necessário, o download de aproximadamente 1,3 GB.")
+            raise ValueError("Autorize a preparação do Ollama local e, se necessário, o download de aproximadamente 3,1 GB.")
         with self.lock:
             if self.closing:
                 raise ValueError("A Central está encerrando.")
@@ -337,7 +337,7 @@ class OllamaInApp:
             jid=uuid.uuid4().hex
             job={"id":jid,"status":"running","phase":"checking","message":"Verificando o Ollama local.",
                  "progress":None,"model":None,"error":None,"cancel":threading.Event(),
-                 "approve_install":approve_install is True,"selected_model":model}
+                 "approve_install":approve_install is True,"selected_model":model,"native_default":native_default is True}
             self.job=job
             threading.Thread(target=self._run,args=(job,),daemon=True,name="ollama-setup").start()
             return jid
@@ -410,14 +410,20 @@ class OllamaInApp:
             # arbitrary aliases are never automatically chosen, even here.
             existing_ids={row["id"] for row in models}
             explicit=any(is_ollama_local(p) and p.get("model") in existing_ids for p in self.engine.store.all("provider"))
-            if not setup.auto_candidates(models) and not explicit:
-                self._update(job,phase="downloading",message="Baixando llama3.2:1b (aproximadamente 1,3 GB).",progress=0)
+            if not setup.auto_candidates(models) and (job.get("native_default") or not explicit):
+                self._update(job,phase="downloading",message="Baixando qwen3.5:2b (aproximadamente 3,1 GB).",progress=0)
                 setup.pull_model(lambda m:self._progress(job,m),cancel=job["cancel"],compatible_only=True)
                 self._check(job,deadline)
                 models=setup.installed_models()
             self._update(job,phase="testing",message="Verificando a configuração e testando o modelo local se necessário.",progress=None)
             self._check(job,deadline)
-            model=setup.configure(self.engine.store,self.engine,models,cancel=job["cancel"])
+            if job.get("native_default"):
+                compatible=setup.auto_candidates(models);preferred=setup.local_choice(self.engine.store)
+                if not compatible:raise setup.SetupError("Nenhum modelo local compatível está disponível.")
+                chosen=preferred if preferred in {x["id"] for x in compatible} else compatible[0]["id"]
+                _,model=setup.select_installed(self.engine.store,self.engine,models,chosen,job["cancel"],explicit=True)
+            else:
+                model=setup.configure(self.engine.store,self.engine,models,cancel=job["cancel"])
             self._check(job,deadline)
             self._update(job,status="success",phase="done",message="Ollama local configurado e testado.",progress=100,model=model)
             pid=next((p["id"] for p in self.engine.store.all("provider") if is_ollama_local(p) and p.get("model")==model and p.get("connection_tested_model")==model),None)

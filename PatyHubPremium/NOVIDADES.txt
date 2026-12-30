@@ -1,3 +1,9 @@
+PATYHUB 4.0.11
+- Instalação inicial prepara IA local, transcrição, voz neural e biblioteca de visão com uma única opção.
+- Qwen local preferido em instalações novas; modelos existentes reaproveitados.
+- Integrações online opcionais.
+- Conversa por voz e controles de atividade mais diretos, com indicação real de estado.
+
 PATYHUB 4.0.10
 - Recursos com download direto, tamanho estimado e explicação em ícone de informação.
 - Conversa por voz abre diretamente quando os recursos estão prontos, ou mostra apenas o que falta na mesma tela.

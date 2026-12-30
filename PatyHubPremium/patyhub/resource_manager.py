@@ -231,11 +231,12 @@ class ResourceManager:
         hw=hardware(self.directory);rows=[]
         try:
             o=self.engine.ollama.status()
-            rows.append({'id':'ollama','title':'IA local Ollama','state':('ready' if o.get('configured') else 'needs_configuration') if o.get('state')=='ready' else o.get('state','unavailable'),
+            native_ready=o.get('native_ready',False) is True
+            rows.append({'id':'ollama','title':'IA local Ollama','state':('ready' if native_ready else 'needs_configuration') if o.get('state')=='ready' else o.get('state','unavailable'),
                          'description':'Reutiliza o servidor e o modelo de texto local já existentes. Download só após autorização.',
-                         'approx_mb':1300,'can_install':bool(o.get('can_install')),'installed':bool(o.get('installed')),'configured':bool(o.get('configured')),'models':o.get('models',[]),'min_disk_bytes':3*GIB})
+                         'approx_mb':3100,'can_install':bool(o.get('can_install')),'installed':bool(o.get('installed')),'configured':native_ready,'selected_model':o.get('selected_model'),'bootstrap':o.get('bootstrap',{}),'models':o.get('models',[]),'min_disk_bytes':5*GIB})
         except Exception:
-            rows.append({'id':'ollama','title':'IA local Ollama','state':'unavailable','description':'O recurso Ollama não respondeu.','can_install':False,'approx_mb':1300})
+            rows.append({'id':'ollama','title':'IA local Ollama','state':'unavailable','description':'O recurso Ollama não respondeu.','can_install':False,'approx_mb':3100})
         for id,s in SPECS.items():
             manifest=_manifest(self.directory,id)
             blocked=not _compatible() or (hw['disk_free_bytes'] is not None and hw['disk_free_bytes']<s['disk']) or (hw['ram_bytes'] is not None and hw['ram_bytes']<s['ram'])
@@ -556,7 +557,7 @@ class ResourceManager:
     def _ollama(self,job,deadline):
         self._check(job,deadline)
         ollama=self.engine.ollama
-        jid=ollama.start(approve=True,approve_install=job['approve_install'])
+        jid=ollama.start(approve=True,approve_install=job['approve_install'],native_default=True)
         while True:
             if job['cancel'].is_set() or self.closing or not account_allowed(self.engine) or time.monotonic()>=deadline:
                 ollama.job_status(jid,cancel=True);raise ResourceError('Preparação cancelada; o instalador oficial pode continuar até um ponto seguro.')
