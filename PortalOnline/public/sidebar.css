@@ -26,3 +26,49 @@
 @media(max-width:860px){.portal-sidebar{top:auto;height:auto}.internal .bar-inner{padding:12px 16px;min-height:60px}.internal .brand{font-size:1.45rem}.internal .brand img{width:36px;height:36px}.header-avatar{width:36px;height:36px}}
 .new-task-link{gap:6px}.new-task-link>span:first-child{font-size:1.18rem;line-height:1}.new-task-link:focus-visible{outline:2px solid var(--teal);outline-offset:2px}#nova-tarefa{scroll-margin-top:110px}
 @media(max-width:480px){.new-task-link>span:last-child{display:none}.new-task-link{min-width:35px;padding:5px!important}.internal .brand{font-size:1.35rem}.internal .brand small{font-size:.52rem}}
+
+/* Cliente: o mesmo quadro de trabalho claro da Central Windows. O seletor
+   explícito de computador é a única adição ao cabeçalho operacional. */
+.sr-only{position:absolute!important;width:1px;height:1px;padding:0!important;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+.client-app .unified-shell.client-shell{display:grid;grid-template-columns:235px minmax(0,1fr);grid-template-rows:69px minmax(0,1fr) auto;grid-template-areas:"sidebar header" "sidebar workspace" "sidebar footer";align-items:start;min-height:100vh;min-height:100dvh;gap:0}
+.client-shell .client-topbar{grid-area:header;position:sticky;top:0;z-index:10;height:69px;min-width:0;background:#fff;border-bottom:1px solid #d6e0e7}
+.client-app .client-topbar .bar-inner{display:grid;grid-template-columns:minmax(0,1fr) minmax(150px,260px) auto;gap:14px;align-items:center;margin:0;padding:0 26px;width:100%;max-width:none;min-height:69px}
+.client-crumb{display:flex;align-items:center;gap:8px;min-width:0;color:#667a88;font-size:.85rem;white-space:nowrap}
+.client-crumb strong{overflow:hidden;text-overflow:ellipsis;color:#15364f}
+.computer-selector{display:flex!important;align-items:center;gap:5px;min-width:0;margin:0!important;max-width:none}
+.computer-selector label{display:flex;align-items:center;flex:none;color:var(--teal)}
+.computer-selector label svg{width:20px;height:20px}
+.computer-selector select{max-width:100%;min-width:0;flex:1;padding:8px 7px;font-size:.82rem;color:#15364f;border:1px solid #cbd7e0;border-radius:7px;white-space:nowrap;text-overflow:ellipsis}
+.computer-selector .select-computer-submit{min-height:33px;padding:5px 8px;font-size:.72rem}
+.js-sidebar .select-computer-submit{display:none}
+.client-topbar .topactions{gap:9px;min-width:0;justify-content:flex-end}
+.client-topbar .header-icon{display:grid;place-items:center;flex:0 0 auto;width:38px;height:38px;background:#fff;border:1px solid #cbd7e0;border-radius:8px;color:#15364f}
+.client-topbar .header-icon svg{width:19px;height:19px}
+.client-topbar .header-icon:hover{background:#e1f1f3;border-color:#c3dfe4}
+.client-topbar .header-icon:focus-visible,.client-topbar summary:focus-visible,.computer-selector select:focus-visible{outline:2px solid var(--teal);outline-offset:2px}
+.client-topbar .header-avatar{width:38px;height:38px;border-radius:8px}
+.client-topbar .account-arrow{display:none}
+.client-shell .portal-sidebar{grid-area:sidebar;top:0;height:100vh;height:100dvh;align-self:start;border-color:#d6e0e7;padding:18px 12px 14px}
+.client-shell .sidebar-heading{padding:0 3px 16px;border:0;min-height:0;gap:5px}
+.sidebar-product{display:flex;align-items:center;gap:8px;min-width:0;padding:0!important;border:0!important;background:transparent!important;color:#007f98!important;letter-spacing:-.03em;font-weight:750;font-size:1.3rem;line-height:1.1}
+.sidebar-product img{width:38px;height:38px;object-fit:contain;flex:none}
+.sidebar-product>span{overflow:hidden;text-overflow:ellipsis;min-width:0;white-space:nowrap}
+.sidebar-product small{display:block;color:#657985;font-size:.58rem;letter-spacing:.11em;font-weight:600;margin-top:5px}
+.client-shell .sidebar-groups{padding:7px 0;gap:4px}
+.client-shell .sidebar-group{border-color:#cbd7e0;padding-bottom:4px}
+.client-shell .sidebar-group summary{padding:9px 10px;color:#61747f;border-radius:8px;font-size:.8rem}
+.client-shell .sidebar-group summary>svg:first-child{width:17px;height:17px;color:inherit}
+.client-shell .sidebar-group .submenu{margin-left:17px;padding:4px 0 2px 9px;border-color:#cbd7e0}
+.client-shell .sidebar-group .side-link{border-radius:8px;border:1px solid transparent;font-size:.8rem;min-height:32px;padding:9px 11px;font-weight:550;color:#61747f;gap:12px}
+.client-shell .sidebar-group .side-link.selected{background:#e1f1f3;color:#15364f;border:1px solid #c3dfe4;font-weight:650}
+.client-shell .sidebar-group .side-link.selected svg{color:#007f98}
+.client-shell .sidebar-bottom{padding:12px 0 0}
+.client-shell .workspace{grid-area:workspace;align-self:start;padding:25px clamp(16px,2.7vw,30px);width:100%;min-width:0}
+.client-footer{grid-area:footer;display:flex;align-items:center;justify-content:space-between;gap:12px;font-size:.73rem;color:#718390;padding:12px clamp(16px,2.7vw,30px);border-top:1px solid #d6e0e7;min-width:0}
+.connection-dot{display:block;width:9px;height:9px;border-radius:50%;background:#a6b5bd}
+.connection-dot.online{background:#168363}
+.connection-dot.offline{background:#c04d46}
+.account-menu>a[aria-current=page]{background:var(--accent);color:var(--teal);font-weight:700}
+@media(min-width:861px){.client-app .unified-shell.client-shell.sidebar-collapsed{grid-template-columns:64px minmax(0,1fr)}.client-shell.sidebar-collapsed .portal-sidebar{padding:16px 5px}.client-shell.sidebar-collapsed .sidebar-heading{padding:0 2px 16px;justify-content:center}.client-shell.sidebar-collapsed .sidebar-product{display:none}.client-shell.sidebar-collapsed .sidebar-group .submenu{padding:0;margin:0;border:0}.client-shell.sidebar-collapsed .sidebar-group .side-link{justify-content:center;padding:8px 0}.client-shell.sidebar-collapsed .sidebar-group summary{padding:8px 0;justify-content:center}}
+@media(max-width:860px){.client-app .unified-shell.client-shell{display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:auto auto minmax(0,1fr) auto;grid-template-areas:"header" "sidebar" "workspace" "footer"}.client-shell .client-topbar{position:relative;height:auto}.client-app .client-topbar .bar-inner{min-height:62px;padding:9px 13px;grid-template-columns:minmax(0,1fr) minmax(150px,220px) auto;gap:9px}.client-shell .portal-sidebar{height:auto;max-height:60vh;padding:12px 14px}.client-shell .sidebar-heading{padding-bottom:8px}.client-shell .sidebar-product img{width:34px;height:34px}.client-shell .client-crumb>span:not(.sr-only){display:none}.client-shell .workspace{padding:16px}.client-shell .client-footer{padding:12px 16px}.client-shell .sidebar-groups{padding-block:5px}.client-shell .sidebar-group .side-link{min-height:39px}}
+@media(max-width:540px){.client-app .client-topbar .bar-inner{grid-template-columns:minmax(0,1fr) auto;gap:9px}.client-topbar .computer-selector{grid-row:2;grid-column:1/-1;padding-top:3px}.client-topbar .topactions{grid-row:1;grid-column:2;gap:6px}.client-topbar .header-icon,.client-topbar .header-avatar{height:35px;width:35px}.client-topbar .client-crumb{font-size:.82rem;gap:6px}.client-topbar .account-menu{right:0}.client-topbar .computer-selector select{height:36px}}

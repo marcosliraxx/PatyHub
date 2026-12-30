@@ -17,7 +17,7 @@ import urllib.request
 import webbrowser
 
 ROOT=Path(__file__).resolve().parent
-VERSION="4.0.2"
+VERSION="4.0.3"
 DEFAULT_PORT=8766
 def log(code, exc=None):
     # Deliberately no exception message, paths, URLs, API keys, prompts or tracebacks.
@@ -184,7 +184,7 @@ def main():
     if not 0<=port<=65535:parser.error("Porta deve estar entre 0 e 65535.")
     log("PYTHON_OK_"+ ".".join(map(str,sys.version_info[:3])))
     required=["patyhub/store.py","patyhub/engine.py","patyhub/chat.py","patyhub/providers.py","patyhub/actions.py","patyhub/server.py","web/index.html","web/app.js","web/style.css","web/favicon.svg","patyhub/autonomy.py","patyhub/github_update.py","patyhub/github_apply.py","patyhub/ollama_inapp.py","patyhub/remote_dashboard.py","web/autonomy.js","web/update.js","web/ollama_inapp.js","web/remote-settings.js","web/remote.html","web/remote.css","web/remote.js"]
-    required.extend(["patyhub/branding.py","web/brand-default.ico","web/brand-default.png","patyhub/desktop_window.py","web/memory.html","web/manifest.json","web/hub.js","web/hub.css","web/avatar_stage.js",
+    required.extend(["patyhub/account_enrollment.py","patyhub/branding.py","web/brand-default.ico","web/brand-default.png","patyhub/desktop_window.py","web/memory.html","web/manifest.json","web/hub.js","web/hub.css","web/avatar_stage.js",
                      "patyhub/workbench.py","patyhub/core_harness/goals_daemon.py","patyhub/sentinel_security/sentinel_daemon.py"])
     missing=[x for x in required if not (ROOT/x).is_file()]
     if missing:

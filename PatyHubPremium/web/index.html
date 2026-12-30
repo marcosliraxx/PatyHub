@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="paty-version" content="4.0.2">
+  <meta name="paty-version" content="4.0.3">
   <meta name="paty-token" content="__PATY_TOKEN__">
   <meta name="color-scheme" content="light">
   <title>PatyHub Premium · Empresa Digital</title>
@@ -29,7 +29,6 @@
       </div>
       <nav id="navigation" aria-label="Navegação principal"></nav>
       <div class="sidebottom">
-        <div class="local-status"><span class="pulse"></span><div><strong>Central local</strong><small id="connection">Conectando...</small></div></div>
         <div class="side-note">Controle nas tuas mãos.<br>Credenciais e tarefas locais.</div>
       </div>
     </aside>
@@ -41,15 +40,28 @@
           <div class="crumb"><span>Central</span><span class="crumb-sep">/</span><strong id="breadcrumb">Visão geral</strong></div>
         </div>
         <div class="topbar-actions">
-          <span id="realtimeStatus" class="realtime-status" hidden></span><button class="account-chip" type="button" id="accountChip" data-action="remote-open" title="Conta PatyHub"><strong id="accountChipName">Conta PatyHub</strong><small id="accountChipStatus">Verificando conexão...</small></button><span class="health-pill" id="health"><span class="pulse"></span> Sincronizando</span>
-          <button class="iconbutton" id="refreshButton" title="Atualizar sistema" aria-label="Atualizar sistema"></button>
-          <button class="primary compact" data-action="mission-new" id="quickMission"></button>
+          <span id="realtimeStatus" class="realtime-status" hidden></span>
+          <button type="button" class="iconbutton" id="refreshButton" title="Atualizar sistema" aria-label="Atualizar sistema"></button>
+          <button type="button" class="iconbutton" data-action="mission-new" id="quickMission" title="Nova missão" aria-label="Nova missão"></button>
+          <div class="account-wrap" id="accountWrap">
+            <button type="button" class="iconbutton account-chip" id="accountChip" title="Menu do usuário" aria-label="Menu do usuário" aria-expanded="false" aria-controls="accountMenu">
+              <img id="accountAvatar" alt="" hidden><span id="accountInitials" aria-hidden="true"></span>
+            </button>
+            <div class="account-menu" id="accountMenu" hidden>
+              <div class="account-menu-heading"><strong id="accountChipName">Minha conta</strong><small id="accountChipStatus">Verificando conexão...</small></div>
+              <button type="button" data-action="remote-open" class="account-menu-link"><span data-account-icon="network"></span>Computadores</button>
+              <a class="account-menu-link" href="https://patyhub.digital.log.br/?view=billing" target="_blank" rel="noreferrer noopener"><span data-account-icon="missions"></span>Planos</a>
+              <a class="account-menu-link" href="https://patyhub.digital.log.br/?view=downloads" target="_blank" rel="noreferrer noopener"><span data-account-icon="download"></span>Downloads</a>
+              <a class="account-menu-link" href="https://patyhub.digital.log.br/?view=profile" target="_blank" rel="noreferrer noopener"><span data-account-icon="user"></span>Perfil</a>
+              <a class="account-menu-link" href="https://patyhub.digital.log.br/?view=support" target="_blank" rel="noreferrer noopener"><span data-account-icon="chat"></span>Atendimento</a>
+            </div>
+          </div>
         </div>
       </header>
       <main id="content" tabindex="-1" aria-live="off">
         <div class="loading"><span class="spinner"></span> Carregando tua empresa digital...</div>
       </main>
-      <footer class="footer"><span><span id="brandFooter">PatyHub</span> · v4.0.2</span><span>Empresa digital · Controle por missão</span></footer>
+      <footer class="footer"><span><span id="brandFooter">PatyHub</span> · v4.0.3</span><span class="footer-end"><span>Empresa digital · Controle por missão</span><span class="connection-dot pending" id="health" role="status" title="Conectando à Central local"><span class="pulse" aria-hidden="true"></span><span id="connection" class="sr-only">Conectando à Central local</span></span></span></footer>
     </div>
   </div>
   <audio id="realtimeAudio" autoplay playsinline hidden></audio>

@@ -468,6 +468,142 @@ function Invoke-Native([string]$Exe,[string[]]$Arguments,[int]$Seconds=120,[swit
         return [pscustomobject]@{ExitCode=$exitCode;Lines=$lines}
     }finally{$process.Dispose()}
 }
+# Only a private anonymous stdin pipe carries the login into the installed
+# Python module. No password in process arguments, environment, log, or file.
+function Invoke-AccountLink([string]$Exe,[string]$Email,[string]$Password,[string]$Nickname) {
+    $info=New-Object Diagnostics.ProcessStartInfo
+    $info.FileName=$Exe;$info.WorkingDirectory=$script:app
+    $info.Arguments='-E -s -X utf8 -m patyhub.account_enrollment link'
+    $info.UseShellExecute=$false;$info.CreateNoWindow=$true
+    $info.RedirectStandardInput=$true;$info.RedirectStandardOutput=$true;$info.RedirectStandardError=$true
+    $info.StandardOutputEncoding=[Text.Encoding]::UTF8;$info.StandardErrorEncoding=[Text.Encoding]::UTF8
+    $process=New-Object Diagnostics.Process;$process.StartInfo=$info
+    $bytes=$null;$json=$null
+    try {
+        $json=@{email=$Email;password=$Password;device_name=$Nickname;confirmed=$true} | ConvertTo-Json -Compress
+        $bytes=[Text.Encoding]::UTF8.GetBytes($json);$json=$null;$Password=$null
+        if(!$process.Start()){throw 'Processo indisponível.'}
+        $outTask=$process.StandardOutput.ReadToEndAsync();$errTask=$process.StandardError.ReadToEndAsync()
+        try {
+            $process.StandardInput.BaseStream.Write($bytes,0,$bytes.Length)
+            $process.StandardInput.BaseStream.Flush()
+        }finally{
+            [Array]::Clear($bytes,0,$bytes.Length);$bytes=$null
+            # Close the raw pipe, not the code-page-dependent StreamWriter.
+            # Its empty buffer could otherwise append an encoding preamble.
+            $process.StandardInput.BaseStream.Close()
+        }
+        $watch=[Diagnostics.Stopwatch]::StartNew()
+        while(!$process.WaitForExit(150)){
+            [Windows.Forms.Application]::DoEvents()
+            if($watch.Elapsed.TotalSeconds -ge 40){
+                try{$process.Kill();$process.WaitForExit()}catch{}
+                return [pscustomobject]@{ok=$false;message='O portal não respondeu no prazo. Tente novamente ou continue localmente.'}
+            }
+        }
+        $process.WaitForExit()
+        $stdout=$outTask.GetAwaiter().GetResult();[void]$errTask.GetAwaiter().GetResult()
+        if($stdout.Length -gt 4096){throw 'Resposta inválida.'}
+        $result=$stdout | ConvertFrom-Json
+        if($result.ok -eq $true -and $process.ExitCode -eq 0){return [pscustomobject]@{ok=$true;message='Computador associado à conta.'}}
+        # Display only the fixed-port Python API receipt; never use stderr or
+        # exception details from a process handling credentials.
+        if($result.ok -eq $false -and $result.message -is [string] -and $result.message.Length -le 500){
+            return [pscustomobject]@{ok=$false;message=$result.message}
+        }
+        throw 'Resposta inválida.'
+    }catch{
+        return [pscustomobject]@{ok=$false;message='Não foi possível confirmar a conexão. A Central local continua disponível.'}
+    }finally{
+        if($bytes){[Array]::Clear($bytes,0,$bytes.Length)}
+        $Password=$null;$json=$null
+        try{$process.Dispose()}catch{}
+    }
+}
+function Connect-PatyHubAccount([string]$Exe) {
+    # Preserve an existing link across upgrades/reinstalls, even if the portal
+    # is offline. The installer may not silently replace a different account.
+    try{
+        $probe=New-Object Diagnostics.ProcessStartInfo
+        $probe.FileName=$Exe;$probe.WorkingDirectory=$script:app
+        $probe.Arguments='-E -s -X utf8 -m patyhub.account_enrollment status'
+        $probe.UseShellExecute=$false;$probe.CreateNoWindow=$true
+        $probe.RedirectStandardOutput=$true;$probe.RedirectStandardError=$true
+        $probe.StandardOutputEncoding=[Text.Encoding]::UTF8;$probe.StandardErrorEncoding=[Text.Encoding]::UTF8
+        $child=New-Object Diagnostics.Process;$child.StartInfo=$probe
+        try{
+            if(!$child.Start()){throw 'Processo indisponível.'}
+            $outTask=$child.StandardOutput.ReadToEndAsync();$errTask=$child.StandardError.ReadToEndAsync()
+            if(!$child.WaitForExit(12000)){try{$child.Kill();$child.WaitForExit()}catch{};throw 'Tempo limite.'}
+            $out=$outTask.GetAwaiter().GetResult();[void]$errTask.GetAwaiter().GetResult()
+            if($out.Length -gt 4096){throw 'Resposta inválida.'}
+            $status=$out | ConvertFrom-Json
+            if($child.ExitCode -ne 0 -or $status.ok -ne $true){
+                Status 'Vínculo da conta não verificado; dados existentes preservados.' 99
+                return
+            }
+            if($status.existing -eq $true){
+                Status 'Associação PatyHub existente preservada.' 99
+                return
+            }
+        } finally {$child.Dispose()}
+    }catch{
+        Status 'Vínculo da conta não verificado; dados existentes preservados.' 99
+        return
+    }
+    $dialog=New-Object Windows.Forms.Form
+    $dialog.Text='Conectar conta PatyHub'
+    $dialog.StartPosition='CenterParent';$dialog.ClientSize=New-Object Drawing.Size(510,380)
+    $dialog.FormBorderStyle='FixedDialog';$dialog.MaximizeBox=$false;$dialog.MinimizeBox=$false
+    $dialog.Font=New-Object Drawing.Font('Segoe UI',10)
+    $dialog.BackColor=[Drawing.Color]::FromArgb(245,248,253)
+    $main=Label 'Vincule este computador' 24 18 450 32
+    $main.Font=New-Object Drawing.Font('Segoe UI Semibold',16)
+    $sub=Label 'Entre com a conta do portal PatyHub e dê um apelido ao computador para identificá-lo nos outros dispositivos.' 24 55 460 54
+    $eLabel=Label 'E-mail da conta' 24 116 440 23
+    $email=New-Object Windows.Forms.TextBox;$email.Location=New-Object Drawing.Point(24,140);$email.Size=New-Object Drawing.Size(460,28);$email.MaxLength=254
+    $pLabel=Label 'Senha da conta' 24 174 440 23
+    $secret=New-Object Windows.Forms.TextBox;$secret.Location=New-Object Drawing.Point(24,198);$secret.Size=New-Object Drawing.Size(460,28);$secret.MaxLength=28000;$secret.UseSystemPasswordChar=$true
+    $nLabel=Label 'Apelido do computador' 24 232 440 23
+    $nickname=New-Object Windows.Forms.TextBox;$nickname.Location=New-Object Drawing.Point(24,256);$nickname.Size=New-Object Drawing.Size(460,28);$nickname.MaxLength=80;$nickname.Text=([string]$env:COMPUTERNAME)
+    $feedback=Label 'O acesso remoto continua sujeito às permissões locais.' 24 289 460 48
+    $submit=New-Object Windows.Forms.Button;$submit.Text='Entrar e vincular';$submit.Location=New-Object Drawing.Point(24,338);$submit.Size=New-Object Drawing.Size(180,32)
+    $skip=New-Object Windows.Forms.Button;$skip.Text='Continuar localmente';$skip.Location=New-Object Drawing.Point(284,338);$skip.Size=New-Object Drawing.Size(200,32)
+    foreach($control in @($main,$sub,$eLabel,$email,$pLabel,$secret,$nLabel,$nickname,$feedback,$submit,$skip)){$dialog.Controls.Add($control)}
+    $state=[pscustomobject]@{busy=$false;linked=$false}
+    $dialog.AcceptButton=$submit;$dialog.CancelButton=$skip
+    $dialog.Add_FormClosing({param($sender,$eventArgs) if($state.busy){$eventArgs.Cancel=$true} })
+    $skip.Add_Click({$secret.Clear();$dialog.Close()})
+    $submit.Add_Click({
+        if($state.busy){return}
+        if(!$email.Text.Trim() -or !$secret.Text -or !$nickname.Text.Trim()){
+            $feedback.Text='Preencha e-mail, senha e apelido.';return
+        }
+        $state.busy=$true
+        foreach($control in @($email,$secret,$nickname,$submit,$skip)){$control.Enabled=$false}
+        $feedback.Text='Confirmando conexão HTTPS com o portal oficial...'
+        $dialog.Refresh()
+        try{
+            # Clear the visible password field before processing; it is only
+            # held transiently in process memory for the encrypted HTTPS POST.
+            $pw=$secret.Text;$secret.Clear()
+            $answer=Invoke-AccountLink $Exe $email.Text $pw $nickname.Text
+            $pw=$null
+            if($answer.ok -eq $true){$state.linked=$true}
+            else{$feedback.Text=$answer.message}
+        }catch{$feedback.Text='Conexão não confirmada. Tente novamente ou continue localmente.'}
+        finally{
+            $pw=$null;$secret.Clear();$state.busy=$false
+            foreach($control in @($email,$secret,$nickname,$submit,$skip)){$control.Enabled=$true}
+        }
+        if($state.linked){$dialog.Close()}else{$secret.Focus()}
+    })
+    try{
+        [void]$dialog.ShowDialog($form)
+        if($state.linked){Status 'Computador associado à conta PatyHub.' 99}
+        else{Status 'Acesso online não confirmado; Central local disponível. Vincule depois em Computadores.' 99}
+    }finally{$secret.Clear();$dialog.Dispose()}
+}
 function Invoke-PythonProbe([string]$Exe,[string]$Code,[string[]]$Prefix=@(),[int]$Seconds=12) {
     if(!$Exe -or !(Test-Path -LiteralPath $Exe -PathType Leaf) -or $Exe -match '\\WindowsApps\\'){return $null}
     try{
@@ -914,6 +1050,7 @@ $install.Add_Click({
             $registryTool=Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe'
             Run-Step $registryTool @('-NoProfile','-ExecutionPolicy','Bypass','-File',(Join-Path $script:app 'Instalador.ps1'),'-RegisterUninstall') 'Registro de desinstalação' 90
         }catch{Status 'Registro de desinstalação pendente. A Central tentará registrar ao iniciar.' 98}
+        try{Connect-PatyHubAccount $venv}catch{Status 'Vínculo online não concluído; Central local disponível.' 99}
         Status 'Instalação concluída. Central verificada localmente.' 100
         if($launch.Checked){Start-Process -FilePath $pythonw -ArgumentList $entryArgs}
         $script:exitCode=0

@@ -1,3 +1,11 @@
+PATYHUB 4.0.3
+
+- Cabeçalho com atalhos em ícones e avatar autenticado; conexão no rodapé.
+- Menus laterais com um grupo aberto por vez.
+- Instalação com autenticação opcional da conta e apelido do computador.
+- Portal com seletor explícito do computador e menu de usuário.
+- A execução remota depende das permissões locais e da conexão HTTPS.
+
 PATYHUB 4.0.2
 
 - Conta PatyHub, Login local e Desinstalar agora são páginas integradas à Central.

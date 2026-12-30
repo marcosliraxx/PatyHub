@@ -39,6 +39,10 @@ function q(string $sql,array $p=[]): Result {
     // Strip lock syntax only to dispatch fixture operations. Actual source
     // retains locking; this fixture does not model MySQL locking semantics.
     $s=str_replace(' for update','',$s);
+    if(str_contains($s,'select ') && str_contains($s,' from ph_users where email=?')){
+        foreach($d->users as $u)if(($u['email']??null)===$p[0])return new Result($u);
+        return new Result;
+    }
     if(str_contains($s,'select ') && str_contains($s,' from ph_users where id=?')){
         return new Result($d->users[(int)$p[0]]??false);
     }
@@ -139,7 +143,11 @@ function q(string $sql,array $p=[]): Result {
     }
     throw new LogicException("Fixture SQL not implemented: ".$sql);
 }
-function throttle(string $type,string $identity,int $max,int $period): void {}
+$limit_calls=[];$fixture_avatar=[];
+function avatar_exists(int $id):bool {global $fixture_avatar;return isset($fixture_avatar[$id])&&is_file($fixture_avatar[$id]);}
+function avatar_path(int $id):string {global $fixture_avatar;return $fixture_avatar[$id];}
+function throttle(string $type,string $identity,int $max,int $period): void {global $limit_calls;$limit_calls[]=[$type,$identity,$max,$period];}
+function verify_pass(string $p,string $h): bool {return str_starts_with($h,'ph2:')?password_verify(hash('sha256',$p),substr($h,4)):password_verify($p,$h);}
 function txt(string $field,int $limit,bool $required=true): string {
     $v=$_POST[$field]??'';if(!is_string($v)||strlen($v)>$limit||($required&&trim($v)===''))throw new DomainException('Campo inválido');return trim($v);
 }
@@ -228,4 +236,57 @@ $db->users[2]['status']='active';$db->users[2]['plan_id']=null;
 $_POST=['device'=>(string)$idb];
 try{acc_web_action('device_revoke',$db->users[2]);}catch(Redirected $r){if($r->getMessage()!=='devices')throw $r;}
 check($db->devices[$idb]['revoked']===1,'own device can be revoked after plan loss');
+// Installer's login-based enrollment reuses the existing account hash,
+// does not expand password-guess quotas, and does not enable local policy.
+$pw='fixture-only-password';
+foreach([1,2,3,4] as $uid)$db->users[$uid]['password_hash']='ph2:'.password_hash(hash('sha256',$pw),PASSWORD_BCRYPT,['cost'=>4]);
+$db->users[2]['plan_id']=2;
+$db->users[3]['name']='Owner';$db->users[3]['email']='owner@example.invalid';
+$db->users[4]['name']='No plan';$db->users[4]['email']='no-plan@example.invalid';
+$new=['action'=>'enroll_account','email'=>'A@example.invalid','password'=>$pw,'device_name'=>'PC Escritório',
+      'device_token'=>str_repeat('E',43),'generation'=>str_repeat('e',32)];
+$receipt=acc_device($new);$pc=$receipt['device_id'];
+check($db->devices[$pc]['user_id']===1&&$db->devices[$pc]['name']==='PC Escritório','installer login creates owned named PC');
+check(!$db->devices[$pc]['active']&&!$db->devices[$pc]['allow_computer']&&!$db->devices[$pc]['allow_mission'],'installer association does not authorize tasks');
+check($db->devices[$pc]['token_hash']===hash('sha256',$new['device_token'])&&!isset($db->devices[$pc]['password']),'installer persists hash only');
+check($receipt['account']===['name'=>'A','email'=>'a@example.invalid'],'installer reveals own identity only');
+check($limit_calls[count($limit_calls)-2]===['login-ip','',40,900]&&end($limit_calls)===['login','a@example.invalid',8,900],'shares portal login rate limit');
+check(acc_device($new)['device_id']===$pc,'installer lost response retry reuses owned device');
+rejects(fn()=>acc_device(array_merge($new,['email'=>'b@example.invalid'])),'other authenticated user cannot claim token');
+rejects(fn()=>acc_device(array_merge($new,['password'=>'wrong'])),'wrong password refused even with existing token');
+rejects(fn()=>acc_device(array_merge($new,['email'=>'missing@example.invalid'])),'unknown user refused');
+rejects(fn()=>acc_device(array_merge($new,['email'=>'owner@example.invalid'])),'owner account cannot install client PC');
+rejects(fn()=>acc_device(array_merge($new,['email'=>'no-plan@example.invalid'])),'no-plan account cannot install PC');
+$new2=array_merge($new,['device_name'=>'PC Casa','device_token'=>str_repeat('F',43),'generation'=>str_repeat('f',32)]);
+$home=acc_device($new2)['device_id'];
+check($pc!==$home&&$db->devices[$home]['name']==='PC Casa'&&$db->devices[$home]['user_id']===1,'same login can register another named computer');
+rejects(fn()=>acc_owned(2,$home),'another account cannot access new PC');
+$answer=device($new2['device_token'],$new2['generation'],'activate');
+check($answer['account']===['name'=>'A','email'=>'a@example.invalid'],'device activation confirms account identity');
+check(!$db->devices[$home]['allow_mission']&&!$db->devices[$home]['allow_computer'],'first activation does not grant remote task permissions');
+// A credential for the same account can read only that account's normalized
+// JPEG; the capability digest minimizes traffic and deletion clears the cache.
+$photo=tempnam(sys_get_temp_dir(),'patyhub-fixture-avatar-');
+try{
+    $jpeg="\xff\xd8\xfffixtureA\xff\xd9";file_put_contents($photo,$jpeg);$fixture_avatar[1]=$photo;
+    $opt=['avatar_v'=>1,'snapshot'=>['policy'=>[]]];
+    $linked=device($new2['device_token'],$new2['generation'],'poll',$opt);
+    check(($linked['account']['avatar']??null)==='data:image/jpeg;base64,'.base64_encode($jpeg),'owned device receives bounded avatar');
+    $opt['avatar_etag']=hash('sha256',$jpeg);
+    $cached=device($new2['device_token'],$new2['generation'],'poll',$opt)['account'];
+    check(!isset($cached['avatar'])&&$cached['avatar_same']===$opt['avatar_etag'],'matching avatar digest avoids retransmission');
+    check(!isset(device($new2['device_token'],$new2['generation'],'poll')['account']['avatar']),'legacy clients do not receive photo');
+    check(!isset(acc_identity($b,['avatar_v'=>1])['avatar']),'other account never receives A photo');
+    file_put_contents($photo,str_repeat('X',131073));
+    check(!isset(device($new2['device_token'],$new2['generation'],'poll',$opt)['account']['avatar']),'oversized avatar ignored');
+    unlink($photo);
+    $removed=device($new2['device_token'],$new2['generation'],'poll',$opt)['account'];
+    check(!isset($removed['avatar'])&&!isset($removed['avatar_same']),'deleted avatar clears local cache');
+}finally{if(is_file($photo))unlink($photo);unset($fixture_avatar[1]);}
+
+$db->users[1]['status']='blocked';
+rejects(fn()=>acc_device($new2),'blocked account cannot retry installer enrollment');
+$db->users[1]['status']='active';
+$db->devices[$home]['revoked']=1;
+rejects(fn()=>acc_device($new2),'revoked device cannot reclaim its token through login');
 echo "All protocol fixture checks passed. No MySQL concurrency/HTTP or live deployment was tested.\n";

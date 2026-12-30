@@ -22,28 +22,68 @@
     localSecurity:()=>navigate("security-open"),
     uninstall:()=>navigate("uninstall-open"),
     isPage:page=>configPages.has(page),mount,deactivate,
-    panel:()=>'<div class="panel panel-gap"><h2>Conta PatyHub</h2><p class="small muted">Conecte este computador à tua conta e acesse tarefas e resultados pelo celular. Controle revogável, sem expor a Central na Internet.</p><br><button class="secondary" type="button" id="'+id+'">Conectar computador</button></div>'
+    panel:()=>'<div class="panel panel-gap"><h2>Computadores</h2><p class="small muted">Conecte este computador à tua conta e acesse tarefas e resultados pelo celular. Controle revogável, sem expor a Central na Internet.</p><br><button class="secondary" type="button" id="'+id+'">Conectar computador</button></div>'
   };
   document.addEventListener("click",e=>{
     if(e.target.closest("#"+id)){
       e.preventDefault();navigate("remote-open");
     }
   });
+  const chip=document.getElementById("accountChip"), menu=document.getElementById("accountMenu");
+  const avatar=document.getElementById("accountAvatar"), initials=document.getElementById("accountInitials");
+  const accountWrap=document.getElementById("accountWrap");
+  function toggleAccountMenu(open,restoreFocus=false){
+    if(!chip||!menu)return;
+    menu.hidden=!open;chip.setAttribute("aria-expanded",String(open));
+    if(restoreFocus)chip.focus();
+  }
+  if(chip&&menu&&accountWrap){
+    chip.onclick=()=>toggleAccountMenu(menu.hidden);
+    initials.innerHTML=ico("user");
+    menu.querySelectorAll("[data-account-icon]").forEach(n=>{n.innerHTML=ico(n.dataset.accountIcon)});
+    document.addEventListener("click",e=>{
+      if(!accountWrap.contains(e.target)||e.target.closest(".account-menu-link"))toggleAccountMenu(false);
+    });
+    document.addEventListener("focusin",e=>{if(!accountWrap.contains(e.target))toggleAccountMenu(false)});
+    document.addEventListener("keydown",e=>{
+      if(e.key==="Escape"&&!menu.hidden){e.preventDefault();toggleAccountMenu(false,true)}
+    });
+    avatar.addEventListener("error",()=>{avatar.hidden=true;initials.hidden=false});
+  }
+  function accountAvatarURL(value){
+    // Only the backend's bounded JPEG data may enter the image element. No
+    // arbitrary URLs, tracking requests, SVGs or HTML execute in the shell.
+    if(typeof value!=="string"||value.length>200000)return "";
+    const prefix="data:image/jpeg;base64,";
+    const raw=value.slice(prefix.length);
+    return value.startsWith(prefix)&&raw.length>0&&raw.length%4===0&&/^[A-Za-z0-9+/]+={0,2}$/.test(raw)?value:"";
+  }
+  function accountInitials(name){return name.trim().split(/\s+/).filter(Boolean).slice(0,2).map(part=>Array.from(part)[0]||"").join("").toUpperCase();}
   function renderAccountChip(state){
-    const chip=document.getElementById("accountChip"), name=document.getElementById("accountChipName"), status=document.getElementById("accountChipStatus");
-    if(!chip||!name||!status)return;
-    const identity=state?.mode==="account"?state.account:null, verified=!!(state?.account_verified&&identity);
-    name.textContent=identity?.name||"Conta PatyHub";
-    status.textContent=verified?identity.email+" · Conectado":identity?identity.email+" · Offline":state?.mode==="legacy"&&state.enabled?"Servidor legado":state?.connected?"Conexão ativa · Identidade pendente":state?.enabled?"Aguardando conexão":"Conectar computador";
-    chip.classList.toggle("connected",verified);
-    chip.title=identity?identity.name+" · "+identity.email+" · "+(verified?"Conectado":"Identidade não confirmada nesta sessão"):"Conta PatyHub";
+    const name=document.getElementById("accountChipName"), status=document.getElementById("accountChipStatus");
+    if(!chip||!name||!status||!avatar||!initials)return;
+    const identity=state?.mode==="account"?state.account:null, verified=!!(state?.account_verified===true&&identity&&typeof identity.name==="string"&&typeof identity.email==="string");
+    const displayName=verified&&identity.name.trim()?identity.name.trim():"Minha conta";
+    name.textContent=displayName;
+    status.textContent=verified?identity.email:state?.mode==="legacy"&&state.enabled?"Servidor legado":state?.enabled?"Conta não confirmada nesta sessão":"Conecte este computador";
+    const label="Menu do usuário"+(verified?" · "+displayName:"");
+    chip.title=label;chip.setAttribute("aria-label",label);
+    const letters=verified?accountInitials(displayName):"";
+    if(letters)initials.textContent=letters;
+    else initials.innerHTML=ico("user");
+    const src=verified?accountAvatarURL(identity.avatar):"";
+    if(src){
+      if(avatar.getAttribute("src")!==src){avatar.setAttribute("src",src);avatar.hidden=false;initials.hidden=true}
+    }else{
+      avatar.removeAttribute("src");avatar.hidden=true;initials.hidden=false;
+    }
   }
   let chipBusy=false;
   async function refreshAccountChip(){
     if(chipBusy||document.hidden)return;
     chipBusy=true;let timer;
     try{const ctl=new AbortController();timer=setTimeout(()=>ctl.abort(),8000);renderAccountChip(await api("/api/hosted-mobile/settings","GET",undefined,ctl.signal))}
-    catch(e){const chip=document.getElementById("accountChip"),status=document.getElementById("accountChipStatus");if(chip&&status){chip.classList.remove("connected");chip.title="Conta PatyHub · conexão não confirmada";status.textContent="Sem confirmação de conexão"}}
+    catch(e){renderAccountChip({enabled:true,mode:"account",account_verified:false})}
     finally{clearTimeout(timer);chipBusy=false}
   }
   refreshAccountChip();setInterval(refreshAccountChip,5000);
@@ -65,7 +105,7 @@
   refreshBranding();setInterval(refreshBranding,30000);
   async function renderHosted(root){
     const accountUrl="https://patyhub.digital.log.br/?view=devices";
-    pageLayout(root,"Conta PatyHub","Conecte este computador à tua conta online.",
+    pageLayout(root,"Computadores","Conecte este computador à tua conta online.",
       '<div class="fieldgrid single"><p>Entre na tua conta PatyHub pelo portal, abra Computadores e gere um código de ativação. Conecte este computador uma vez e use a mesma conta pelo celular, sem pareamento adicional.</p>'+
       '<a class="secondary" href="'+accountUrl+'" target="_blank" rel="noopener noreferrer">Abrir minha conta · Computadores</a>'+
       '<label for="patyHostedMode">Tipo de conexão</label><select id="patyHostedMode"><option value="account">Conta PatyHub</option><option value="legacy">Servidor próprio (legado)</option></select>'+
@@ -208,7 +248,7 @@
       '<div class="buttonset"><a class="secondary" href="https://tailscale.com/download" target="_blank" rel="noreferrer noopener">Baixar Tailscale</a><a class="secondary" href="https://login.tailscale.com/admin/dns" target="_blank" rel="noreferrer noopener">Ativar HTTPS (DNS)</a></div>'+
       '<div id="patyRemoteBody" role="status">Conferindo conexão privada...</div>'+
       '<p class="small muted">Não abra portas do roteador, não use Funnel e não compartilhe o código. O computador e o PatyHub precisam estar em execução; imagens da área de trabalho não são transmitidas; você pode optar por ver prévias somente de páginas públicas do navegador isolado. O controle de missões respeita a autonomia configurada no próprio computador.</p>'+
-      '<button class="secondary" type="button" id="patyBackAccount">Voltar à Conta PatyHub</button></div>');
+      '<button class="secondary" type="button" id="patyBackAccount">Voltar aos computadores</button></div>');
     root.querySelector("#patyBackAccount").onclick=()=>renderHosted(root);
     const target=document.getElementById("patyRemoteBody");let busy=false;
     const element=(tag,text,cls)=>{const node=document.createElement(tag);if(text)node.textContent=text;if(cls)node.className=cls;return node};

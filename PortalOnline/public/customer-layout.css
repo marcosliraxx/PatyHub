@@ -18,3 +18,25 @@
 @media(max-width:1000px){.environment-label{display:none}.app-toolbar{gap:8px}.menu-tile{min-width:73px;padding:8px 9px}.client-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:760px){.internal .bar-inner{padding:10px 14px}.app-toolbar{padding:0 8px}.portal-exit{display:none}.menu-tile{min-width:65px;padding:7px 8px;font-size:.64rem}.menu-tile svg{width:23px;height:23px}.client-grid,.client-plans{grid-template-columns:1fr}.client-kpis{gap:8px}.client-kpi{padding:12px}.client-kpi b{font-size:1.15rem}.download-release{flex-direction:column;gap:12px}.client-steps li{flex-wrap:wrap}.client-steps a{margin-left:37px}.device-permissions{margin-left:0}.client-console .panel{padding:14px}.internal .workspace{padding:14px}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+
+/* A Central online espelha o espaço local exclusivamente nos recursos
+   realmente disponíveis: envio autorizado, acompanhamento e computadores. */
+.client-hero{display:flex;align-items:flex-start;justify-content:space-between;gap:14px;padding:24px;background:#fff;border:1px solid #d6e0e7;border-radius:8px;margin-bottom:18px}
+.client-hero h2{font-size:1.9rem;margin:3px 0 10px;overflow-wrap:anywhere}
+.client-hero .eyebrow{margin-bottom:8px}
+.client-hero p{max-width:630px}
+.client-app .client-console .panel{border-radius:8px}
+.client-app .client-kpi{border-radius:8px}
+.client-app .client-kpi b{font-size:clamp(1rem,1.6vw,1.45rem)}
+.client-app .client-console .pagehead h1{font-size:1.8rem}
+.client-app .client-console .btn{border-radius:7px}
+.remote-select-empty{display:grid;justify-items:center;padding-bottom:24px}
+.remote-target{display:flex;align-items:center;gap:12px;background:#f4f8f9;padding:12px;border:1px solid #d6e0e7;border-radius:8px;color:#61747f;font-size:.78rem}
+.remote-target svg{width:24px;height:24px;color:var(--teal);flex:none}
+.remote-target span:not(.badge){min-width:0;flex:1;overflow-wrap:anywhere}
+.remote-target strong{display:block;color:#15364f;font-size:1rem}
+.device-select-row:hover{background:#edf5f7}
+.device-card-actions{margin:0 0 9px 38px}
+.device-card-actions a{min-height:32px;padding:5px 10px;font-size:.78rem}
+.client-app [data-live-panel="composer"] button:disabled{opacity:.5;cursor:not-allowed}
+@media(max-width:760px){.client-hero{padding:16px;flex-wrap:wrap}.client-hero h2{font-size:1.5rem}.device-card-actions{margin-left:0}}

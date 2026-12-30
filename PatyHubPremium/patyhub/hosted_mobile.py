@@ -4,8 +4,8 @@ No inbound listener, arbitrary API proxy, remote shell, screen or credential
 transfer. The owner's hosting server is a trusted intermediary, not E2EE.
 """
 from __future__ import annotations
-import hashlib, json, re, secrets, threading, time, ssl, socket
-from urllib.request import Request, build_opener, HTTPRedirectHandler
+import base64, binascii, hashlib, json, re, secrets, threading, time, ssl, socket
+from urllib.request import Request, build_opener, HTTPRedirectHandler, ProxyHandler
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from .remote_dashboard import RemoteError, _job, _submit_allowed
@@ -26,7 +26,17 @@ def safe_account(value):
     name,email=name.strip(),email.strip()
     if not name or len(name)>120 or not re.fullmatch(r"[^@\s]{1,128}@[^@\s]{1,128}",email):return None
     if any(ord(ch)<32 or ord(ch)==127 for ch in name+email):return None
-    return {"name":name,"email":email}
+    out={"name":name,"email":email}
+    avatar=value.get("avatar")
+    prefix="data:image/jpeg;base64,"
+    # No untrusted URL, SVG, HTML, custom MIME type or oversized images.
+    if isinstance(avatar,str) and avatar.startswith(prefix) and len(avatar)<=175000:
+        try:
+            raw=base64.b64decode(avatar[len(prefix):],validate=True)
+            if len(raw)<=131072 and raw.startswith(b"\xff\xd8\xff") and raw.endswith(b"\xff\xd9"):
+                out["avatar"]=prefix+base64.b64encode(raw).decode("ascii")
+        except (ValueError,binascii.Error):pass
+    return out
 
 def device_name(value):
     if not isinstance(value,str):raise RemoteError("Nome do computador inválido.")
@@ -70,6 +80,8 @@ class HostedMobile:
         body=json.dumps(data,ensure_ascii=False).encode()
         if len(body)>800000:raise RemoteError("Mensagem muito grande.")
         endpoint=ACCOUNT_ENDPOINT if url==ACCOUNT_ENDPOINT else origin(url)+"/index.php?api=1"
+        if data.get("action")=="enroll_account" and endpoint!=ACCOUNT_ENDPOINT:
+            raise RemoteError("Servidor de conta inválido.")
         req=Request(endpoint,data=body,headers={"Content-Type":"application/json","Accept":"application/json","Cache-Control":"no-store"},method="POST")
         allowed={
             "Chave de instalação inválida.", "Servidor já associado a um computador.",
@@ -79,10 +91,17 @@ class HostedMobile:
             "Diretório privado indisponível.", "Armazenamento não pode ficar na pasta pública.",
             "Não foi possível criar armazenamento privado.", "Armazenamento privado indisponível.", "Configure a raiz do domínio na pasta public.",
             "Não foi possível gravar estado.", "Estado indisponível.", "Servidor indisponível. Confira a configuração de hospedagem.",
-            "Servidor ocupado.", "Estado excedeu limite.", "Solicitação recusada."
+            "Servidor ocupado.", "Estado excedeu limite.", "Solicitação recusada.",
+            "E-mail ou senha inválidos.", "Conta sem acesso ativo à Central.",
+            "Muitas tentativas. Tente novamente mais tarde.", "Limite de computadores atingido.",
+            "Credencial já existente. Desconecte a instalação anterior."
         }
         try:
-            with build_opener(NoRedirect()).open(req,timeout=12) as res:
+            # Password enrollment always goes directly to the fixed HTTPS
+            # first-party endpoint, never to an environment-selected proxy.
+            handlers=[NoRedirect()]
+            if data.get("action")=="enroll_account":handlers.append(ProxyHandler({}))
+            with build_opener(*handlers).open(req,timeout=12) as res:
                 raw=res.read(800001)
                 if len(raw)>800000:raise RemoteError("Resposta muito grande.")
                 result=json.loads(raw)
@@ -106,6 +125,7 @@ class HostedMobile:
             raise RemoteError("Falha de rede HTTPS: confira conexão, firewall e certificado.") from None
         except (TimeoutError,socket.timeout):
             raise RemoteError("Tempo limite na conexão HTTPS com o servidor.") from None
+        except RemoteError:raise
         except (ValueError, UnicodeError):
             raise RemoteError("O servidor respondeu, mas não entregou o JSON esperado da API.") from None
         except OSError:
@@ -117,6 +137,13 @@ class HostedMobile:
     def _call(self,rec,action,**payload):
         token=self.unseal(rec["sealed"])
         if not TOKEN.fullmatch(token):raise RemoteError("Credencial local inválida.")
+        if account_mode(rec) and action in ("activate","poll"):
+            # Backwards-compatible capability; old clients never download a
+            # photo. A cached image digest avoids retransmission every poll.
+            payload["avatar_v"]=1
+            current=self._identity(rec)
+            if current and current.get("avatar"):
+                payload["avatar_etag"]=hashlib.sha256(base64.b64decode(current["avatar"].split(",",1)[1])).hexdigest()
         return self.request(ACCOUNT_ENDPOINT if account_mode(rec) else rec["origin"],{"action":action,"device_token":token,**payload})
 
     def _identity(self,rec):
@@ -128,9 +155,14 @@ class HostedMobile:
         # Only a successful authenticated first-party activate/poll may verify
         # account identity. Local labels, enrollment codes and user input never do.
         if not account_mode(rec):self.identity_confirmed=False;return
-        identity=safe_account(response.get("account")) if isinstance(response,dict) and response.get("ok") is True else None
+        raw=response.get("account") if isinstance(response,dict) and response.get("ok") is True else None
+        identity=safe_account(raw)
+        prior=self._identity(rec)
+        if identity and not identity.get("avatar") and prior and prior.get("avatar") and identity["email"]==prior["email"]:
+            digest=hashlib.sha256(base64.b64decode(prior["avatar"].split(",",1)[1])).hexdigest()
+            if raw.get("avatar_same")==digest:identity["avatar"]=prior["avatar"]
         self.identity_confirmed=bool(identity)
-        if identity and identity!=self._identity(rec):
+        if identity and identity!=prior:
             rec["sealed_account"]=self.seal(json.dumps(identity,ensure_ascii=False))
             self._write(rec)
 
@@ -144,6 +176,73 @@ class HostedMobile:
                     "account_verified":bool(rec.get("enabled") and self.connected and self.identity_confirmed and time.monotonic()-self.last<30 and self._identity(rec)),
                     "connected":bool(rec.get("enabled") and self.connected and time.monotonic()-self.last<30),
                     "message":self.message,"raw_screen":False}
+
+    def enroll_account(self,email,password,name):
+        """Bind this installation using one explicit Windows installer login.
+
+        No password is written to records/logs. Persist only a DPAPI-sealed
+        device token and retry marker; keep the existing account untouched.
+        Enrollment alone authorizes neither a remote task nor local scope.
+        """
+        if not isinstance(email,str) or not isinstance(password,str):
+            raise RemoteError("E-mail ou senha inválidos.")
+        email=email.strip().lower()
+        try:
+            if (not re.fullmatch(r"[^@\s]{1,128}@[^@\s]{1,128}",email)
+                or len(email.encode("utf-8"))>254 or not password or len(password.encode("utf-8"))>28000):
+                raise RemoteError("E-mail ou senha inválidos.")
+        except UnicodeError:
+            raise RemoteError("E-mail ou senha inválidos.") from None
+        name=device_name(name)
+        with self.lock:
+            rec=self._record()
+            if rec.get("enabled") or rec.get("sealed"):
+                raise RemoteError("Já existe uma associação. Desconecte pela Central antes de trocar de conta.")
+            marker=json.dumps([email,name],ensure_ascii=False,separators=(",",":"))
+            same=False
+            try:
+                same=(rec.get("pending_login_identity") and self.unseal(rec["pending_login_identity"])==marker
+                      and TOKEN.fullmatch(self.unseal(rec["pending_login_token"]))
+                      and RID.fullmatch(rec["pending_login_generation"]))
+            except Exception:
+                same=False
+            if same:
+                sealed=rec["pending_login_token"];token=self.unseal(sealed);generation=rec["pending_login_generation"]
+            else:
+                token=secrets.token_urlsafe(32);sealed=self.seal(token);generation=secrets.token_hex(16)
+                rec.update(pending_login_identity=self.seal(marker),pending_login_token=sealed,pending_login_generation=generation)
+                self._write(rec)
+            payload={"action":"enroll_account","email":email,"password":password,"device_name":name,
+                     "device_token":token,"generation":generation}
+            try:
+                enrolled=self.request(ACCOUNT_ENDPOINT,payload)
+            except RemoteError as exc:
+                raise RemoteError("Cadastro: "+str(exc)) from None
+            finally:
+                payload.pop("password",None)
+                password=""
+            if (not isinstance(enrolled,dict) or enrolled.get("ok") is not True or
+                type(enrolled.get("device_id")) is not int or enrolled["device_id"]<=0):
+                raise RemoteError("O servidor não confirmou o cadastro deste computador.")
+            # Use the exact same generation for an idempotent activation after
+            # a lost response. Identity is only verified by the token response.
+            candidate={"id":CONFIG,"origin":DEFAULT_ORIGIN,"mode":"account","device_name":name,
+                       "sealed":sealed,"enabled":False,"jobs":{},"generation":generation}
+            try:
+                response=self._call(candidate,"activate",generation=generation)
+            except RemoteError as exc:
+                raise RemoteError("Ativação: "+str(exc)) from None
+            identity=safe_account(response.get("account")) if isinstance(response,dict) and response.get("ok") is True else None
+            if not identity or identity["email"].lower()!=email:
+                raise RemoteError("O servidor não confirmou a identidade da conta.")
+            candidate.update(enabled=True,sealed_account=self.seal(json.dumps(identity,ensure_ascii=False)),
+                pending_origin="",pending_sealed="",pending_mode="",pending_digest="",pending_generation="",
+                enrollment_digest="",pending_login_identity="",pending_login_token="",pending_login_generation="")
+            self._write(candidate)
+            self.identity_confirmed=True;self.connected=True;self.last=time.monotonic()
+            self.message="Computador conectado à Conta PatyHub. Entre na mesma conta pelo celular."
+            self.wake.set()
+            return self.settings()
 
     def configure(self,data):
         if not isinstance(data,dict):raise RemoteError("Configuração inválida.")
@@ -160,7 +259,7 @@ class HostedMobile:
                     revocation_confirmed=True
                 except Exception:pass
                 if account_mode(rec):
-                    rec.update(sealed="",pending_origin="",pending_sealed="",pending_mode="",pending_digest="",pending_generation="",enrollment_digest="",sealed_account="")
+                    rec.update(sealed="",pending_origin="",pending_sealed="",pending_mode="",pending_digest="",pending_generation="",enrollment_digest="",sealed_account="",pending_login_identity="",pending_login_token="",pending_login_generation="")
                     self._write(rec)
                 if account_mode(rec):
                     self.message=("Computador desconectado." if revocation_confirmed else

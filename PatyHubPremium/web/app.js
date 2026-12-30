@@ -4,6 +4,7 @@ const esc = v => String(v ?? "").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",
 const icons={
   dashboard:'<rect x="3" y="3" width="7" height="7" rx="1.4"/><rect x="14" y="3" width="7" height="7" rx="1.4"/><rect x="3" y="14" width="7" height="7" rx="1.4"/><rect x="14" y="14" width="7" height="7" rx="1.4"/>',
   missions:'<rect x="3" y="7" width="18" height="14" rx="2"/><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M3 12h18M10 12v2h4v-2"/>',
+  user:'<circle cx="12" cy="8" r="4"/><path d="M4 21v-2a8 8 0 0 1 16 0v2"/>',
   team:'<path d="M16 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2M22 21v-2a4 4 0 0 0-3-3.9"/><circle cx="10" cy="7" r="4"/><path d="M16 3.3a4 4 0 0 1 0 7.4"/>',
   providers:'<rect x="3" y="4" width="18" height="6" rx="1.8"/><rect x="3" y="14" width="18" height="6" rx="1.8"/><path d="M6 7h.01M6 17h.01M10 7h7M10 17h7"/>',
   settings:'<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1-2 2-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5v.2h-2.9v-.2a1.7 1.7 0 0 0-1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1-2-2 .1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H5.8v-2.9H6a1.7 1.7 0 0 0 1.5-1 1.7 1.7 0 0 0-.3-1.8l-.1-.1 2-2 .1.1a1.7 1.7 0 0 0 1.8.3 1.7 1.7 0 0 0 1-1.5V5h2.9v.2a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1 2 2-.1.1a1.7 1.7 0 0 0-.3 1.8 1.7 1.7 0 0 0 1.5 1h.2v2.9h-.2a1.7 1.7 0 0 0-1.5 1Z" transform="translate(-1.3 -1.3)"/>',
@@ -28,7 +29,7 @@ const icons={
   sparkle:'<path d="m12 2 2.7 7.3L22 12l-7.3 2.7L12 22l-2.7-7.3L2 12l7.3-2.7L12 2Z"/>'
 };
 function ico(name){return '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">'+(icons[name]||icons.info)+'</svg>'}
-const VERSION = document.querySelector("meta[name=paty-version]")?.content||"4.0.2";
+const VERSION = document.querySelector("meta[name=paty-version]")?.content||"4.0.3";
 const TOKEN = $('meta[name="paty-token"]').content;
 let data={providers:[],catalogue:[],agents:[],missions:[],settings:{},platform:{},chats:[],assistant_profile:{}}, mission=null, page=window.PatyHubWorkspace.initial||"chat", missionId=null, missionTab="runs";
 const chatFollow=new Set(),deletedChats=new Set();
@@ -36,7 +37,7 @@ let chatId=null,chat=null,chatSelected=false,chatDrafts=new Map(),chatJobs=new M
 let dictationAllowed=false,speechAllowed=false,voiceSession=null,voiceSequence=0,dictationState="";
 let providerGrants=[],grantsLoaded=false,realtimeSession=null,realtimeSequence=0,computerConfig=null,modelFallbackConfig=null;
 let searchTerm="", missionFilter="", busy=false, online=false, lastRender="", modalSubmit=null, interval=null;
-const pages={chat:"Conversar",overview:"Visão geral",missions:"Missões",agents:"Agentes",providers:"Provedores",settings:"Permissões",autonomy:"Fila de trabalho","remote-open":"Conta PatyHub","security-open":"Login local opcional","uninstall-open":"Desinstalar",...Object.fromEntries(window.PatyHubWorkspace.quickLinks().map(x=>[x.id,x.title]))};
+const pages={chat:"Conversar",overview:"Visão geral",missions:"Missões",agents:"Agentes",providers:"Provedores",settings:"Permissões",autonomy:"Fila de trabalho","remote-open":"Computadores","security-open":"Login local opcional","uninstall-open":"Desinstalar",...Object.fromEntries(window.PatyHubWorkspace.quickLinks().map(x=>[x.id,x.title]))};
 const statusMap={
   rascunho:["Rascunho",""],planejando:["Planejando","active"],executando:["Executando","active"],sintetizando:["Sintetizando","active"],aplicando:["Aplicando","active"],
   pausada:["Pausada","paused"],cancelando:["Cancelando","pending"],cancelada:["Cancelada","bad"],interrompida:["Interrompida","pending"],aguardando_acoes:["Aguardando ações","pending"],
@@ -68,7 +69,7 @@ function toast(message,error=false){
   d.querySelector(".close").addEventListener("click",()=>d.remove());$("#toastStack").append(d);
   setTimeout(()=>d.remove(),error?8500:4500);
 }
-function setOnline(ok){online=ok;$("#health").className="health-pill"+(ok?"":" offline");$("#health").innerHTML='<span class="pulse"></span>'+(ok?"Local · Conectado":"Sem conexão");$("#connection").textContent=ok?"Serviço disponível":"Serviço indisponível";}
+function setOnline(ok){online=ok;const health=$("#health"),label=$("#connection"),description=ok?"Central local conectada":"Central local sem conexão";health.className="connection-dot "+(ok?"online":"offline");health.title=description;if(label.textContent!==description)label.textContent=description;}
 async function api(path,method="GET",payload=undefined,signal=undefined){
   const opts={method,headers:{"X-Paty-Token":TOKEN,"Accept":"application/json"},cache:"no-store",signal};
   if(payload!==undefined){opts.headers["Content-Type"]="application/json";opts.body=JSON.stringify(payload)}
@@ -92,18 +93,18 @@ const navGroups=[
   ["knowledge","Conhecimento","layers",[["facts","layers"],["research","search"]]],
   ["projects","Projetos e criação","folder",[["spaces","folder"],["files","file"],["storage","folder"]]],
   ["security","Segurança","shield",[["drafts","check"],["audit","shield"],["settings","shield"]]],
-  ["config","Configurações","settings",[["providers","providers"],["remote-open","network","Conta PatyHub"],["security-open","shield","Login local opcional"],["uninstall-open","settings","Desinstalar"]]]
+  ["config","Configurações","settings",[["providers","providers"],["remote-open","network","Computadores"],["security-open","shield","Login local opcional"],["uninstall-open","settings","Desinstalar"]]]
 ];
 let expandedNav=new Set(["central"]),lastNavPage=null;
-try{const saved=JSON.parse(localStorage.getItem("patyhub-nav-groups")||"null");if(Array.isArray(saved))expandedNav=new Set(saved.filter(id=>navGroups.some(g=>g[0]===id)))}catch(e){}
+try{const saved=JSON.parse(localStorage.getItem("patyhub-nav-groups")||"null");if(Array.isArray(saved))expandedNav=new Set(saved.filter(id=>navGroups.some(g=>g[0]===id)).slice(0,1))}catch(e){}
 function saveNav(){try{localStorage.setItem("patyhub-nav-groups",JSON.stringify([...expandedNav]))}catch(e){}}
-function toggleNavGroup(id){if(!navGroups.some(g=>g[0]===id))return;if(expandedNav.has(id))expandedNav.delete(id);else expandedNav.add(id);saveNav();renderNav()}
+function toggleNavGroup(id){if(!navGroups.some(g=>g[0]===id))return;const wasOpen=expandedNav.has(id);expandedNav.clear();if(!wasOpen)expandedNav.add(id);saveNav();renderNav()}
 function renderNav(){
   const count=data.missions.filter(m=>activeStatuses.has(m.status)).length;
   const selectedPage=page==="detail"?"missions":page;
   if(lastNavPage!==selectedPage){
     lastNavPage=selectedPage;
-    const group=navGroups.find(g=>g[3].some(([name])=>name===selectedPage));if(group)expandedNav.add(group[0]);
+    const group=navGroups.find(g=>g[3].some(([name])=>name===selectedPage));if(group){expandedNav.clear();expandedNav.add(group[0]);saveNav()}
   }
   const markup=navGroups.map(([id,title,groupIcon,items])=>{
     const open=expandedNav.has(id),activeGroup=items.some(([name])=>name===selectedPage);
@@ -121,7 +122,7 @@ function renderNav(){
     next?.focus({preventScroll:true});
   }
   $("#breadcrumb").textContent=page==="detail"?"Detalhes da missão":pages[page]||"Central";
-  const quick=$("#quickMission");if(quick){const action=page==="chat"?"chat-new":page==="autonomy"?"autonomy-new":"mission-new",label=page==="chat"?"Nova conversa":page==="autonomy"?"Nova tarefa":"Nova missão";if(quick.dataset.action!==action||quick.textContent!==label){quick.dataset.action=action;quick.innerHTML=ico("plus")+label;}}
+  const quick=$("#quickMission");if(quick){const action=page==="chat"?"chat-new":page==="autonomy"?"autonomy-new":"mission-new",label=page==="chat"?"Nova conversa":page==="autonomy"?"Nova tarefa":"Nova missão";if(quick.dataset.action!==action||quick.title!==label){quick.dataset.action=action;quick.title=label;quick.setAttribute("aria-label",label);quick.innerHTML=ico("plus");}}
 }
 function workspaceLinks(){
   return '<section class="panel workbench-shortcuts"><header class="panel-head"><div><h2>Central de ferramentas</h2><small>Conhecimento, projetos e trabalho autônomo em um só lugar.</small></div></header><div class="workbench-shortcut-grid">'+window.PatyHubWorkspace.quickLinks().map(({id,title,icon})=>'<button class="workbench-shortcut" type="button" data-action="nav" data-page="'+id+'"><span class="avatar">'+ico(icon)+'</span><strong>'+esc(title)+'</strong>'+ico("arrow")+'</button>').join("")+'</div></section>';
@@ -1099,7 +1100,7 @@ document.addEventListener("click",e=>{
 document.addEventListener("input",e=>{if(e.target.id==="missionSearch"){searchTerm=e.target.value;$("#missionResults").innerHTML=missionResults()}if(e.target.id==="chatInput"){if(chatRecognition&&!voiceSession)stopDictation();chatDrafts.set(chatKey(),e.target.value);syncChatComposer()}});
 document.addEventListener("keydown",e=>{if(e.target.id==="chatInput"&&!voiceSession&&e.key==="Enter"&&!e.shiftKey&&!e.isComposing){e.preventDefault();submitChat().catch(err=>toast(err.message,true));}});
 document.addEventListener("change",e=>{if(e.target.id==="missionFilter"){missionFilter=e.target.value;$("#missionResults").innerHTML=missionResults()}});
-$("#menuToggle").innerHTML=ico("menu");$("#refreshButton").innerHTML=ico("refresh");$("#closeModal").innerHTML=ico("close");$("#quickMission").innerHTML=ico("plus")+"Nova missão";
+$("#menuToggle").innerHTML=ico("menu");$("#refreshButton").innerHTML=ico("refresh");$("#closeModal").innerHTML=ico("close");$("#quickMission").innerHTML=ico("plus");
 $("#menuToggle").addEventListener("click",()=>$("#shell").classList.toggle("menu-open"));$("#scrim").addEventListener("click",()=>$("#shell").classList.remove("menu-open"));
 $("#refreshButton").addEventListener("click",()=>window.openGitHubUpdate());
 if(window.PatyHubWorkspace.initial)render(true);

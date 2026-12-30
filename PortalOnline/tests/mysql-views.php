@@ -16,11 +16,13 @@ try{
  $u=q('SELECT id,name,email,role,status,plan_id FROM '.$t('users').' WHERE id=?',[$ids[str_starts_with($view,'admin')?'owner':'client']])->fetch();
  foreach(['client','foreign'] as $n){
   q('INSERT INTO '.$t('devices').' (user_id,name,token_hash,generation,active,last_seen,allow_mission,allow_computer) VALUES (?,?,?,?,1,?,1,1)',[$ids[$n],$n==='client'?'QA PC próprio':'QA PC privado',hash('sha256',random_bytes(32)),str_repeat('a',32),time()]);
-  $d=(int)db()->lastInsertId();q('INSERT INTO '.$t('device_jobs').' (id,device_id,generation,kind,objective,created) VALUES (?,?,?,?,?,?)',[bin2hex(random_bytes(16)),$d,str_repeat('a',32),'mission',$n==='client'?'QA objetivo permitido':'QA CONTEUDO PRIVADO',time()]);
+  $d=(int)db()->lastInsertId();$deviceIds[$n]=$d;q('INSERT INTO '.$t('device_jobs').' (id,device_id,generation,kind,objective,created) VALUES (?,?,?,?,?,?)',[bin2hex(random_bytes(16)),$d,str_repeat('a',32),'mission',$n==='client'?'QA objetivo permitido':'QA CONTEUDO PRIVADO',time()]);
  }
  q('INSERT INTO '.$t('requests').' (user_id,plan_id) VALUES (?,?)',[$ids['client'],$plan]);
  q('INSERT INTO '.$t('tickets').' (user_id,subject,message) VALUES (?,?,?)',[$ids['client'],'QA Atendimento','Mensagem fictícia']);
  $_SESSION=['csrf'=>str_repeat('c',64)];
+ // Operational views require an explicit, owned destination.
+ if(in_array($view,['operation','account'],true))$_GET['device']=(string)$deviceIds['client'];
  $source=file_get_contents($src.'/index.php');$start=strpos($source,'function field(');$end=strpos($source,'$internal=',$start);if($start===false||$end===false)throw new RuntimeException('Helpers não encontrados.');
  eval(substr($source,$start,$end-$start));
  set_error_handler(function($severity,$message){if(error_reporting()&$severity)throw new ErrorException($message,0,$severity);return false;});

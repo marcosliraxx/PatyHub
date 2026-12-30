@@ -10,7 +10,116 @@ import subprocess
 import unittest
 
 ROOT=Path(__file__).resolve().parents[1]
-SCRIPT='const fs=require("fs"),vm=require("vm"),assert=require("assert");\nconst {parseHTML}=require("linkedom");\nconst {window,document}=parseHTML(fs.readFileSync("web/index.html","utf8"));\n// Linkedom implements the select.value getter, but not the standard browser\n// setter. Install only this missing DOM operation for the browser-equivalent test.\nconst selectProto=Object.getPrototypeOf(document.createElement("select"));\nconst selectValue=Object.getOwnPropertyDescriptor(selectProto,"value");\nif(!selectValue.set)Object.defineProperty(selectProto,"value",{configurable:true,get:selectValue.get,set(value){const chosen=[...this.querySelectorAll("option")].find(o=>o.value===value);if(chosen)chosen.selected=true}});\n\nlet calls=[],security={enabled:false,username:""},hosted={mode:"account",enabled:false,connected:false,account_verified:false,message:"Computador não conectado."},uninstalled=0;\nconst storage={getItem:()=>null,setItem:()=>{}};\nwindow.PatyHubWorkspace={initial:"overview",quickLinks:()=>[],isPage:()=>false,deactivate:()=>{}};\nwindow.patyAutonomy={deactivate:()=>{}};\nconst delay=()=>new Promise(r=>setImmediate(r));\nclass DomFormData {\n constructor(form){this.values=new Map([...form.querySelectorAll("[name]")].map(n=>[n.getAttribute("name"),n.value]));}\n get(n){return this.values.get(n)}\n}\nconst context=vm.createContext({window,document,console,localStorage:storage,navigator:{},location:{search:"",pathname:"/",replace:x=>calls.push(["redirect",x])},history:{},AbortController,FormData:DomFormData,URLSearchParams,\n setTimeout:()=>0,clearTimeout:()=>{},setInterval:()=>0,clearInterval:()=>{},fetch:async(path,opts)=>{\n const body=opts.body?JSON.parse(opts.body):null;calls.push([path,body]);\n let data={ok:true};\n if(path==="/api/hosted-mobile/settings"){\n   if(body?.action==="enable")hosted={mode:"account",enabled:true,connected:true,account_verified:true,account:{name:"Cliente Teste",email:"teste@example.org"}};\n   data={ok:true,...hosted};\n }\n if(path==="/api/security/settings")data={ok:true,...security};\n if(path==="/api/security/configure"){security={enabled:body.action!=="disable",username:body.username||security.username};data={ok:true,...security}}\n if(path==="/api/system/uninstall"){uninstalled++;data={ok:true,message:"Desinstalador aberto."}}\n if(path==="/api/branding")data={ok:true,name:"PatyHub",version:"default"};\n if(path==="/api/state")data={ok:true,agents:[],providers:[],catalogue:[],missions:[],chats:[],settings:{},platform:{},assistant_profile:{}};\n return {ok:true,status:200,json:async()=>data};\n}});\nfor(const file of ["web/app.js","web/remote-settings.js"])vm.runInContext(fs.readFileSync(file,"utf8"),context,{filename:file});\nconst click=async el=>{assert(el,"missing click target");el.dispatchEvent(new window.Event("click",{bubbles:true,cancelable:true}));await delay();await delay()};\nconst select=s=>document.querySelector(s);\n(async()=>{\n await delay();await delay();\n await click(select(\'[data-action="nav-group"][data-id="config"]\'));\n await click(select(\'[data-action="remote-open"]\'));\n assert.equal(select("#patyConfigPage h1").textContent,"Conta PatyHub");\n assert(select("#patyHostedCode"));assert(!select("#modal").hasAttribute("open"));\n // Verify automatic render keeps in-page input instead of regenerating it.\n select("#patyHostedCode").value="test-code";\n vm.runInContext("render(false)",context);\n assert.equal(select("#patyHostedCode").value,"test-code");\n const connect=[...select("#patyHostedBody").querySelectorAll("button")].find(x=>x.textContent==="Conectar computador");\n assert(connect, select("#patyHostedBody").textContent);\n await click(connect);assert(!calls.some(([p,b])=>p==="/api/hosted-mobile/settings"&&b?.action==="enable"));\n await click(select(".remote-confirm button.primary"));\n assert(calls.some(([p,b])=>p==="/api/hosted-mobile/settings"&&b?.action==="enable"&&b?.confirmed===true&&b?.setup_key==="test-code"));\n assert(select("#patyHostedBody").textContent.includes("teste@example.org"));\n await click(select(\'[data-action="security-open"]\'));\n assert.equal(select("#patyConfigPage h1").textContent,"Login local opcional");\n const form=select("#patyLocalForm");\n assert(form);form.querySelector(\'[name="username"]\').value="test";\n form.querySelector(\'[name="new_password"]\').value="abc";form.querySelector(\'[name="confirm_password"]\').value="abc";\n form.dispatchEvent(new window.Event("submit",{bubbles:true,cancelable:true}));await delay();await delay();\n assert(calls.some(([path,body])=>path==="/api/security/configure"&&body.action==="setup"));\n assert(select("#patyLocalDisable"));\n await click(select("#patyLocalDisable"));\n assert(select("#patyDisableForm"));select("#patyDisableForm input").value="abc";\n select("#patyDisableForm").dispatchEvent(new window.Event("submit",{bubbles:true,cancelable:true}));await delay();await delay();\n assert(calls.some(([path,body])=>path==="/api/security/configure"&&body.action==="disable"));\n await click(select(\'[data-action="uninstall-open"]\'));\n assert.equal(select("#patyConfigPage h1").textContent,"Desinstalar");assert.equal(uninstalled,0);\n await click(select("#patyUninstallPrepare"));assert.equal(uninstalled,0);\n await click(select("#patyUninstallCancel"));assert.equal(uninstalled,0);\n await click(select("#patyUninstallPrepare"));await click(select("#patyUninstallExecute"));assert.equal(uninstalled,1);\n assert(calls.some(([path,body])=>path==="/api/system/uninstall"&&body.confirmed===true));\n assert(select("#patyConfigPage").textContent.includes("Desinstalador aberto."));\n console.log("Actual DOM navigation, account draft, local login enable/disable, uninstall confirmation passed.");\n})().catch(e=>{console.error(e);process.exitCode=1});\n'
+SCRIPT=r"""
+const fs=require("fs"),vm=require("vm"),assert=require("assert");
+const {parseHTML}=require("linkedom");
+const {window,document}=parseHTML(fs.readFileSync("web/index.html","utf8"));
+// Linkedom implements the select.value getter, but not the standard browser
+// setter. Install only this missing DOM operation for the browser-equivalent test.
+const selectProto=Object.getPrototypeOf(document.createElement("select"));
+const selectValue=Object.getOwnPropertyDescriptor(selectProto,"value");
+if(!selectValue.set)Object.defineProperty(selectProto,"value",{configurable:true,get:selectValue.get,set(value){const chosen=[...this.querySelectorAll("option")].find(o=>o.value===value);if(chosen)chosen.selected=true}});
+
+let calls=[],security={enabled:false,username:""},hosted={mode:"account",enabled:false,connected:false,account_verified:false,message:"Computador não conectado."},uninstalled=0;
+const savedGroups=[];const intervals=[];
+const storage={getItem:()=>JSON.stringify(["central","work","projects"]),setItem:(key,val)=>savedGroups.push(JSON.parse(val))};
+window.PatyHubWorkspace={initial:"overview",quickLinks:()=>[],isPage:()=>false,deactivate:()=>{}};
+window.patyAutonomy={deactivate:()=>{}};
+const delay=()=>new Promise(r=>setImmediate(r));
+class DomFormData {
+ constructor(form){this.values=new Map([...form.querySelectorAll("[name]")].map(n=>[n.getAttribute("name"),n.value]));}
+ get(n){return this.values.get(n)}
+}
+const context=vm.createContext({window,document,console,localStorage:storage,navigator:{},location:{search:"",pathname:"/",replace:x=>calls.push(["redirect",x])},history:{},AbortController,FormData:DomFormData,URLSearchParams,
+ setTimeout:()=>0,clearTimeout:()=>{},setInterval:(fn,ms)=>intervals.push([fn,ms]),clearInterval:()=>{},fetch:async(path,opts)=>{
+ const body=opts.body?JSON.parse(opts.body):null;calls.push([path,body]);
+ let data={ok:true};
+ if(path==="/api/hosted-mobile/settings"){
+   if(body?.action==="enable")hosted={mode:"account",enabled:true,connected:true,account_verified:true,account:{name:"Cliente Teste",email:"teste@example.org",avatar:"data:image/jpeg;base64,/9j/2Q=="}};
+   data={ok:true,...hosted};
+ }
+ if(path==="/api/security/settings")data={ok:true,...security};
+ if(path==="/api/security/configure"){security={enabled:body.action!=="disable",username:body.username||security.username};data={ok:true,...security}}
+ if(path==="/api/system/uninstall"){uninstalled++;data={ok:true,message:"Desinstalador aberto."}}
+ if(path==="/api/branding")data={ok:true,name:"PatyHub",version:"default"};
+ if(path==="/api/state")data={ok:true,agents:[],providers:[],catalogue:[],missions:[],chats:[],settings:{},platform:{},assistant_profile:{}};
+ return {ok:true,status:200,json:async()=>data};
+}});
+for(const file of ["web/app.js","web/remote-settings.js"])vm.runInContext(fs.readFileSync(file,"utf8"),context,{filename:file});
+const click=async el=>{assert(el,"missing click target");el.dispatchEvent(new window.Event("click",{bubbles:true,cancelable:true}));await delay();await delay()};
+const select=s=>document.querySelector(s);
+(async()=>{
+ await delay();await delay();
+ const groups=()=>[...document.querySelectorAll('.nav-section-toggle[aria-expanded="true"]')].map(el=>el.dataset.id);
+ assert.deepEqual(groups(),["central"]);
+ const quick=select("#quickMission");
+ assert.equal(quick.textContent,"");assert.equal(quick.getAttribute("aria-label"),"Nova missão");assert.equal(quick.dataset.action,"mission-new");
+ vm.runInContext('page="chat";renderNav()',context);
+ assert.equal(quick.textContent,"");assert.equal(quick.getAttribute("aria-label"),"Nova conversa");assert.equal(quick.dataset.action,"chat-new");
+ vm.runInContext('page="overview";renderNav()',context);
+ assert(!select(".topbar #health"));assert(select("footer #health"));assert.equal(select("#connection").textContent,"Central local conectada");
+ vm.runInContext("setOnline(false)",context);assert(select("#health").classList.contains("offline"));assert.equal(select("#connection").textContent,"Central local sem conexão");
+ vm.runInContext("setOnline(true)",context);
+ await click(select('[data-action="nav-group"][data-id="config"]'));
+ assert.deepEqual(groups(),["config"]);
+ await click(select('[data-action="nav-group"][data-id="work"]'));assert.deepEqual(groups(),["work"]);
+ await click(select('[data-action="nav-group"][data-id="work"]'));assert.deepEqual(groups(),[]);
+ assert(savedGroups.every(ids=>ids.length<=1));
+ assert(!select("#navigation").textContent.includes("Conta PatyHub"));
+ assert(select("#accountMenu").hidden);
+ await click(select("#accountChip"));assert(!select("#accountMenu").hidden);assert.equal(select("#accountChip").getAttribute("aria-expanded"),"true");
+ assert.deepEqual([...select("#accountMenu").querySelectorAll("a")].map(a=>a.getAttribute("href")),["https://patyhub.digital.log.br/?view=billing","https://patyhub.digital.log.br/?view=downloads","https://patyhub.digital.log.br/?view=profile","https://patyhub.digital.log.br/?view=support"]);
+ await click(select("#breadcrumb"));assert(select("#accountMenu").hidden);
+ await click(select("#accountChip"));await click(select('#accountMenu [data-action="remote-open"]'));
+ assert(select("#accountMenu").hidden);assert.deepEqual(groups(),["config"]);
+ assert.equal(select("#patyConfigPage h1").textContent,"Computadores");
+ assert(select("#patyHostedCode"));assert(!select("#modal").hasAttribute("open"));
+ // Verify automatic render keeps in-page input instead of regenerating it.
+ select("#patyHostedCode").value="test-code";
+ vm.runInContext("render(false)",context);
+ assert.equal(select("#patyHostedCode").value,"test-code");
+ const connect=[...select("#patyHostedBody").querySelectorAll("button")].find(x=>x.textContent==="Conectar computador");
+ assert(connect, select("#patyHostedBody").textContent);
+ await click(connect);assert(!calls.some(([p,b])=>p==="/api/hosted-mobile/settings"&&b?.action==="enable"));
+ await click(select(".remote-confirm button.primary"));
+ assert(calls.some(([p,b])=>p==="/api/hosted-mobile/settings"&&b?.action==="enable"&&b?.confirmed===true&&b?.setup_key==="test-code"));
+ assert(select("#patyHostedBody").textContent.includes("teste@example.org"));
+ assert.equal(select("#accountAvatar").getAttribute("src"),"data:image/jpeg;base64,/9j/2Q==");
+ assert(!select("#accountAvatar").hidden);assert(select("#accountInitials").hidden);
+ assert.equal(select("#accountChipName").textContent,"Cliente Teste");
+ const refreshChip=intervals.find(([,ms])=>ms===5000)[0];
+ hosted.account.avatar="https://evil.example/pixel.jpg";
+ await refreshChip();assert(select("#accountAvatar").hidden);assert(!select("#accountAvatar").hasAttribute("src"));
+ assert.equal(select("#accountInitials").textContent,"CT");
+ hosted.account.avatar="data:image/svg+xml;base64,AAAA";
+ await refreshChip();assert(!select("#accountAvatar").hasAttribute("src"));
+ hosted.account.avatar="data:image/jpeg;base64,"+"AAAA".repeat(50000);
+ await refreshChip();assert(!select("#accountAvatar").hasAttribute("src"));
+ hosted.account.avatar="data:image/jpeg;base64,/9j/2Q==";hosted.account_verified=false;
+ await refreshChip();assert(!select("#accountAvatar").hasAttribute("src"));assert.equal(select("#accountChipName").textContent,"Minha conta");
+ assert(!select("#accountChipStatus").textContent.includes("teste@example.org"));
+ await click(select('[data-action="security-open"]'));
+ assert.equal(select("#patyConfigPage h1").textContent,"Login local opcional");
+ const form=select("#patyLocalForm");
+ assert(form);form.querySelector('[name="username"]').value="test";
+ form.querySelector('[name="new_password"]').value="abc";form.querySelector('[name="confirm_password"]').value="abc";
+ form.dispatchEvent(new window.Event("submit",{bubbles:true,cancelable:true}));await delay();await delay();
+ assert(calls.some(([path,body])=>path==="/api/security/configure"&&body.action==="setup"));
+ assert(select("#patyLocalDisable"));
+ await click(select("#patyLocalDisable"));
+ assert(select("#patyDisableForm"));select("#patyDisableForm input").value="abc";
+ select("#patyDisableForm").dispatchEvent(new window.Event("submit",{bubbles:true,cancelable:true}));await delay();await delay();
+ assert(calls.some(([path,body])=>path==="/api/security/configure"&&body.action==="disable"));
+ await click(select('[data-action="uninstall-open"]'));
+ assert.equal(select("#patyConfigPage h1").textContent,"Desinstalar");assert.equal(uninstalled,0);
+ await click(select("#patyUninstallPrepare"));assert.equal(uninstalled,0);
+ await click(select("#patyUninstallCancel"));assert.equal(uninstalled,0);
+ await click(select("#patyUninstallPrepare"));await click(select("#patyUninstallExecute"));assert.equal(uninstalled,1);
+ assert(calls.some(([path,body])=>path==="/api/system/uninstall"&&body.confirmed===true));
+ assert(select("#patyConfigPage").textContent.includes("Desinstalador aberto."));
+ console.log("Actual DOM navigation, account draft, local login enable/disable, uninstall confirmation passed.");
+})().catch(e=>{console.error(e);process.exitCode=1});
+"""
 
 class ConfigPageDOMTests(unittest.TestCase):
     def test_native_page_contract(self):

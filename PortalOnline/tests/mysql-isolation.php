@@ -23,9 +23,9 @@ try{
  foreach(array_merge(require $dir.'/portal-schema.php',require $dir.'/account-schema.php') as $sql)db()->exec($sql);
  $t=fn($name)=>$prefix.$name;
  $plan=(int)q('SELECT id FROM '.$t('plans').' ORDER BY id LIMIT 1')->fetchColumn();
- $id=[];
+ $id=[];$passwords=[];
  foreach(['owner','a','b','no-plan'] as $n){
-   q('INSERT INTO '.$t('users').' (name,email,password_hash,role,status,plan_id) VALUES (?,?,?,?,?,?)',['QA '.$n,$n.'@example.invalid',hash_pass('qa-only-'.bin2hex(random_bytes(12))),$n==='owner'?'owner':'client','active',$n==='no-plan'?null:$plan]);$id[$n]=(int)db()->lastInsertId();
+   q('INSERT INTO '.$t('users').' (name,email,password_hash,role,status,plan_id) VALUES (?,?,?,?,?,?)',['QA '.$n,$n.'@example.invalid',hash_pass($passwords[$n]='qa-only-'.bin2hex(random_bytes(12))),$n==='owner'?'owner':'client','active',$n==='no-plan'?null:$plan]);$id[$n]=(int)db()->lastInsertId();
  }
  check(count($id)===4,'schema e contas isoladas');
  $data=[];
@@ -41,6 +41,21 @@ try{
    check(acc_device(['action'=>'poll','device_token'=>$token,'generation'=>$g,'snapshot'=>['policy'=>['mission'=>true,'computer'=>false],'jobs'=>[]]])['ok'],'poll '.$n);
  }
  [$da,$ta,$ga]=$data['a'];[$dbb,$tb,$gb]=$data['b'];
+ // Actual prepared queries and shared rate limiter for password enrollment.
+ $native=['action'=>'enroll_account','email'=>'a@example.invalid','password'=>$passwords['a'],
+     'device_name'=>'PC Escritorio','device_token'=>bin2hex(random_bytes(32)),'generation'=>bin2hex(random_bytes(16))];
+ $nativeId=acc_device($native)['device_id'];
+ check(acc_device($native)['device_id']===$nativeId,'installer login idempotente');
+ $second=array_merge($native,['device_name'=>'PC Casa','device_token'=>bin2hex(random_bytes(32)),'generation'=>bin2hex(random_bytes(16))]);
+ $secondId=acc_device($second)['device_id'];
+ check($secondId!==$nativeId&&acc_owned($id['a'],$secondId)['name']==='PC Casa','vários computadores nomeados da mesma conta');
+ rejected(fn()=>acc_device(array_merge($native,['email'=>'b@example.invalid','password'=>$passwords['b']])),'token do instalador não pode mudar de conta');
+ rejected(fn()=>acc_device(array_merge($native,['password'=>'wrong'])),'senha inválida recusada');
+ rejected(fn()=>acc_device(array_merge($native,['email'=>'owner@example.invalid','password'=>$passwords['owner']])),'administrador não vincula instalação cliente');
+ rejected(fn()=>acc_device(array_merge($native,['email'=>'no-plan@example.invalid','password'=>$passwords['no-plan']])),'conta sem plano não vincula instalação');
+ check(!acc_owned($id['a'],$nativeId)['active']&&!acc_owned($id['a'],$nativeId)['allow_computer'],'instalação não libera acesso remoto automaticamente');
+ rejected(fn()=>acc_owned($id['b'],$secondId),'computador por senha isolado do outro cliente');
+
  rejected(fn()=>acc_owned($id['b'],$da),'cliente B não acessa computador A');
  rejected(fn()=>acc_owned($id['owner'],$da),'admin não acessa computador A');
  $ja=bin2hex(random_bytes(16));$jb=bin2hex(random_bytes(16));

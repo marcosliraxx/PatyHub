@@ -30,7 +30,7 @@ function portal_session(): void {
     if(!isset($_SESSION['csrf']))$_SESSION['csrf']=bin2hex(random_bytes(32));
 }
 function e(mixed $v): string {return htmlspecialchars((string)$v,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');}
-function go(string $view='home'): never {header('Location: /?view='.rawurlencode($view),true,303);exit;}
+function go(string $view='home',int $device=0): never {header('Location: /?view='.rawurlencode($view).($view==='operation'&&$device>0?'&device='.$device:''),true,303);exit;}
 function notice(string $text): void {$_SESSION['notice']=$text;}
 function csrf(): string {return '<input type="hidden" name="csrf" value="'.e($_SESSION['csrf']).'">';}
 function check_post(): void {

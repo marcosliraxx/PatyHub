@@ -11,7 +11,23 @@ function acc_lock_user(int $id): array {
     $u=q('SELECT id,name,email,role,status,plan_id FROM ph_users WHERE id=? FOR UPDATE',[$id])->fetch();
     if(!$u||!entitlement($u))throw new DomainException('Conta sem acesso ativo à Central.');return $u;
 }
-function acc_identity(array $u): array {return ['name'=>(string)$u['name'],'email'=>(string)$u['email']];}
+// The photo stays private: only an authenticated, owned device response can
+// include the already normalized JPEG. No unauthenticated avatar URL or token
+// in the browser. Bad/missing/oversize images simply use an initials fallback.
+function acc_identity(array $u,array $p=[]): array {
+    $out=['name'=>(string)$u['name'],'email'=>(string)$u['email']];
+    if(($p['avatar_v']??null)===1&&function_exists('avatar_exists'))try{
+        if(avatar_exists((int)$u['id'])){
+            $path=avatar_path((int)$u['id']);$raw=@file_get_contents($path,false,null,0,131073);
+            if(is_string($raw)&&strlen($raw)<=131072&&str_starts_with($raw,"\xff\xd8\xff")&&str_ends_with($raw,"\xff\xd9")){
+                $digest=hash('sha256',$raw);$known=$p['avatar_etag']??null;
+                if(is_string($known)&&hash_equals($digest,$known))$out['avatar_same']=$digest;
+                else $out['avatar']='data:image/jpeg;base64,'.base64_encode($raw);
+            }
+        }
+    }catch(Throwable){} // No path or file diagnostic in the authenticated API.
+    return $out;
+}
 function acc_owned(int $uid,int $id,bool $lock=false): array {
     $d=q('SELECT id,user_id,name,generation,active,revoked,last_seen,allow_mission,allow_computer FROM ph_devices WHERE id=? AND user_id=?'.($lock?' FOR UPDATE':''),[$id,$uid])->fetch();
     if(!$d)throw new DomainException('Computador não encontrado.');return $d;
@@ -47,7 +63,7 @@ function acc_web_action(string $a,array $u): never {
     if($a==='device_cancel'){
         $rid=txt('job',32);if(!acc_id($rid))throw new DomainException('Tarefa inválida.');
         acc_tx(function()use($u,$id,$rid){acc_lock_user((int)$u['id']);acc_owned((int)$u['id'],$id,true);$row=q("UPDATE ph_device_jobs SET delivery='cancelled',message='Envio cancelado antes da entrega.' WHERE id=? AND device_id=? AND delivery='pending'",[$rid,$id]);if(!$row->rowCount())throw new DomainException('O envio já saiu da fila. Confira a situação na Central.');});
-        notice('Envio cancelado.');go('operation');
+        notice('Envio cancelado.');go('operation',$id);
     }
     if($a==='device_submit'){
         $kind=txt('kind',20);$obj=txt('objective',12000);$rid=txt('request_id',32);
@@ -62,7 +78,7 @@ function acc_web_action(string $a,array $u): never {
             if((int)q("SELECT COUNT(*) FROM ph_device_jobs WHERE device_id=? AND delivery IN ('pending','sent')",[$id])->fetchColumn()>=10)throw new DomainException('Fila de envio cheia.');
             q('INSERT INTO ph_device_jobs (id,device_id,generation,kind,objective,created) VALUES (?,?,?,?,?,?)',[$rid,$id,$d['generation'],$kind,$obj,time()]);
         });
-        notice('Tarefa enviada à Central. Acompanhe o retorno aqui.');go('operation');
+        notice('Tarefa enviada à Central. Acompanhe o retorno aqui.');go('operation',$id);
     }
     throw new DomainException('Operação inválida.');
 }
@@ -89,15 +105,56 @@ function acc_enroll(array $p): array {
         return ['ok'=>true,'device_id'=>$id,'account'=>$account];
     });
 }
+// Login during installation: the existing portal password verifies the same
+// active client account. The password is used only for authentication and
+// never written to the device table. Existing activation codes still work.
+function acc_enroll_password(array $p): array {
+    $email=$p['email']??null;$pw=$p['password']??null;
+    $token=$p['device_token']??null;$gen=$p['generation']??null;$name=$p['device_name']??null;
+    if(!is_string($email)||strlen($email)>254||!is_string($pw)||$pw===''||strlen($pw)>28000)
+        throw new DomainException('E-mail ou senha inválidos.');
+    $email=strtolower(trim($email));
+    if(!filter_var($email,FILTER_VALIDATE_EMAIL))throw new DomainException('E-mail ou senha inválidos.');
+    if(!acc_secret($token)||!acc_id($gen)||!is_string($name)||!preg_match('/^[^\p{Cc}]{1,80}$/uD',trim($name)))
+        throw new DomainException('Solicitação recusada.');
+    $name=trim($name);$hash=hash('sha256',$token);
+    // Share the portal's login buckets so the native route cannot expand
+    // the password guessing quota. Consume them before any password hash work.
+    throttle('login-ip','',40,900);throttle('login',$email,8,900);
+    return acc_tx(function()use($email,$pw,$name,$hash,$gen){
+        $u=q('SELECT id,name,email,role,status,plan_id,password_hash FROM ph_users WHERE email=? FOR UPDATE',[$email])->fetch();
+        // Do the same password-verification path for absent users; no
+        // account-status or plan disclosure until credentials are valid.
+        $stored=$u['password_hash']??'$2y$12$YyFSGc5CcJ7wqjEx5XgKx.EQH/PScsYp9ZYvH0yFNiZTm3u3nKC6W';
+        try{$valid=verify_pass($pw,$stored);}catch(ValueError){$valid=false;}
+        if(!$valid||!$u||$u['status']!=='active')throw new DomainException('E-mail ou senha inválidos.');
+        if(!entitlement($u))throw new DomainException('Conta sem acesso ativo à Central.');
+        $uid=(int)$u['id'];$account=acc_identity($u);
+        // The row lock on the authenticated user serializes quota checks.
+        // A lost HTTPS response may be retried with the exact same token;
+        // a different account cannot claim the existing credential.
+        $d=q('SELECT id,user_id,generation,name,revoked FROM ph_devices WHERE token_hash=?',[$hash])->fetch();
+        if($d){
+            if((int)$d['user_id']!==$uid||$d['revoked']||!hash_equals($d['generation'],$gen)||$d['name']!==$name)
+                throw new DomainException('Credencial já existente. Desconecte a instalação anterior.');
+            return ['ok'=>true,'device_id'=>(int)$d['id'],'account'=>$account];
+        }
+        if((int)q('SELECT COUNT(*) FROM ph_devices WHERE user_id=? AND revoked=0',[$uid])->fetchColumn()>=10)
+            throw new DomainException('Limite de computadores atingido.');
+        q('INSERT INTO ph_devices (user_id,name,token_hash,generation) VALUES (?,?,?,?)',[$uid,$name,$hash,$gen]);
+        return ['ok'=>true,'device_id'=>(int)db()->lastInsertId(),'account'=>$account];
+    });
+}
 function acc_device(array $p): array {
     $a=$p['action']??null;if($a==='enroll')return acc_enroll($p);
+    if($a==='enroll_account')return acc_enroll_password($p);
     $token=$p['device_token']??null;
     if(!acc_secret($token)||!in_array($a,['activate','disable','poll','ack'],true))throw new DomainException('Dispositivo não autorizado.');
     $hash=hash('sha256',$token);
     $hint=q('SELECT id,user_id FROM ph_devices WHERE token_hash=?',[$hash])->fetch();
     if(!$hint)throw new DomainException('Dispositivo não autorizado.');
     return acc_tx(function()use($p,$a,$hash,$hint){
-        $account=acc_identity(acc_lock_user((int)$hint['user_id']));
+        $account=acc_identity(acc_lock_user((int)$hint['user_id']),$p);
         $d=q('SELECT * FROM ph_devices WHERE id=? AND token_hash=? FOR UPDATE',[$hint['id'],$hash])->fetch();
         if(!$d||$d['revoked'])throw new DomainException('Dispositivo não autorizado.');
         $id=(int)$d['id'];$g=$p['generation']??null;
