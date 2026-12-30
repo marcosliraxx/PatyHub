@@ -1,3 +1,8 @@
+PATYHUB 4.0.2
+
+- Conta PatyHub, Login local e Desinstalar agora são páginas integradas à Central.
+- Diálogos mantêm o contexto com fundo translúcido; links sem sublinhado.
+
 PATYHUB 4.0.1
 
 - Central e conta conectada com identificação real; login local opcional.

@@ -30,15 +30,17 @@ class LaunchTests(unittest.TestCase):
         self.assertIn("if($resetProfile){",source)
         self.assertIn("@('patyhub.sqlite3','patyhub.sqlite3-wal','patyhub.sqlite3-shm','github-update.dpapi.json','github-update-status.json')",source)
         self.assertIn("Wait-PatyDesktopClosed",source)
-    def test_ui_modal_controls(self):
+    def test_ui_native_page_controls(self):
         root=Path(__file__).resolve().parents[1]/"web"
         app=(root/"app.js").read_text()
         remote=(root/"remote-settings.js").read_text()
         index=(root/"index.html").read_text()
         self.assertIn('id="accountChip"',index)
         self.assertIn('case "security-open":await window.PatyRemoteSettings.localSecurity()',app)
-        self.assertIn('case "uninstall-open":confirm(',app)
-        self.assertIn('modalOpen("Login local opcional"',remote)
+        self.assertIn('case "uninstall-open":window.PatyRemoteSettings.uninstall()',app)
+        self.assertIn('pageLayout(root,"Login local opcional"',remote)
+        self.assertIn('config.mount($("#content"),page)',app)
+        self.assertNotIn('modalOpen(',remote)
         self.assertIn('state?.account_verified',remote)
         self.assertIn('identity.email',remote)
 

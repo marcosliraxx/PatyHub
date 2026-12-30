@@ -28,7 +28,7 @@ const icons={
   sparkle:'<path d="m12 2 2.7 7.3L22 12l-7.3 2.7L12 22l-2.7-7.3L2 12l7.3-2.7L12 2Z"/>'
 };
 function ico(name){return '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">'+(icons[name]||icons.info)+'</svg>'}
-const VERSION = document.querySelector("meta[name=paty-version]")?.content||"4.0.1";
+const VERSION = document.querySelector("meta[name=paty-version]")?.content||"4.0.2";
 const TOKEN = $('meta[name="paty-token"]').content;
 let data={providers:[],catalogue:[],agents:[],missions:[],settings:{},platform:{},chats:[],assistant_profile:{}}, mission=null, page=window.PatyHubWorkspace.initial||"chat", missionId=null, missionTab="runs";
 const chatFollow=new Set(),deletedChats=new Set();
@@ -36,7 +36,7 @@ let chatId=null,chat=null,chatSelected=false,chatDrafts=new Map(),chatJobs=new M
 let dictationAllowed=false,speechAllowed=false,voiceSession=null,voiceSequence=0,dictationState="";
 let providerGrants=[],grantsLoaded=false,realtimeSession=null,realtimeSequence=0,computerConfig=null,modelFallbackConfig=null;
 let searchTerm="", missionFilter="", busy=false, online=false, lastRender="", modalSubmit=null, interval=null;
-const pages={chat:"Conversar",overview:"Visão geral",missions:"Missões",agents:"Agentes",providers:"Provedores",settings:"Permissões",autonomy:"Fila de trabalho",...Object.fromEntries(window.PatyHubWorkspace.quickLinks().map(x=>[x.id,x.title]))};
+const pages={chat:"Conversar",overview:"Visão geral",missions:"Missões",agents:"Agentes",providers:"Provedores",settings:"Permissões",autonomy:"Fila de trabalho","remote-open":"Conta PatyHub","security-open":"Login local opcional","uninstall-open":"Desinstalar",...Object.fromEntries(window.PatyHubWorkspace.quickLinks().map(x=>[x.id,x.title]))};
 const statusMap={
   rascunho:["Rascunho",""],planejando:["Planejando","active"],executando:["Executando","active"],sintetizando:["Sintetizando","active"],aplicando:["Aplicando","active"],
   pausada:["Pausada","paused"],cancelando:["Cancelando","pending"],cancelada:["Cancelada","bad"],interrompida:["Interrompida","pending"],aguardando_acoes:["Aguardando ações","pending"],
@@ -335,8 +335,11 @@ function render(force=false){
   renderNav();
   const workspace=window.PatyHubWorkspace;
   const autonomy=window.patyAutonomy;
-  if(page==="autonomy"&&autonomy){workspace.deactivate();autonomy.mount($("#content"));lastRender="autonomy";return;}
+  if(page==="autonomy"&&autonomy){window.PatyRemoteSettings?.deactivate();workspace.deactivate();autonomy.mount($("#content"));lastRender="autonomy";return;}
   autonomy?.deactivate();
+  const config=window.PatyRemoteSettings;
+  if(config?.isPage(page)){workspace.deactivate();config.mount($("#content"),page);lastRender="config:"+page;return;}
+  config?.deactivate();
   if(workspace.isPage(page)){workspace.mount($("#content"),page,{api,toast,navigate,icon:ico,confirm,modal:modalOpen,escape:esc,openMission});lastRender="workspace:"+page;return;}
   workspace.deactivate();
   let html=page==="chat"?chatPage():page==="missions"?missionList():page==="agents"?agentsPage():page==="providers"?providersPage():page==="settings"?settingsPage():page==="detail"?detailPage():overview();
@@ -1064,9 +1067,7 @@ async function handle(btn){
    case "agent-edit":{const a=findAgent(id);if(a)agentModal(a);break}
    case "agent-delete":{const a=findAgent(id);if(a)confirm("Excluir agente","Remover "+a.name+" da equipe de agentes configurados?",async()=>post("/api/agent/delete",{id:a.id},"Agente excluído."),"Excluir");break}
    case "remote-open":await window.PatyRemoteSettings.open();break;
-   case "uninstall-open":confirm("Desinstalar PatyHub","O desinstalador do Windows será aberto. Por padrão, conversas, chaves, projetos e dados serão mantidos. Na janela seguinte, podes escolher iniciar do zero apagando apenas o perfil local.",async()=>{
-       const result=await post("/api/system/uninstall",{confirmed:true});toast(result.message);
-     },"Abrir desinstalador");break;
+   case "uninstall-open":window.PatyRemoteSettings.uninstall();break;
    case "autonomy-open":navigate("autonomy");break;
    case "autonomy-new":window.patyAutonomy.focusTask();break;
    case "ollama-open":await showOllamaPreparation();break;

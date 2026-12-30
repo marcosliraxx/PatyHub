@@ -1,14 +1,32 @@
 "use strict";
 (() => {
   const id="patyRemoteSettingsButton";
+  let configRoot=null,configPage="";
+  const configPages=new Set(["remote-open","security-open","uninstall-open"]);
+  const configHeading=(title,subtitle)=>'<div class="section-heading"><div><h1>'+esc(title)+'</h1><p>'+esc(subtitle)+'</p></div></div>';
+  function pageLayout(root,title,subtitle,body){
+    root.innerHTML=configHeading(title,subtitle)+'<section class="panel config-panel">'+body+'</section>';
+  }
+  function mount(target,page){
+    if(configRoot?.parentNode===target&&configPage===page)return;
+    configRoot=document.createElement("section");configRoot.id="patyConfigPage";
+    configPage=page;target.replaceChildren(configRoot);
+    const root=configRoot;
+    if(page==="remote-open")renderHosted(root);
+    else if(page==="security-open")renderLocalSecurity(root);
+    else renderUninstall(root);
+  }
+  function deactivate(){configRoot=null;configPage=""}
   window.PatyRemoteSettings={
-    open:openHosted,
-    localSecurity:openLocalSecurity,
+    open:()=>navigate("remote-open"),
+    localSecurity:()=>navigate("security-open"),
+    uninstall:()=>navigate("uninstall-open"),
+    isPage:page=>configPages.has(page),mount,deactivate,
     panel:()=>'<div class="panel panel-gap"><h2>Conta PatyHub</h2><p class="small muted">Conecte este computador à tua conta e acesse tarefas e resultados pelo celular. Controle revogável, sem expor a Central na Internet.</p><br><button class="secondary" type="button" id="'+id+'">Conectar computador</button></div>'
   };
   document.addEventListener("click",e=>{
     if(e.target.closest("#"+id)){
-      e.preventDefault();openHosted();
+      e.preventDefault();navigate("remote-open");
     }
   });
   function renderAccountChip(state){
@@ -45,9 +63,9 @@
     }catch(e){}finally{brandBusy=false}
   }
   refreshBranding();setInterval(refreshBranding,30000);
-  async function openHosted(){
+  async function renderHosted(root){
     const accountUrl="https://patyhub.digital.log.br/?view=devices";
-    modalOpen("Conta PatyHub",
+    pageLayout(root,"Conta PatyHub","Conecte este computador à tua conta online.",
       '<div class="fieldgrid single"><p>Entre na tua conta PatyHub pelo portal, abra Computadores e gere um código de ativação. Conecte este computador uma vez e use a mesma conta pelo celular, sem pareamento adicional.</p>'+
       '<a class="secondary" href="'+accountUrl+'" target="_blank" rel="noopener noreferrer">Abrir minha conta · Computadores</a>'+
       '<label for="patyHostedMode">Tipo de conexão</label><select id="patyHostedMode"><option value="account">Conta PatyHub</option><option value="legacy">Servidor próprio (legado)</option></select>'+
@@ -59,14 +77,14 @@
       '<p class="small muted">O computador deve estar ligado e a Central em execução. O servidor recebe somente as tarefas remotas e seus resultados. Permissões locais continuam valendo. A tela, senhas, conversas anteriores e arquivos pessoais não são enviados automaticamente.</p>'+
       '<p class="small muted">A conta online e o login deste aplicativo são independentes. Tu pode deixar o aplicativo local sem senha e continuar com a conta online autenticada.</p>'+
       '<button class="secondary" type="button" data-action="security-open">Configurar login local opcional</button>'+
-      '<button type="button" class="secondary" id="patyLegacyMobile">Outra opção: conexão Tailscale</button></div>',null,"","CONEXÃO DA CONTA");
+      '<button type="button" class="secondary" id="patyLegacyMobile">Outra opção: conexão Tailscale</button></div>');
     const target=document.getElementById("patyHostedBody"),
       origin=document.getElementById("patyHostedOrigin"), key=document.getElementById("patyHostedSetup"),
       mode=document.getElementById("patyHostedMode"), name=document.getElementById("patyHostedName"),
       code=document.getElementById("patyHostedCode"), accountFields=document.getElementById("patyHostedAccount"),
       legacyFields=document.getElementById("patyHostedLegacy");
     if(!target)return;
-    document.getElementById("patyLegacyMobile").onclick=()=>openRemote();
+    document.getElementById("patyLegacyMobile").onclick=()=>renderRemote(root);
     let busy=false, current=null;
     function render(d, syncMode=true){
       if(!target.isConnected)return;target.replaceChildren();current=d;renderAccountChip(d);
@@ -113,41 +131,85 @@
     mode.onchange=()=>{key.value="";code.value="";if(current)render(current,false)};
     try{render(await api("/api/hosted-mobile/settings"))}catch(err){target.textContent=err.message}
   }
-  async function openLocalSecurity(){
-    // Same Central modal, same local authentication API; no account password.
-    const state=await api("/api/security/settings");
+  function addPageError(root,error){
+    root.querySelector(".form-error")?.remove();
+    const el=document.createElement("div");el.className="form-error";el.role="alert";el.textContent=error.message||String(error);
+    (root.querySelector(".config-panel")||root).append(el);
+  }
+  async function renderLocalSecurity(root){
+    pageLayout(root,"Login local opcional","Escolhe como abrir a Central neste computador.",'<p role="status">Consultando proteção local...</p>');
+    try{
+      const state=await api("/api/security/settings");
+      if(!root.isConnected)return;
+      showLocalSecurity(root,state);
+    }catch(error){if(root.isConnected)addPageError(root,error)}
+  }
+  function showLocalSecurity(root,state){
     const enabled=state.enabled===true, badge=enabled?"Login local ativo":"Aplicativo sem senha";
     const current=enabled?field("Senha atual","current_password","","password",'autocomplete="current-password" required'):"";
-    const body='<div class="wizard-step"><div class="wizard-step-head"><div><h3>Proteção deste computador</h3><small>'+badge+'</small></div></div>'+
-      '<p class="small muted">Escolhe se quer exigir um login ao abrir o aplicativo. A conta online usa a própria autenticação e continua independente.</p></div>'+
-      '<div class="fieldgrid single">'+current+
+    const body='<div class="config-status"><strong>'+badge+'</strong><p>Escolhe se quer exigir um login ao abrir o aplicativo. A conta online usa a própria autenticação e continua independente.</p></div>'+
+      '<form id="patyLocalForm"><div class="fieldgrid single">'+current+
       field("Nome de usuário local","username",state.username||"","text",'autocomplete="username" required maxlength="80" minlength="2"')+
       field("Nova senha local","new_password","","password",'autocomplete="new-password" required')+
       field("Repita a senha","confirm_password","","password",'autocomplete="new-password" required')+'</div>'+
-      (enabled?'<div class="buttonset mt18"><button class="secondary" type="button" id="patyLocalLogout">Sair da Central</button><button class="dangerbutton" type="button" id="patyLocalDisable">Desativar login local</button></div>':"")+
-      '<p class="small muted mt10">Não existe senha padrão. A senha local não será enviada ao portal.</p>';
-    modalOpen("Login local opcional",body,async fd=>{
-      const payload={action:enabled?"change":"setup",username:String(fd.get("username")||"").trim(),new_password:String(fd.get("new_password")||""),confirm_password:String(fd.get("confirm_password")||"")};
-      if(enabled)payload.current_password=String(fd.get("current_password")||"");
-      await post("/api/security/configure",payload,"Login local configurado.");
-    },enabled?"Salvar alteração":"Ativar login","SEGURANÇA LOCAL");
-    const disable=document.getElementById("patyLocalDisable"),logout=document.getElementById("patyLocalLogout");
-    if(disable)disable.onclick=()=>{
-      modalOpen("Desativar login local",'<p class="small muted">O aplicativo passará a abrir sem senha neste computador. A conta online continuará vinculada. Informe tua senha local para confirmar.</p>'+field("Senha atual","current_password","","password",'autocomplete="current-password" required'),async fd=>{
-        await post("/api/security/configure",{action:"disable",current_password:String(fd.get("current_password")||"")},"Login local desativado.");
-      },"Desativar login","SEGURANÇA LOCAL");
+      '<div class="buttonset"><button class="primary" type="submit">'+(enabled?"Salvar alteração":"Ativar login local")+'</button>'+
+      (enabled?'<button class="secondary" type="button" id="patyLocalLogout">Sair da Central</button><button class="dangerbutton" type="button" id="patyLocalDisable">Desativar login local</button>':"")+'</div></form>'+
+      '<p class="small muted mt10">Não existe senha padrão. A senha local não será enviada ao portal.</p><div id="patyLocalConfirm"></div>';
+    pageLayout(root,"Login local opcional","Controle a proteção da Central sem desvincular tua Conta PatyHub.",body);
+    const form=root.querySelector("#patyLocalForm"),confirmBox=root.querySelector("#patyLocalConfirm");
+    form.onsubmit=async e=>{
+      e.preventDefault();const submit=form.querySelector('button[type="submit"]');if(submit.disabled)return;submit.disabled=true;
+      try{
+        const fd=new FormData(form),payload={action:enabled?"change":"setup",username:String(fd.get("username")||"").trim(),new_password:String(fd.get("new_password")||""),confirm_password:String(fd.get("confirm_password")||"")};
+        if(enabled)payload.current_password=String(fd.get("current_password")||"");
+        await post("/api/security/configure",payload,"Login local configurado.");
+        if(root.isConnected)await renderLocalSecurity(root);
+      }catch(error){if(root.isConnected)addPageError(root,error)}
+      finally{submit.disabled=false;for(const input of form.querySelectorAll('input[type="password"]'))input.value=""}
     };
-    if(logout)logout.onclick=()=>confirm("Sair da Central","Encerrar somente a sessão local? A conta online e as tarefas não serão desconectadas.",async()=>{
-      await post("/api/security/logout",{});location.replace("/login");
-    },"Sair");
+    const disable=root.querySelector("#patyLocalDisable"),logout=root.querySelector("#patyLocalLogout");
+    if(disable)disable.onclick=()=>{
+      confirmBox.className="config-confirm";
+      confirmBox.innerHTML='<h3>Desativar login local</h3><p>O aplicativo passará a abrir sem senha neste computador. A conta online continuará vinculada. Informe tua senha local para confirmar.</p><form id="patyDisableForm">'+field("Senha atual","current_password","","password",'autocomplete="current-password" required')+'<div class="buttonset"><button class="dangerbutton" type="submit">Confirmar desativação</button><button class="secondary" type="button" id="patyCancelDisable">Voltar</button></div></form>';
+      const f=confirmBox.querySelector("form");
+      confirmBox.querySelector("#patyCancelDisable").onclick=()=>{confirmBox.replaceChildren();confirmBox.className=""};
+      f.onsubmit=async e=>{
+        e.preventDefault();const b=f.querySelector('button[type="submit"]');if(b.disabled)return;b.disabled=true;
+        try{await post("/api/security/configure",{action:"disable",current_password:String(new FormData(f).get("current_password")||"")},"Login local desativado.");if(root.isConnected)await renderLocalSecurity(root)}
+        catch(error){if(root.isConnected)addPageError(root,error)}
+        finally{b.disabled=false;const pw=f.querySelector('input[type="password"]');if(pw)pw.value=""}
+      };
+    };
+    if(logout)logout.onclick=()=>{
+      confirmBox.className="config-confirm";confirmBox.innerHTML='<h3>Sair da Central</h3><p>Encerrar somente a sessão local? A conta online e as tarefas não serão desconectadas.</p><div class="buttonset"><button class="primary" type="button" id="patyConfirmLogout">Sair</button><button class="secondary" type="button" id="patyCancelLogout">Voltar</button></div>';
+      confirmBox.querySelector("#patyCancelLogout").onclick=()=>{confirmBox.replaceChildren();confirmBox.className=""};
+      confirmBox.querySelector("#patyConfirmLogout").onclick=async e=>{const b=e.currentTarget;b.disabled=true;try{await post("/api/security/logout",{});location.replace("/login")}catch(error){if(root.isConnected)addPageError(root,error);b.disabled=false}};
+    };
   }
-  async function openRemote(){
-    modalOpen("Acesso pelo celular",
+  function renderUninstall(root){
+    pageLayout(root,"Desinstalar","Gerencie a instalação do PatyHub neste computador.",
+      '<div class="config-status"><strong>Remover o aplicativo do Windows</strong><p>Por padrão, conversas, chaves, projetos e dados serão mantidos. No desinstalador, podes escolher iniciar do zero apagando apenas o perfil local. Projetos, arquivos pessoais e backups serão preservados.</p></div>'+
+      '<button type="button" class="dangerbutton" id="patyUninstallPrepare">Desinstalar PatyHub</button><div id="patyUninstallConfirm" hidden></div>');
+    const button=root.querySelector("#patyUninstallPrepare"),area=root.querySelector("#patyUninstallConfirm");
+    button.onclick=()=>{
+      area.hidden=false;area.className="config-confirm";button.disabled=true;
+      area.innerHTML='<h3>Confirmar abertura do desinstalador</h3><p>O Windows abrirá o desinstalador registrado para tua instalação. Nenhuma remoção ocorre até confirmares na janela do Windows.</p><div class="buttonset"><button class="dangerbutton" type="button" id="patyUninstallExecute">Abrir desinstalador</button><button class="secondary" type="button" id="patyUninstallCancel">Cancelar</button></div>';
+      area.querySelector("#patyUninstallCancel").onclick=()=>{area.hidden=true;area.replaceChildren();button.disabled=false};
+      area.querySelector("#patyUninstallExecute").onclick=async e=>{
+        const b=e.currentTarget;if(b.disabled)return;b.disabled=true;
+        try{const result=await post("/api/system/uninstall",{confirmed:true});toast(result.message);if(root.isConnected){area.replaceChildren();area.textContent=result.message;button.disabled=false}}
+        catch(error){if(root.isConnected)addPageError(root,error);b.disabled=false}
+      };
+    };
+  }
+  async function renderRemote(root){
+    pageLayout(root,"Acesso pelo celular","Conexão privada alternativa via Tailscale.",
       '<div class="fieldgrid single"><p>O painel usa Tailscale Serve privado com HTTPS. Instale o Tailscale no computador e no celular e entre nos dois com a mesma conta. Depois, configure e pareie uma vez.</p>'+
       '<div class="buttonset"><a class="secondary" href="https://tailscale.com/download" target="_blank" rel="noreferrer noopener">Baixar Tailscale</a><a class="secondary" href="https://login.tailscale.com/admin/dns" target="_blank" rel="noreferrer noopener">Ativar HTTPS (DNS)</a></div>'+
       '<div id="patyRemoteBody" role="status">Conferindo conexão privada...</div>'+
       '<p class="small muted">Não abra portas do roteador, não use Funnel e não compartilhe o código. O computador e o PatyHub precisam estar em execução; imagens da área de trabalho não são transmitidas; você pode optar por ver prévias somente de páginas públicas do navegador isolado. O controle de missões respeita a autonomia configurada no próprio computador.</p>'+
-      '</div>',null,"","CONEXÃO PRIVADA");
+      '<button class="secondary" type="button" id="patyBackAccount">Voltar à Conta PatyHub</button></div>');
+    root.querySelector("#patyBackAccount").onclick=()=>renderHosted(root);
     const target=document.getElementById("patyRemoteBody");let busy=false;
     const element=(tag,text,cls)=>{const node=document.createElement(tag);if(text)node.textContent=text;if(cls)node.className=cls;return node};
     function render(state){

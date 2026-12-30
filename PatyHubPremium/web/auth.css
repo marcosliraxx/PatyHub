@@ -28,3 +28,5 @@ footer{text-align:center;margin:18px 0}
 @media(max-width:400px){.panel{padding:18px;background:#ffffff}body{padding:12px}.login-shell{margin-top:30px}header h1{font-size:19px}}
 
 img.mark{padding:0;width:44px;height:44px;object-fit:contain;background:transparent;border-radius:7px}
+
+a{text-decoration:none}a:focus-visible{outline:2px solid #007f98;outline-offset:3px}
