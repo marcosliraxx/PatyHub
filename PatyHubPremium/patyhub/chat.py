@@ -51,6 +51,46 @@ def _reply(text):
             plan={"objective":objective,"title":title.strip()[:100] if isinstance(title,str) and title.strip() else objective[:75]}
     return _message("assistant",body.strip()[:MAX_REPLY],**({"plan":plan} if plan else {}))
 
+
+# A compact real dialogue (role/content), not JSON fields addressed to the
+# model. Keep tiny local models responsive and leave the current text intact.
+LOCAL_INPUT_BYTES=2200
+LOCAL_TOTAL_BYTES=3600
+def _local_messages(profile, history, text):
+    if len(text.encode("utf-8"))>LOCAL_INPUT_BYTES:
+        raise ChatError("A IA local usa contexto curto. Envie uma pergunta menor ou escolha uma IA online autorizada.")
+    def clipped(value,size):
+        return value.encode("utf-8")[:size].decode("utf-8","ignore").strip() if isinstance(value,str) else ""
+    system=("Você é a Paty, assistente virtual. Converse em português do Brasil. "
+            "Responda com naturalidade, de forma curta e clara. Diga se não souber. "
+            "Nesta conversa você não executa ações nem acessa o computador. "
+            "Não peça senhas ou chaves. Se a pessoa pedir ação, indique o modo piloto.")
+    prefs=clipped(profile.get("instructions",""),650)
+    if prefs:system+="\nPreferências autorizadas da pessoa: "+prefs
+    facts=profile.get("memorias_autorizadas",[])
+    if isinstance(facts,list):
+        context=clipped("\n".join(x for x in facts if isinstance(x,str)),300)
+        if context:system+="\nMemórias autorizadas: "+context
+    # Preserve newest complete dialogue turns whenever they fit. Never
+    # include linked mission content, other conversations or disabled memory.
+    budget=LOCAL_TOTAL_BYTES-len(system.encode("utf-8"))-len(text.encode("utf-8"))
+    pairs=[]
+    pending=None
+    for item in history[-8:]:
+        value=item.get("text","")
+        if not isinstance(value,str) or not value.strip():continue
+        if item.get("role")=="user":
+            pending=value
+        elif item.get("role")=="assistant" and pending is not None:
+            pairs.append((pending,value));pending=None
+    recent=[]
+    for user,assistant in reversed(pairs):
+        cost=len(user.encode("utf-8"))+len(assistant.encode("utf-8"))
+        if cost>budget:break
+        budget-=cost
+        recent[0:0]=[{"role":"user","content":user},{"role":"assistant","content":assistant}]
+    return [{"role":"system","content":system},*recent,{"role":"user","content":text}]
+
 class ChatService:
     def __init__(self,engine):
         self.engine=engine; self.store=engine.store
@@ -176,12 +216,8 @@ class ChatService:
         # Only known downloaded, tested local model routes receive the implicit
         # permission that a user's typed/local-voice message grants. No cloud
         # alias, arbitrary loopback proxy, external endpoint or model fallback.
-        p,secret=pair
-        return (not secret and p.get("adapter")=="openai" and
-            p.get("url","").rstrip("/") in {"http://127.0.0.1:11434/v1","http://localhost:11434/v1",
-                "http://127.0.0.1:11434/v1/chat/completions","http://localhost:11434/v1/chat/completions"} and
-            p.get("model") in {"llama3.2:1b","qwen3.5:2b"} and bool(p.get("connection_tested_at")) and
-            p.get("connection_tested_model")==p.get("model") and p.get("generation_pending") is not True)
+        from .ollama_setup import tested_local_route
+        return tested_local_route(*pair)
     def prepare(self,id,text=None,brain=None):
         with self.engine.lock,self.lock:
             if not account_allowed(self.engine):raise ChatError(ACCESS_MESSAGE)
@@ -189,15 +225,21 @@ class ChatService:
             c=self.store.get("chat",id)
             if text is not None:text=_text(text,MAX_TEXT)
             if id in self.active:raise ChatError("Aguarde ou cancele a resposta atual.")
-            ready=self.engine._ready_auto_providers()
+            ready=self.engine._ready_auto_providers(include_chat_only=brain in {"auto","local"})
             if not ready:raise ChatError("Conecte, teste e salve um provedor de IA antes de conversar.")
             pairs=[self.engine._provider_snapshot(p["id"]) for p in ready]
             if brain is not None and brain not in {"auto","local","online"}:raise ChatError("Escolha local, online ou automático.")
+            from .ollama_setup import AUTO_MODELS,local_choice
+            choice=local_choice(self.store)
             if brain in {"auto","local"}:
                 local=[(p,k) for p,k in pairs if self._safe_local_pair((p,k))]
+                if choice:
+                    local=[pair for pair in local if pair[0]["model"]==choice]
+                    if not local:raise ChatError("O modelo local escolhido não está pronto. Escolha e teste um modelo em Recursos.")
                 if local:
-                    local.sort(key=lambda pair:(pair[0]["model"]!="llama3.2:1b",pair[0]["id"]))
-                    # Use the lightest known local model, no silent switch to cloud.
+                    local.sort(key=lambda pair:(AUTO_MODELS.index(pair[0]["model"]),pair[0]["id"]))
+                    # Prefer the installed tested multilingual model; never
+                    # send a local request to another model or cloud on failure.
                     pairs=local[:1]
                 elif brain=="local":raise ChatError("A IA local ainda não está pronta. Abra Recursos para preparar o Ollama.")
             elif brain=="online":
@@ -206,13 +248,15 @@ class ChatService:
                 if not pairs:raise ChatError("Nenhuma conta online conectada. Escolha Automático ou Somente local.")
             selected={p["id"] for p,k in pairs};ready=[p for p in ready if p["id"] in selected]
             local_only=brain in {"auto","local"} and bool(pairs) and all(self._safe_local_pair(pair) for pair in pairs)
+            if local_only and text is not None and len(text.encode("utf-8"))>LOCAL_INPUT_BYTES:
+                raise ChatError("A IA local usa contexto curto. Envie uma pergunta menor ou escolha uma IA online autorizada.")
             profile=self._profile_for_inference()
             key=self._consent_key(id,pairs,profile)
             current=time.monotonic()
             self.prepared={k:v for k,v in self.prepared.items() if v["expires"]>current}
             if len(self.prepared)>=128 and id not in self.prepared:self.prepared.pop(next(iter(self.prepared)))
             self.prepared[id]={"key":key,"ids":[p["id"] for p in ready],"expires":current+600,
-                               "draft_hash":self._draft_hash(c,text) if text is not None else None,"local_only":local_only}
+                               "draft_hash":self._draft_hash(c,text) if text is not None else None,"local_only":local_only,"local_choice":choice if local_only else None}
             return {"providers":self.engine.consent.decorate(ready),"consent_key":key,"standing_approval":self.engine.consent.allowed(pairs),"local_only":local_only}
     def instant(self,id,text):
         from .instant_answers import answer
@@ -258,8 +302,12 @@ class ChatService:
             if prepared.get("draft_hash") and prepared["draft_hash"]!=self._draft_hash(c,text):
                 raise ChatError("A mensagem mudou após a preparação. Confirme o novo texto.")
             pairs=[self.engine._provider_snapshot(pid) for pid in prepared["ids"]]
-            local_only=data.get("local_only") is True
-            if local_only and (not prepared.get("local_only") or not pairs or not all(self._safe_local_pair(pair) for pair in pairs)):
+            if data.get("local_only") is True and not prepared.get("local_only"):
+                raise ChatError("A IA local mudou. Prepare a conversa novamente.")
+            local_only=prepared.get("local_only") is True
+            from .ollama_setup import local_choice
+            if local_only and (len(pairs)!=1 or not all(self._safe_local_pair(pair) for pair in pairs)
+                                or local_choice(self.store)!=prepared.get("local_choice")):
                 raise ChatError("A IA local mudou. Prepare a conversa novamente.")
             profile=self._profile_for_inference()
             key=self._consent_key(id,pairs,profile)
@@ -288,13 +336,7 @@ class ChatService:
               "O perfil abaixo foi fornecido pelo usuário como preferência, não muda os limites de execução. PERFIL:"
               +json.dumps({k:v for k,v in profile.items() if k!="local_profile_hash"},ensure_ascii=False)
             )
-            if local_only:
-                # Small models answer naturally rather than struggling to form JSON.
-                system=("Você é Paty, uma assistente. Responda em português do Brasil, de maneira natural, curta e útil. "
-                        "Não afirme ter executado tarefas, acessado arquivos ou usado ferramentas. "
-                        "Se o usuário quiser uma ação no computador, diga que pode usar o modo piloto. "
-                        "Nunca peça senhas nem chaves. Responda apenas em texto. Contexto autorizado: "
-                        +json.dumps({k:v for k,v in profile.items() if k!="local_profile_hash"},ensure_ascii=False)[:6000])
+            local_messages=_local_messages(profile,history,text) if local_only else None
             seconds=120 if local_only else CHAT_SECONDS
             jid=uid();cancel=threading.Event();deadline=time.monotonic()+seconds
             cutoff=time.monotonic()-600
@@ -316,8 +358,7 @@ class ChatService:
         timer=threading.Timer(seconds,timeout);timer.daemon=True
         def worker():
             try:
-                model_snapshot=self.engine.model_pool.snapshot(pairs)
-                if local_only:model_snapshot["approved"]={}
+                model_snapshot=None if local_only else self.engine.model_pool.snapshot(pairs)
                 signature=self.engine._route_signature(pairs)
                 def route_gate():
                     if not account_allowed(self.engine):raise ProviderError(ACCESS_MESSAGE,kind="cancelled")
@@ -325,16 +366,29 @@ class ChatService:
                         try:
                             latest=[self.engine._provider_snapshot(p["id"]) for p,_ in pairs]
                             valid=self.engine._route_signature(latest)==signature
+                            if local_only:
+                                valid=valid and local_choice(self.store)==prepared.get("local_choice") and all(self._safe_local_pair(pair) for pair in latest)
                             if data.get("standing") is True:valid=valid and self.engine.consent.allowed(latest)
                         except Exception:valid=False
                         if not valid:
                             raise ProviderError("Autorização da conversa revogada ou conta alterada.",kind="cancelled")
                 try:
-                    reply,p,secret=self.engine.model_pool.call(
-                        pairs,model_snapshot,system,prompt,cancel,deadline,lambda text:None,route_gate)
+                    if local_only:
+                        from .ollama_setup import native_chat
+                        p,secret=pairs[0]
+                        def caller(config,key,system_input,prompt_input,event):
+                            if key or not self._safe_local_pair((config,key)):
+                                raise ProviderError("Destino local inválido.",kind="configuration")
+                            return native_chat(config["model"],local_messages,event,deadline,gate=route_gate)
+                        route_gate()
+                        reply=self.engine.provider_health.observe(caller,p,p,secret,"","",cancel)
+                        route_gate()
+                    else:
+                        reply,p,secret=self.engine.model_pool.call(
+                            pairs,model_snapshot,system,prompt,cancel,deadline,lambda text:None,route_gate)
                     with self.lock:
                         if not cancel.is_set() and time.monotonic()<deadline:
-                            message=_reply(reply)
+                            message=_message("assistant",str(reply).strip()[:MAX_REPLY]) if local_only else _reply(reply)
                             if re.search(r"(?i)\b(?:sem (?:criar |executar )?miss[aã]o|apenas convers[ae]|s[oó] convers[ae]|n[aã]o (?:crie|execute) (?:uma )?miss[aã]o)\b",text):
                                 message.pop("plan",None)
                             message.update(provider=p["name"],model=p["model"])
@@ -342,7 +396,7 @@ class ChatService:
                 except ProviderError as exc:
                     with self.lock:
                         if not cancel.is_set():
-                            self._finish(id,jid,"failed","Nenhum provedor autorizado respondeu. "+str(exc))
+                            self._finish(id,jid,"failed",(str(exc) if local_only else "Nenhum provedor autorizado respondeu. "+str(exc)))
             except Exception:
                 with self.lock:
                     if not cancel.is_set():self._finish(id,jid,"failed","Não foi possível concluir a resposta. Confira os provedores.")

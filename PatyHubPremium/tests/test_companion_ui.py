@@ -7,7 +7,7 @@ import shutil
 import types
 import unittest
 from unittest.mock import Mock, patch
-from patyhub.desktop_companion.compact import corner_bounds, CompanionWindow
+from patyhub.desktop_companion.compact import corner_bounds, CompanionWindow, widget_bounds, widget_appearance, widget_hue_matrix
 from patyhub import desktop_window
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -23,6 +23,39 @@ class CompanionTests(unittest.TestCase):
             self.assertGreaterEqual(x,-50);self.assertGreaterEqual(y,-20)
             self.assertLessEqual(x+w,250); self.assertLessEqual(y+h,130)
         with self.assertRaises(ValueError):corner_bounds((0,0,100,100),96,"bad")
+    def test_widget_bounds_appearance_atlas(self):
+        self.assertEqual(widget_bounds((0,0,1920,1040),96),(1788,880,120,148))
+        for dpi in (72,96,144,192,384):
+            for screen in ((-1920,-100,1920,1040),(0,0,120,80),(0,0,1,1)):
+                x,y,w,h=widget_bounds(screen,dpi)
+                self.assertGreaterEqual(x,screen[0]);self.assertGreaterEqual(y,screen[1])
+                self.assertLessEqual(x+w,screen[0]+screen[2]);self.assertLessEqual(y+h,screen[1]+screen[3])
+        self.assertEqual(widget_appearance('["humanoid","violet"]'),("humanoid","violet"))
+        for data in ('null','{}','["alien","teal"]','["orb","bad"]','["orb","teal",1]',None):
+            self.assertIsNone(widget_appearance(data))
+        identity=widget_hue_matrix("teal")
+        for i in range(3):
+            for j in range(3):self.assertAlmostEqual(identity[i][j],1.0 if i==j else 0.0)
+        # Native atlases have a fixed 8×6 grid of 128-pixel frames and
+        # explicit PNG alpha; no runtime download is needed.
+        for name in ("orb","humanoid"):
+            asset=(ROOT/"web"/"paty-widget"/(name+"-atlas.png")).read_bytes()
+            self.assertEqual(asset[:8],b"\x89PNG\r\n\x1a\n")
+            self.assertEqual(int.from_bytes(asset[16:20],"big"),1024)
+            self.assertEqual(int.from_bytes(asset[20:24],"big"),768)
+            self.assertIn(b"tRNS",asset)
+    def test_native_appearance_poll_is_bounded(self):
+        form=Mock(InvokeRequired=False)
+        c=CompanionWindow(types.SimpleNamespace(native=form),"icon.ico",lambda:True)
+        c.account_ready=True
+        task=types.SimpleNamespace(IsCompleted=False,IsFaulted=False,IsCanceled=False,Result='["humanoid","amber"]')
+        form.webview.CoreWebView2.ExecuteScriptAsync.return_value=task
+        self.assertFalse(c._appearance_tick(form))
+        self.assertIn("dataset.patyLook",form.webview.CoreWebView2.ExecuteScriptAsync.call_args.args[0])
+        self.assertFalse(c._appearance_tick(form))
+        task.IsCompleted=True
+        self.assertTrue(c._appearance_tick(form))
+        self.assertEqual((c.orb_look,c.orb_theme),("humanoid","amber"))
     def test_native_user_gesture(self):
         class Edge:
             def on_navigation_start(self,sender,args):self.original=args.Uri
@@ -49,8 +82,11 @@ class CompanionTests(unittest.TestCase):
         recovery.assert_called_once()
     def test_close_behavior_and_recovery(self):
         c=CompanionWindow(None,"icon.ico",lambda:True)
+        self.assertTrue(c.closing());self.assertTrue(c.exiting)
+        # A closed native form is disposed and not reused; a new one can dock.
+        c=CompanionWindow(None,"icon.ico",lambda:True)
         c.select=Mock()
-        self.assertTrue(c.closing());c.keep_orb=True;c.account_ready=True
+        c.keep_orb=True;c.account_ready=True
         self.assertFalse(c.closing());c.select.assert_called_once_with("dock",sync=True)
         c.mode="dock";c.recovery();self.assertFalse(c.keep_orb);c.select.assert_called_with("full",sync=False)
         c.exiting=True;self.assertTrue(c.closing())

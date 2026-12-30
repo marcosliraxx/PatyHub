@@ -360,6 +360,8 @@ class Handler(BaseHTTPRequestHandler):
             static.update({"/memory.html":("index.html","text/html; charset=utf-8"),
                 "/hub.js":("hub.js","text/javascript; charset=utf-8"),
                 "/avatar_stage.js":("avatar_stage.js","text/javascript; charset=utf-8"),
+                "/neural-orb.js":("neural-orb.js","text/javascript; charset=utf-8"),
+                "/neural-humanoid.js":("neural-humanoid.js","text/javascript; charset=utf-8"),
                 "/hub.css":("hub.css","text/css; charset=utf-8"),
                 "/manifest.json":("manifest.json","application/manifest+json")})
             if path in static:
@@ -477,12 +479,12 @@ class Handler(BaseHTTPRequestHandler):
                 value.update(e.autonomy.launch_workflow(d))
             elif path=="/api/autonomy/workflow/cancel":
                 value.update(e.autonomy.cancel_workflow(d))
-            elif path in {"/api/resources/start","/api/resources/cancel","/api/local-voice/transcribe","/api/local-voice/cancel","/api/vision/prepare","/api/vision/analyze","/api/vision/cancel"}:
+            elif path in {"/api/resources/start","/api/resources/cancel","/api/local-voice/transcribe","/api/local-voice/synthesize","/api/local-voice/cancel","/api/vision/prepare","/api/vision/analyze","/api/vision/cancel"}:
                 if not self._origin_guard(required=True):return
                 # Only the authenticated local shell has access to resource
                 # installation, microphone data and screen frames. No bridge.
                 operations={"/api/resources/start":e.resources.start,"/api/resources/cancel":e.resources.cancel,
-                    "/api/local-voice/transcribe":e.local_voice.transcribe,"/api/local-voice/cancel":e.local_voice.cancel,
+                    "/api/local-voice/transcribe":e.local_voice.transcribe,"/api/local-voice/synthesize":e.local_voice.synthesize,"/api/local-voice/cancel":e.local_voice.cancel,
                     "/api/vision/prepare":e.vision.prepare,"/api/vision/analyze":e.vision.analyze,"/api/vision/cancel":e.vision.cancel}
                 try:value.update(operations[path](d))
                 except ValueError as exc:raise EngineError(str(exc)) from None
@@ -492,7 +494,7 @@ class Handler(BaseHTTPRequestHandler):
                     with e.lock:
                         if e.closing:raise EngineError("A Central está encerrando.")
                         if e.resources.busy():raise EngineError("Já existe uma preparação em andamento.")
-                        value["job_id"]=e.ollama.start(d.get("approve"),d.get("approve_install"))
+                        value["job_id"]=e.ollama.start(d.get("approve"),d.get("approve_install"),d.get("model"))
                 except ValueError as exc:raise EngineError(str(exc)) from None
             elif path in {"/api/ollama/job","/api/ollama/cancel"}:
                 try:value.update(e.ollama.job_status(d["job_id"],cancel=path.endswith("/cancel")))

@@ -16,6 +16,8 @@ MAX_SECONDS=30
 SAMPLE_RATE=16000
 MAX_AUDIO=44+MAX_SECONDS*SAMPLE_RATE*2
 MAX_TEXT=12000
+MAX_SPEECH_TEXT=1200
+MAX_SPEECH_AUDIO=44+24000*180*2
 JOB=re.compile(r"[a-f0-9]{32}\Z")
 
 
@@ -55,10 +57,24 @@ def decode_audio(value):
     return data
 
 
+def validate_speech_wav(path):
+    """Check canonical bounded mono PCM16 at Kokoro's 24 kHz sample rate."""
+    try:
+        path=Path(path);length=path.stat().st_size
+        if not 4844<=length<=MAX_SPEECH_AUDIO:return False
+        with path.open('rb') as f:
+            header=f.read(44)
+            a=struct.unpack("<4sI4s4sIHHIIHH4sI",header)
+            if a!=(b'RIFF',length-8,b'WAVE',b'fmt ',16,1,1,24000,48000,2,16,b'data',length-44):return False
+            return any(any(block) for block in iter(lambda:f.read(65536),b''))
+    except (OSError,ValueError,struct.error):return False
+
+
 class LocalVoice:
-    def __init__(self,directory,runtime=None,process_factory=None):
+    def __init__(self,directory,runtime=None,process_factory=None,speech_runtime=None):
         self.directory=Path(directory)
         self._runtime=runtime
+        self._speech_runtime=speech_runtime
         self._factory=process_factory or subprocess.Popen
         self._lock=threading.RLock()
         self._active=None
@@ -73,10 +89,21 @@ class LocalVoice:
         except Exception:
             return None
 
+    def _prepared_speech_runtime(self):
+        if self._speech_runtime is not None:return self._speech_runtime(self.directory)
+        try:
+            from .resource_manager import local_speech_runtime
+            return local_speech_runtime(self.directory)
+        except Exception:return None
+
     def status(self):
         with self._lock:
             available=bool(not self._closed and self._prepared_runtime())
-            return {"ready":available,"active":self._active is not None,"language":"pt",
+            try:
+                from .resource_manager import local_speech_ready
+                speech=bool(not self._closed and (self._prepared_speech_runtime() if self._speech_runtime else local_speech_ready(self.directory)))
+            except Exception:speech=False
+            return {"ready":available,"speech_ready":speech,"speech_voice":"Dora (Kokoro, pt-BR)","active":self._active is not None,"language":"pt",
                     "max_seconds":MAX_SECONDS,"audio_external":False,
                     "message":"Transcrição local pronta." if available else
                     "Prepare o recurso Voz local (faster-whisper) em Recursos."}
@@ -128,7 +155,7 @@ class LocalVoice:
                     "SYSTEMDRIVE","ProgramFiles","ProgramFiles(x86)")
         env={name:os.environ[name] for name in safe_names if name in os.environ}
         env.update(HF_HUB_OFFLINE="1",TRANSFORMERS_OFFLINE="1",HF_DATASETS_OFFLINE="1",
-                   HF_HUB_DISABLE_TELEMETRY="1",HF_HUB_DISABLE_IMPLICIT_TOKEN="1",DO_NOT_TRACK="1",PYTHONNOUSERSITE="1",
+                   HF_HUB_DISABLE_TELEMETRY="1",HF_HUB_DISABLE_IMPLICIT_TOKEN="1",DO_NOT_TRACK="1",PYTHONNOUSERSITE="1",OMP_NUM_THREADS="2",ORT_LOG_SEVERITY_LEVEL="3",
                    PYTHONIOENCODING="utf-8",TOKENIZERS_PARALLELISM="false")
         return env
 
@@ -183,6 +210,52 @@ class LocalVoice:
             raise
         except (OSError,ValueError,subprocess.SubprocessError):
             raise LocalVoiceError("Não foi possível executar a transcrição local.") from None
+        finally:
+            with self._lock:
+                if self._active is active:self._active=None
+
+    def synthesize(self,data):
+        """Explicit local generation, with the same cancellation/ownership as STT."""
+        if not isinstance(data,dict) or set(data)!={"job_id","text","rate"}:
+            raise LocalVoiceError("Pedido de voz neural inválido.")
+        jid=_job_id(data["job_id"]);text=data["text"];rate=data["rate"]
+        if (not isinstance(text,str) or not text.strip() or len(text)>MAX_SPEECH_TEXT or
+                any(ord(c)<32 and c not in '\n\t\r' for c in text) or
+                type(rate) not in (int,float) or not .75<=rate<=1.5):
+            raise LocalVoiceError("Texto ou velocidade de voz inválidos.")
+        with self._lock:
+            if self._closed:raise LocalVoiceError("A Central está encerrando.")
+            if jid in self._cancelled and time.monotonic()-self._cancelled[jid]<180:
+                raise LocalVoiceError("Voz neural cancelada.")
+            if self._active:raise LocalVoiceError("Aguarde ou cancele o turno de voz atual.")
+            runtime=self._prepared_speech_runtime()
+            if not runtime:raise LocalVoiceError("Prepare a Voz neural brasileira (Dora) em Recursos.")
+            active={"id":jid,"cancel":threading.Event(),"process":None};self._active=active
+        try:
+            python,model,voices=map(Path,runtime)
+            worker=Path(__file__).resolve().with_name('local_speech_worker.py')
+            with tempfile.TemporaryDirectory(prefix='patyhub-speech-') as tmp:
+                inp=Path(tmp)/'input.json';out=Path(tmp)/'output.wav'
+                inp.write_text(json.dumps({'text':text,'rate':float(rate)},ensure_ascii=False),encoding='utf-8')
+                args=[str(python),'-I','-u',str(worker),str(model),str(voices),str(inp),str(out)]
+                with self._lock:
+                    if active['cancel'].is_set():raise LocalVoiceError("Voz neural cancelada.")
+                    process=self._factory(args,cwd=tmp,env=self._worker_env(),stdin=subprocess.DEVNULL,
+                        stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
+                    active['process']=process
+                try:process.communicate(timeout=120)
+                except subprocess.TimeoutExpired:
+                    active['cancel'].set();self._stop_worker(process)
+                    try:process.communicate(timeout=5)
+                    except subprocess.TimeoutExpired:process.kill();process.communicate()
+                    raise LocalVoiceError("A geração de voz excedeu o prazo.") from None
+                if active['cancel'].is_set():raise LocalVoiceError("Voz neural cancelada.")
+                if process.returncode!=0 or not validate_speech_wav(out):
+                    raise LocalVoiceError("Kokoro não conseguiu gerar a voz. Verifique o recurso em Recursos.")
+                return {'audio':base64.b64encode(out.read_bytes()).decode('ascii'),'mime':'audio/wav','local':True,'voice':'pf_dora'}
+        except LocalVoiceError:raise
+        except (OSError,ValueError,subprocess.SubprocessError):
+            raise LocalVoiceError("Não foi possível executar o motor de voz neural.") from None
         finally:
             with self._lock:
                 if self._active is active:self._active=None

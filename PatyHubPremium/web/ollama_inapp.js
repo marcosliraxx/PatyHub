@@ -76,6 +76,9 @@ async function showOllamaPreparation(){
     else if(available){
       html+='<p class="small muted">Ao clicar em Preparar, você autoriza iniciar o Ollama instalado, reutilizar modelo local disponível ou baixar somente <strong>'+esc(model)+'</strong> (cerca de '+esc(state.approx_gb||1.3)+' GB) se não houver modelo compatível. O download pode levar até 30 minutos. A Central testa a resposta local antes de registrar o provedor.</p><div class="buttonset">'+button("Preparar e testar","download","ollama-start","primary compact","",ollamaStarting)+button("Consultar novamente","refresh","ollama-open","secondary compact")+'</div>';
     }else html+='<div class="buttonset">'+button("Consultar novamente","refresh","ollama-open","secondary compact")+'</div>';
+    if(Array.isArray(state.compatible_models)&&state.compatible_models.length){
+      html+='<section class="drawer-section"><h3>Modelo da conversa</h3><label class="field"><span>Escolher um modelo instalado</span><select id="ollamaModelChoice"><option value="">Automático (recomendado)</option>'+state.compatible_models.map(m=>'<option value="'+esc(m.id)+'"'+(m.id===state.preferred_model?" selected":"")+'>'+esc(m.id)+'</option>').join("")+'</select></label><p class="small muted">Modelo atual: '+esc(state.selected_model||"Aguardando preparação")+'. O Qwen costuma lidar melhor com português.</p></section>';
+    } 
     ollamaSetView(html,epoch);
   }catch(e){
     ollamaSetView(note("Não foi possível consultar o Ollama: "+e.message,true)+button("Consultar novamente","refresh","ollama-open","secondary compact"),epoch);
@@ -83,10 +86,10 @@ async function showOllamaPreparation(){
 }
 async function startOllamaPreparation(){
   if(ollamaStarting||ollamaJobId)return;
-  const epoch=modalEpoch;ollamaStarting=true;
+  const epoch=modalEpoch;const model=$("#ollamaModelChoice")?.value||"";ollamaStarting=true;
   ollamaSetView(note("Iniciando preparação autorizada…"),epoch);
   try{
-    const result=await timedPost("/api/ollama/start",{approve:true,approve_install:ollamaAllowInstall},10000);
+    const result=await timedPost("/api/ollama/start",{approve:true,approve_install:ollamaAllowInstall,...(model?{model}: {})},10000);
     if(!result.job_id)throw Error("A Central não retornou um trabalho de preparação.");
     ollamaJobId=result.job_id;
     if(modal.open&&modalEpoch===epoch)ollamaPoll(ollamaJobId,epoch);

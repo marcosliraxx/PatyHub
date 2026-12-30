@@ -29,7 +29,7 @@ const icons={
   sparkle:'<path d="m12 2 2.7 7.3L22 12l-7.3 2.7L12 22l-2.7-7.3L2 12l7.3-2.7L12 2Z"/>'
 };
 function ico(name){return '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">'+(icons[name]||icons.info)+'</svg>'}
-const VERSION = document.querySelector("meta[name=paty-version]")?.content||"4.0.7";
+const VERSION = document.querySelector("meta[name=paty-version]")?.content||"4.0.8";
 const TOKEN = $('meta[name="paty-token"]').content;
 let data={providers:[],catalogue:[],agents:[],missions:[],settings:{},platform:{},chats:[],assistant_profile:{}}, mission=null, page=window.PatyHubWorkspace.initial||"chat", missionId=null, missionTab="runs";
 const chatFollow=new Set(),deletedChats=new Set();
@@ -582,7 +582,7 @@ function missionCard(message){
 }
 function chatMessage(m){
   const isUser=m.role==="user",role=isUser?"user":m.role==="assistant"?"assistant":"system";
-  return '<article data-entry="message-'+esc(m.id)+'" class="chat-message '+role+'"><div class="chat-avatar">'+(isUser?'<span>EU</span>':ico(role==="assistant"?"sparkle":"info"))+'</div><div class="chat-message-main"><div class="chat-message-meta"><strong>'+esc(isUser?"Você":role==="assistant"?assistantName():"Sistema")+'</strong><time>'+esc(fmt(m.time))+'</time></div><div class="chat-bubble">'+ (role==="assistant"?chatTextMarkup(m.text):esc(m.text??""))+(role==="assistant"?missionCard(m):"")+'</div>'+(role==="assistant"&&(m.provider||m.model||m.text)?'<div class="chat-message-tools">'+(m.text&&("speechSynthesis" in window)?ib("Ouvir resposta","speaker","chat-speak",idAttr(m.id)):"")+(m.provider||m.model?'<span class="small muted">'+esc([m.provider,m.model].filter(Boolean).join(" · "))+'</span>':"")+'</div>':"")+'</div></article>';
+  return '<article data-entry="message-'+esc(m.id)+'" class="chat-message '+role+'"><div class="chat-avatar">'+(isUser?'<span>EU</span>':ico(role==="assistant"?"sparkle":"info"))+'</div><div class="chat-message-main"><div class="chat-message-meta"><strong>'+esc(isUser?"Você":role==="assistant"?assistantName():"Sistema")+'</strong><time>'+esc(fmt(m.time))+'</time></div><div class="chat-bubble">'+ (role==="assistant"?chatTextMarkup(m.text):esc(m.text??""))+(role==="assistant"?missionCard(m):"")+'</div>'+(role==="assistant"&&(m.provider||m.model||m.text)?'<div class="chat-message-tools">'+(m.provider||m.model?'<span class="small muted">'+esc([m.provider,m.model].filter(Boolean).join(" · "))+'</span>':"")+'</div>':"")+'</div></article>';
 }
 const operatorStatuses={prepared:"Preparado",running:"Em execução",success:"Concluído",partial:"Parcial",failed:"Falhou",cancelled:"Cancelado",interrompida:"Interrompido",timeout:"Tempo encerrado"};
 async function copyOperatorDiagnostic(id){
@@ -694,7 +694,7 @@ function retryOperator(objective){
 }
 async function stopOperator(id){await timedPost("/api/operator/cancel",{id},10000);toast("Parada solicitada ao operador.");await refresh(true);}
 function chatWelcome(){
-  return '<div data-entry="welcome" class="chat-welcome"><div class="chat-orb">'+(window.PatyCompanion?.orb?.("hero")||ico("sparkle"))+'</div><span class="eyebrow">ESTOU AQUI PARA AJUDAR</span><h1>Oi, eu sou '+esc(assistantName())+'.</h1><p>Converse comigo ou peça uma ação no computador, por texto ou microfone. Eu escolho o caminho adequado ao pedido.</p><button type="button" class="chat-example" data-action="chat-example">'+ico("sparkle")+' Quero organizar meus projetos digitais '+ico("arrow")+'</button></div>';
+  return '<div data-entry="welcome" class="chat-welcome"><p>Fala comigo ou escreve uma mensagem.</p></div>';
 }
 function chatTimeline(messages,operators){
   const items=messages.map((m,i)=>({time:String(m.time||""),index:i,html:chatMessage(m)}));
@@ -724,21 +724,20 @@ function companionState(){
 function syncPresence(){window.PatyCompanion?.sync?.();if(typeof paintNeuralTelemetry==="function")paintNeuralTelemetry()}
 let brainMode="auto";try{const saved=localStorage.getItem("patyhub-brain-mode");if(["auto","local","online"].includes(saved))brainMode=saved}catch(e){}
 let bootstrapInfo={};
-let appearance={theme:"teal",voice:"",rate:1.0};try{const v=JSON.parse(localStorage.getItem("patyhub-appearance")||"{}");if(["teal","blue","violet","amber","rose"].includes(v.theme))appearance.theme=v.theme;if(typeof v.voice==="string")appearance.voice=v.voice.slice(0,200);if(Number.isFinite(v.rate)&&v.rate>=.75&&v.rate<=1.5)appearance.rate=v.rate;}catch(e){}
-function applyAppearance(){const shell=$("#shell");if(shell)shell.dataset.patyTheme=appearance.theme;}
+let appearance={theme:"teal",look:"orb",voice:"",rate:1.0};try{const v=JSON.parse(localStorage.getItem("patyhub-appearance")||"{}");if(["teal","blue","violet","amber","rose"].includes(v.theme))appearance.theme=v.theme;if(["orb","humanoid"].includes(v.look))appearance.look=v.look;if(typeof v.voice==="string")appearance.voice=v.voice.slice(0,200);if(Number.isFinite(v.rate)&&v.rate>=.75&&v.rate<=1.5)appearance.rate=v.rate;}catch(e){}
+function applyAppearance(){const shell=$("#shell");if(shell){shell.dataset.patyTheme=appearance.theme;shell.dataset.patyLook=appearance.look;}}
 function saveAppearance(){try{localStorage.setItem("patyhub-appearance",JSON.stringify(appearance))}catch(e){}applyAppearance();}
-window.PatyVoicePrefs={voice:()=>{const voices=window.speechSynthesis?.getVoices?.()||[];return voices.find(v=>v.localService===true&&/^pt(?:[-_]|$)/i.test(v.lang||"")&&v.name===appearance.voice)||voices.find(v=>v.localService===true&&/^pt(?:[-_]|$)/i.test(v.lang||""))||null;},rate:()=>appearance.rate};
+window.PatyVoicePrefs={rate:()=>appearance.rate};
 function appearancePanel(){
- const voices=(window.speechSynthesis?.getVoices?.()||[]).filter(v=>v.localService===true&&/^pt(?:[-_]|$)/i.test(v.lang||""));
- return '<section class="drawer-section"><h2>APARÊNCIA E VOZ</h2><div class="theme-picks" aria-label="Cor da Paty">'+[["teal","Turquesa"],["blue","Azul"],["violet","Violeta"],["amber","Âmbar"],["rose","Rosa"]].map(([k,t])=>'<button type="button" class="theme-pick theme-'+k+'" title="'+t+'" aria-label="'+t+'" aria-pressed="'+(appearance.theme===k)+'" data-action="paty-theme" data-theme="'+k+'"></button>').join("")+'</div><label class="field"><span>Voz portuguesa do Windows</span><select id="patyVoiceChoice"><option value="">Automática</option>'+voices.map(v=>'<option value="'+esc(v.name)+'"'+(v.name===appearance.voice?' selected':'')+'>'+esc(v.name)+'</option>').join("")+'</select></label><label class="field"><span>Velocidade da voz <strong id="voiceRateValue">'+appearance.rate.toFixed(2)+'×</strong></span><input type="range" id="patyVoiceRate" min="0.75" max="1.5" step="0.05" value="'+appearance.rate+'"></label><button type="button" class="secondary compact" data-action="voice-preview">Ouvir voz</button></section>';
+ return '<section class="drawer-section"><h2>APARÊNCIA E VOZ</h2><div class="drawer-choice-list look-picks">'+[["orb","Nuvem neural"],["humanoid","Humanoide holográfico"]].map(([k,t])=>'<button type="button" class="drawer-choice '+(appearance.look===k?"active":"")+'" data-action="paty-look" data-look="'+k+'" aria-pressed="'+(appearance.look===k)+'"><strong>'+t+'</strong></button>').join("")+'</div><div class="theme-picks" aria-label="Cor da Paty">'+[["teal","Turquesa"],["blue","Azul"],["violet","Violeta"],["amber","Âmbar"],["rose","Rosa"]].map(([k,t])=>'<button type="button" class="theme-pick theme-'+k+'" title="'+t+'" aria-label="'+t+'" aria-pressed="'+(appearance.theme===k)+'" data-action="paty-theme" data-theme="'+k+'"></button>').join("")+'</div><p class="small muted">Voz neural brasileira · Kokoro Dora (local)</p><label class="field"><span>Velocidade da voz <strong id="voiceRateValue">'+appearance.rate.toFixed(2)+'×</strong></span><input type="range" id="patyVoiceRate" min="0.75" max="1.5" step="0.05" value="'+appearance.rate+'"></label><button type="button" class="secondary compact" data-action="voice-preview">Ouvir voz</button></section>';
 }
 
 function getBrainMode(){return brainMode;}
 function controlPage(){
   const brains=[["auto","Automático","IA local primeiro; online só com autorização"],["local","Somente local","Usa modelos preparados no computador"],["online","Online","Usa as contas que tu conectou"]];
   const brain=brains.map(([v,label,desc])=>'<button type="button" class="drawer-choice '+(brainMode===v?'active':'')+'" data-action="brain-mode" data-mode="'+v+'" aria-pressed="'+(brainMode===v)+'"><strong>'+label+'</strong><small>'+desc+'</small></button>').join("");
-  const groups=[["Assistente", [["history","clock","Conversas"],["resources","download","Recursos"],["providers","providers","Provedores online"],["facts","layers","Memória"],["settings","shield","Permissões e piloto"],["remote-open","network","Celular e computadores"]]],["Trabalho",[["overview","dashboard","Visão geral"],["missions","missions","Missões"],["agents","team","Agentes"],["autonomy","activity","Fila de trabalho"],["goals","activity","Metas"],["watches","clock","Monitoramento"],["inbox","chat","Entrada"]]],["Arquivos e conhecimento",[["research","search","Pesquisa"],["spaces","folder","Espaços"],["files","file","Arquivos"],["storage","folder","Armazenamento"],["drafts","check","Aprovações"],["audit","shield","Auditoria"]]],["Conta",[["security-open","shield","Segurança local"],["uninstall-open","settings","Desinstalar"]]]];
-  return '<div class="drawer-settings"><section class="drawer-section"><h2>COMPANHEIRA</h2><p class="muted">Escolhe como a Paty conversa contigo.</p><div class="drawer-choice-list">'+brain+'</div><div class="local-bootstrap" role="status"><strong>IA local</strong><span id="bootstrapMessage">'+esc(bootstrapInfo.message||"Verificando o Ollama…")+'</span><button type="button" class="secondary compact" data-action="nav" data-page="resources">Preparar recursos</button><button type="button" class="secondary compact" data-action="bootstrap-toggle">'+(bootstrapInfo.enabled===false?"Ativar preparação automática":"Desativar preparação automática")+'</button></div><div class="drawer-tile-grid"><button type="button" class="drawer-tile" data-action="chat-profile">'+ico("user")+'<span>Personalizar Paty</span>'+ico("arrow")+'</button><button type="button" class="drawer-tile" data-action="companion-local-conversation">'+ico("mic")+'<span>Voz local contínua</span>'+ico("arrow")+'</button><button type="button" class="drawer-tile" data-action="companion-realtime">'+ico("speaker")+'<span>Ligação em tempo real</span>'+ico("arrow")+'</button></div></section>'+appearancePanel()+groups.map(([label,items])=>'<section class="drawer-section"><h2>'+label.toUpperCase()+'</h2><div class="drawer-tile-grid">'+items.filter(([id])=>Object.hasOwn(pages,id)).map(([id,icon,t])=>'<button type="button" class="drawer-tile" data-action="nav" data-page="'+id+'">'+ico(icon)+'<span>'+esc(t)+'</span>'+ico("arrow")+'</button>').join("")+'</div></section>').join("")+'</div>';
+  const groups=[["Assistente", [["history","clock","Conversas"],["resources","download","Recursos"],["providers","providers","Provedores de IA"],["facts","layers","Memória"],["settings","shield","Permissões e piloto"],["remote-open","network","Celular e computadores"]]],["Trabalho",[["overview","dashboard","Visão geral"],["missions","missions","Missões"],["agents","team","Agentes"],["autonomy","activity","Fila de trabalho"],["goals","activity","Metas"],["watches","clock","Monitoramento"],["inbox","chat","Entrada"]]],["Arquivos e conhecimento",[["research","search","Pesquisa"],["spaces","folder","Espaços"],["files","file","Arquivos"],["storage","folder","Armazenamento"],["drafts","check","Aprovações"],["audit","shield","Auditoria"]]],["Conta",[["security-open","shield","Segurança local"],["uninstall-open","settings","Desinstalar"]]]];
+  return '<div class="drawer-settings"><section class="drawer-section"><h2>COMPANHEIRA</h2><p class="muted">Escolhe como a Paty conversa contigo.</p><div class="drawer-choice-list">'+brain+'</div><div class="local-bootstrap" role="status"><strong>IA local</strong><span id="bootstrapMessage">'+esc(bootstrapInfo.message||"Verificando o Ollama…")+'</span><button type="button" class="secondary compact" data-action="nav" data-page="resources">Preparar recursos</button><button type="button" class="secondary compact" data-action="bootstrap-toggle">'+(bootstrapInfo.enabled===false?"Ativar preparação automática":"Desativar preparação automática")+'</button></div><div class="drawer-tile-grid"><button type="button" class="drawer-tile" data-action="chat-profile">'+ico("user")+'<span>Personalizar Paty</span>'+ico("arrow")+'</button><button type="button" class="drawer-tile" data-action="companion-local-conversation">'+ico("mic")+'<span>Conversa por voz neural</span>'+ico("arrow")+'</button><button type="button" class="drawer-tile" data-action="companion-realtime">'+ico("speaker")+'<span>Ligação em tempo real</span>'+ico("arrow")+'</button></div></section>'+appearancePanel()+groups.map(([label,items])=>'<section class="drawer-section"><h2>'+label.toUpperCase()+'</h2><div class="drawer-tile-grid">'+items.filter(([id])=>Object.hasOwn(pages,id)).map(([id,icon,t])=>'<button type="button" class="drawer-tile" data-action="nav" data-page="'+id+'">'+ico(icon)+'<span>'+esc(t)+'</span>'+ico("arrow")+'</button>').join("")+'</div></section>').join("")+'</div>';
 }
 function companionHead(){
   const companion=window.PatyCompanion,mode=companion?.mode?.()||"normal",presence=companionState();
@@ -773,7 +772,7 @@ function chatPage(){
   const messages=safeData(chat?.messages),running=chat?.status==="running"||(chatJobs.has(chatKey())&&chat?.status!=="success");
   const error=chatErrors.get(chatKey())||chat?.error||"";
   const microphone=Boolean(window.SpeechRecognition||window.webkitSpeechRecognition),voiceCapable=microphone&&("speechSynthesis" in window);
-  return '<div class="chat-layout">'+chatHistory()+'<section class="chat-board">'+companionHead()+'<div class="chat-log" id="chatLog" data-chat="'+esc(chatKey())+'" role="log" aria-live="polite" aria-label="Conversa">'+chatTimeline(messages,safeData(chat?.operators))+(running||chatPreparing?'<div data-entry="working" class="chat-working"><span class="spinner"></span><span>'+esc(chatPreparing?"Preparando a conversa…":assistantName()+" está pensando…")+'</span></div>':"")+(error?'<div data-entry="error" class="chat-error" role="alert">'+ico("alert")+'<span>'+esc(error)+'</span></div>':"")+'</div><div class="chat-compose-shell"><div class="chat-composer"><div id="voiceStatus" class="voice-status-slot">'+voiceStatusMarkup()+'</div><textarea id="chatInput" aria-label="Mensagem para a assistente" rows="2" maxlength="12000" placeholder="Converse ou peça uma ação aqui…"'+(voiceSession?" readonly":"")+'>'+esc(chatDraft())+'</textarea><div class="chat-compose-actions"><span class="small muted">Enter envia · Shift+Enter quebra linha</span><div class="buttonset">'+(microphone?'<button type="button" id="chatMic" class="iconbutton'+(chatRecognition?" recording":"")+'" title="'+(chatRecognition?"Parar ditado":"Ditar mensagem")+'" aria-label="'+(chatRecognition?"Parar ditado":"Ditar mensagem")+'" data-action="chat-dictate"'+(voiceSession?" disabled":"")+'>'+ico(chatRecognition?"stop":"mic")+'</button>':"")+ib("Ferramentas e configurações","layers","nav",'data-page="control"')+button("Ligar para a Paty","speaker","realtime-toggle","secondary compact")+(voiceCapable?'<button id="chatVoice" type="button" class="secondary compact voice-button'+(voiceSession?" recording":"")+'" aria-pressed="'+Boolean(voiceSession)+'" data-action="chat-voice">'+ico(voiceSession?"stop":"speaker")+esc(voiceSession?"Encerrar voz":"Voz por turnos")+'</button>':"")+(running?button("Parar resposta","stop","chat-cancel","secondary compact"):'<button id="chatSend" class="primary compact" type="button" data-action="chat-send"'+(voiceSession||!chatDraft().trim()||chatPreparing?' disabled':'')+'>'+ico("send")+'Enviar</button>')+'</div></div></div><p class="chat-privacy">'+ico("shield")+' Não inclua senhas ou dados confidenciais. A conversa usa os provedores de IA autorizados por você.'+(!microphone?" O ditado não está disponível neste navegador.":"")+'</p></div></section></div>';
+  return '<div class="chat-layout">'+chatHistory()+'<section class="chat-board">'+companionHead()+'<div class="chat-log" id="chatLog" data-chat="'+esc(chatKey())+'" role="log" aria-live="polite" aria-label="Conversa">'+chatTimeline(messages,safeData(chat?.operators))+(running||chatPreparing?'<div data-entry="working" class="chat-working"><span class="spinner"></span><span>'+esc(chatPreparing?"Preparando a conversa…":assistantName()+" está pensando…")+'</span></div>':"")+(error?'<div data-entry="error" class="chat-error" role="alert">'+ico("alert")+'<span>'+esc(error)+'</span></div>':"")+'</div><div class="chat-compose-shell"><div class="chat-composer"><div id="voiceStatus" class="voice-status-slot">'+voiceStatusMarkup()+'</div><textarea id="chatInput" aria-label="Mensagem para a assistente" rows="1" maxlength="12000" placeholder="Fala comigo…"'+(voiceSession?" readonly":"")+'>'+esc(chatDraft())+'</textarea><div class="chat-compose-actions"><span class="sr-only">Enter envia · Shift+Enter quebra linha</span><div class="buttonset">'+ib(window.PatyLocalVoice?.busy?.()?"Encerrar conversa":"Conversar por voz",window.PatyLocalVoice?.busy?.()?"stop":"mic","companion-local-conversation")+ib("Ferramentas e configurações","layers","nav",'data-page="control"')+(running?button("Parar resposta","stop","chat-cancel","secondary compact"):'<button id="chatSend" class="primary compact" type="button" data-action="chat-send"'+(voiceSession||!chatDraft().trim()||chatPreparing?' disabled':'')+' title="Enviar" aria-label="Enviar">'+ico("send")+'</button>')+'</div></div></div><p class="chat-privacy sr-only">'+ico("shield")+' Não envie senhas. A conversa usa apenas IA autorizada.'+'</p></div></section></div>';
 }
 async function openChat(id){
   if(deletedChats.has(String(id)))return;
@@ -995,14 +994,6 @@ async function realtimeStart(providerId,preview){
    v.timer=setTimeout(()=>{if(realtimeSession===v)realtimeStop("A ligação atingiu seu limite de duração.");},Math.min(900,Math.max(1,Number(setup.max_session_seconds)||900))*1000);
  }catch(e){if(realtimeSession===v){await realtimeStop(e?.name==="NotAllowedError"?"O microfone não foi autorizado.":"Não foi possível iniciar a ligação em tempo real.",true);throw Error("Ligação não iniciada. Confira microfone, rede e a conta OpenAI.");}}
 }
-function speakChat(id){
-  if(voiceSession||realtimeSession){toast("Encerre a conversa por voz antes de ouvir outra mensagem.");return;}const m=safeData(chat?.messages).find(x=>String(x.id)===String(id)&&x.role==="assistant");
-  if(!m?.text||!("speechSynthesis" in window))return;
-  if(chatSpeaking){window.speechSynthesis.cancel();chatSpeaking=false;syncPresence();return;}
-  const speak=()=>{const utterance=new SpeechSynthesisUtterance(chatNaturalText(m.text));utterance.lang="pt-BR";const voices=window.speechSynthesis.getVoices();const voice=voices.find(v=>v.localService&&String(v.lang).toLowerCase()==="pt-br");if(window.PatyVoicePrefs?.voice?.()||voice)utterance.voice=window.PatyVoicePrefs?.voice?.()||voice;utterance.rate=window.PatyVoicePrefs?.rate?.()||1;utterance.onend=utterance.onerror=()=>{chatSpeaking=false;syncPresence();};chatSpeaking=true;syncPresence();window.speechSynthesis.speak(utterance)};
-  if(!speechAllowed){modalOpen("Ouvir a resposta?",note("A leitura usa as vozes do navegador ou do sistema. Dependendo da voz, o fornecedor do navegador pode processar o texto. Nada é reproduzido automaticamente.",true),async()=>{speechAllowed=true;speak();},"Ouvir resposta","VOZ");return;}
-  speak();
-}
 
 function agentModal(a={}){
   modalOpen(a.id!=null?"Editar agente":"Novo agente",'<div class="fieldgrid">'+field("Nome do agente","name",a.name,"text","required maxlength=100",null,true)+area("Função / departamento","role",a.role,"required maxlength=4000 placeholder='Ex.: Desenvolvedor responsável por código, testes e correções'")+select("Provedor","provider_id",providerOptions(a.provider_id,true),"","Normalmente a Central escolhe o provedor. Altere somente se necessário.",true)+'</div>'+toggle("Agente habilitado","enabled",a.enabled!==false,"O gerente pode convocá-lo para executar missões."),
@@ -1122,19 +1113,17 @@ async function handle(btn){
    case "companion-dock":window.PatyCompanion?.activate("dock");break;
    case "companion-widget":window.PatyCompanion?.activate("widget");break;
    case "companion-full":navigate("control");break;
+   case "paty-look":if(["orb","humanoid"].includes(btn.dataset.look)){appearance.look=btn.dataset.look;saveAppearance();render(true)}break;
    case "paty-theme":if(["teal","blue","violet","amber","rose"].includes(btn.dataset.theme)){appearance.theme=btn.dataset.theme;saveAppearance();render(true)}break;
-   case "voice-preview":{const v=window.PatyVoicePrefs.voice();if(!v){toast("Nenhuma voz local em português foi localizada.",true);break;}window.speechSynthesis.cancel();const u=new SpeechSynthesisUtterance("Olá, aqui é a Paty. Estou pronta pra conversar contigo.");u.voice=v;u.lang=v.lang;u.rate=appearance.rate;window.speechSynthesis.speak(u);break;}
+   case "voice-preview":if(window.PatyLocalVoice?.preview)await window.PatyLocalVoice.preview();else navigate("resources");break;
    case "bootstrap-toggle":bootstrapInfo=await api("/api/ollama/bootstrap","POST",{enabled:bootstrapInfo.enabled===false});render(true);break;
    case "brain-mode":if(["auto","local","online"].includes(btn.dataset.mode)){brainMode=btn.dataset.mode;try{localStorage.setItem("patyhub-brain-mode",brainMode)}catch(e){}render(true)}break;
    case "companion-realtime":if(page!=="chat")navigate("chat");window.PatyLocalVoice?.stop?.();await realtimeToggle();break;
    case "companion-local-conversation":{
      if(page!=="chat")navigate("chat");
      if(window.PatyLocalVoice?.busy?.()){window.PatyLocalVoice.stop();break;}
-     const status=await api("/api/local-voice/status");
-     if(status.ready&&window.PatyLocalVoice?.startConversation){stopVoiceConversation();stopDictation();if(realtimeSession)realtimeStop();window.PatyLocalVoice.startConversation();}
-     else if(window.SpeechRecognition||window.webkitSpeechRecognition)toggleVoiceConversation();
-     else if(window.PatyLocalVoice?.startConversation)window.PatyLocalVoice.startConversation();
-     else navigate("resources");
+     stopVoiceConversation();stopDictation();if(realtimeSession)realtimeStop();
+     if(window.PatyLocalVoice?.startConversation)window.PatyLocalVoice.startConversation();else navigate("resources");
      break;
    }
    case "companion-expand":window.PatyCompanion?.activate("focus");break;
@@ -1157,8 +1146,8 @@ async function handle(btn){
    case "chat-send":if(!voiceSession)await submitChat();break;
    case "chat-cancel":await cancelChat();break;
    case "chat-profile":await profileModal();break;
-   case "chat-dictate":window.PatyLocalVoice?.stop?.();dictateChat();break;
-   case "chat-voice":window.PatyLocalVoice?.stop?.();toggleVoiceConversation();break;
+   case "chat-dictate":window.PatyLocalVoice?.startConversation?.();break;
+   case "chat-voice":window.PatyLocalVoice?.startConversation?.();break;
    case "realtime-toggle":window.PatyLocalVoice?.stop?.();await realtimeToggle();break;
    case "realtime-stop":await realtimeStop("Ligação encerrada.");break;
    case "realtime-audio":if(realtimeSession)await realtimePlay(realtimeSession);break;
@@ -1172,7 +1161,6 @@ async function handle(btn){
    case "operator-stop":await stopOperator(id);break;
    case "operator-diagnostic":await copyOperatorDiagnostic(id);break;
    case "operator-retry":{const o=safeData(chat?.operators).find(x=>String(x.id)===String(id));if(o?.scope?.mode==="computer"&&["partial","failed","timeout","interrompida","cancelled"].includes(o.status))retryOperator(o.objective);break;}
-   case "chat-speak":speakChat(id);break;
    case "chat-proposal":btn.disabled=true;try{await prepareChatMission(id)}finally{btn.disabled=false};break;
    case "chat-proposal-folder":await prepareChatMission(id,true);break;
    case "chat-example":setChatDraft("Me ajude a organizar meus projetos digitais. Podemos começar com três ideias práticas?");break;

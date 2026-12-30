@@ -1,3 +1,10 @@
+PATYHUB 4.0.8
+- Dois visuais animados, nuvem neural e humanoide holográfico, com cinco cores; ícone personalizado preservado.
+- Widget Windows transparente acompanha o visual, com PATY e X para ocultar; recuperação da janela antiga ao atualizar.
+- Conversa compacta, sem leitor do navegador. Voz neural local Kokoro Dora (PT-BR), preparada explicitamente na Central de Recursos.
+- Ollama usa conversa nativa com contexto menor e prefere Qwen compatível já instalado e validado; não baixa outro modelo automaticamente.
+- Requer homologação de voz, desempenho da IA e widget no hardware Windows.
+
 PATYHUB 4.0.7
 - Uma interface da Paty: configurações, recursos, histórico e ferramentas no painel lateral.
 - Ollama detectado e testado automaticamente após autorização da conta; modo local, automático ou online.

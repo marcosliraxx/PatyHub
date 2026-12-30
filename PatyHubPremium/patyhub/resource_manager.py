@@ -27,11 +27,21 @@ MODEL_REPO='Systran/faster-whisper-tiny'
 MODEL_REVISION='518d6e0b5a068b278f66842b17377f9523de5cd1'
 MODEL_SHA256='dcb76c6586fc06cbdac6dd21f14cfd129cc4cdd9dce19bf4ffa62e59cbe6e6d1'
 MODEL_FILES=('config.json','model.bin','tokenizer.json','vocabulary.txt')
+# Official published hashes: https://github.com/thewh1teagle/kokoro-onnx/releases/expanded_assets/model-files-v1.1
+# Kokoro and voices Apache-2.0; kokoro-onnx MIT; espeak/phonemizer GPL-3.0.
+KOKORO_SOURCE='https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.1/'
+KOKORO_FILES={
+ 'kokoro-v1.0.int8.onnx':('ae315a79b623f244700e4afb9246c46a26066782e049ba174bf3ba433970ee9c',114119327),
+ 'voices-v1.0.bin':('bca610b8308e8d99f32e6fe4197e7ec01679264efed0cac9140fe9c29f1fbf7d',28214398),
+}
+
 # Fixed reviewed primary releases. All transitive wheels are frozen into the
 # per-install lock from PyPI's SHA-256 metadata before any install executes.
 SPECS={
  'faster-whisper': {'title':'Transcrição offline', 'requires':['faster-whisper==1.2.1','ctranslate2==4.6.2','huggingface-hub==0.36.0'],
                     'disk':2*GIB,'ram':2*GIB,'approx_mb':800,'description':'Tiny multilíngue, CPU int8. Processa áudio explicitamente escolhido; nunca ativa o microfone.'},
+ 'kokoro': {'title':'Voz neural brasileira (Dora)', 'requires':['kokoro-onnx==0.7.0'],
+            'disk':2*GIB,'ram':2*GIB,'approx_mb':450,'description':'Voz feminina em português brasileiro com Kokoro INT8 (pf_dora), no próprio computador. Não envia textos nem gravações à nuvem.'},
  'vision': {'title':'Biblioteca de visão local', 'requires':['Pillow==12.2.0'], 'disk':256*1024**2,'ram':256*1024**2,'approx_mb':35,
             'description':'Decodificação e tratamento de imagens local. Não ativa captura de tela nem habilita controle remoto.'},
 }
@@ -44,6 +54,16 @@ class ResourceError(ValueError):pass
 
 class _NoRedirect(HTTPRedirectHandler):
     def redirect_request(self,*args,**kwargs):return None
+
+class _VoiceAssetRedirect(HTTPRedirectHandler):
+    # GitHub serves release assets from signed URLs on these official hosts.
+    # The request is anonymous, HTTPS only, and the exact payload is pinned.
+    def redirect_request(self,req,fp,code,msg,headers,newurl):
+        u=urlsplit(newurl)
+        if (u.scheme!='https' or u.hostname not in {'release-assets.githubusercontent.com','objects.githubusercontent.com'}
+                or u.username or u.password or u.port not in (None,443) or u.fragment):
+            raise ResourceError('Redirecionamento inesperado no modelo de voz.')
+        return super().redirect_request(req,fp,code,msg,headers,newurl)
 
 
 def _safe_chain(path, *, existing=True):
@@ -92,6 +112,11 @@ def _manifest(directory,id,*,full=False,allow_failed=False):
                 f=_safe_chain(slot/'model'/name)
                 if not f.is_file() or not f.stat().st_size:return None
                 if full and _digest(f)!=data['model_sha256'].get(name):return None
+        if id=='kokoro':
+            if data.get('model_sha256')!={name:digest for name,(digest,_) in KOKORO_FILES.items()}:return None
+            for name,(digest,size) in KOKORO_FILES.items():
+                f=_safe_chain(slot/'model'/name)
+                if not f.is_file() or f.stat().st_size!=size or (full and _digest(f)!=digest):return None
         return data
     except (ResourceError,OSError,ValueError,TypeError,KeyError):return None
 
@@ -101,6 +126,16 @@ def local_voice_runtime(directory):
     if not _manifest(directory,'faster-whisper',full=True):return None
     slot=_slot(directory,'faster-whisper')
     return _python(slot),slot/'model'
+
+
+def local_speech_runtime(directory):
+    """Only exact verified Kokoro artifact paths; never download at generation."""
+    if not _manifest(directory,'kokoro',full=True):return None
+    slot=_slot(directory,'kokoro')
+    return _python(slot),slot/'model'/'kokoro-v1.0.int8.onnx',slot/'model'/'voices-v1.0.bin'
+
+
+def local_speech_ready(directory):return bool(_manifest(directory,'kokoro'))
 
 
 def local_vision_runtime(directory):
@@ -182,12 +217,12 @@ class ResourceManager:
             blocked=not _compatible() or (hw['disk_free_bytes'] is not None and hw['disk_free_bytes']<s['disk']) or (hw['ram_bytes'] is not None and hw['ram_bytes']<s['ram'])
             failed=not manifest and bool(_manifest(self.directory,id,allow_failed=True))
             state='ready' if manifest else ('verification_failed' if failed else 'unsupported' if not _compatible() else 'insufficient_resources' if blocked else 'not_prepared')
-            try:host_version=importlib.metadata.version('faster-whisper' if id=='faster-whisper' else 'Pillow')
+            try:host_version=importlib.metadata.version({'faster-whisper':'faster-whisper','kokoro':'kokoro-onnx','vision':'Pillow'}[id])
             except (importlib.metadata.PackageNotFoundError,OSError,ValueError):host_version=None
             rows.append({'id':id,'title':s['title'],'state':state,'description':s['description'],'approx_mb':s['approx_mb'],
                          'can_install':not blocked,'installed':bool(manifest),'min_disk_bytes':s['disk'],'min_ram_bytes':s['ram'],
                          'verified_at':manifest.get('verified_at') if manifest else None,'requires':s['requires'],'host_dependency_version':host_version,
-                         'integration':'local_voice' if id=='faster-whisper' else 'dependency_only'})
+                         'integration':{'faster-whisper':'local_voice','kokoro':'neural_speech','vision':'dependency_only'}[id]})
         with self.lock:job=self._public()
         return {'hardware':hw,'resources':rows,'job':job}
 
@@ -303,6 +338,26 @@ class ResourceManager:
         if not total or h.hexdigest()!=digest:raise ResourceError('A integridade SHA-256 do pacote não confere.')
         return total
 
+    def _fetch_voice_asset(self,name,dest,job,deadline):
+        digest,size=KOKORO_FILES[name]
+        opener=build_opener(ProxyHandler({}),_VoiceAssetRedirect())
+        url=KOKORO_SOURCE+name
+        total=0;h=hashlib.sha256()
+        with opener.open(Request(url,headers={'User-Agent':'PatyHub-Resources/1'}),timeout=30) as response:
+            u=urlsplit(response.geturl())
+            if response.status!=200 or (response.geturl()!=url and (u.scheme!='https' or u.hostname not in {'release-assets.githubusercontent.com','objects.githubusercontent.com'} or u.username or u.password or u.port not in (None,443))):
+                raise ResourceError('Origem do modelo de voz não confirmada.')
+            with dest.open('xb') as f:
+                while True:
+                    self._check(job,deadline)
+                    block=response.read(128*1024)
+                    if not block:break
+                    total+=len(block)
+                    if total>size:raise ResourceError('Tamanho publicado do modelo de voz excedido.')
+                    h.update(block);f.write(block)
+                    self._update(job,progress=round(100*total/size))
+        if total!=size or h.hexdigest()!=digest:raise ResourceError('SHA-256 ou tamanho do modelo de voz não confere.')
+
     def _verify(self,id,slot,job,deadline):
         py=_python(slot)
         self._update(job,phase='verifying',message='Verificando funcionamento local com dados sintéticos.',progress=None)
@@ -311,6 +366,15 @@ class ResourceManager:
                   "m=WhisperModel(sys.argv[1],device='cpu',compute_type='int8',local_files_only=True); "
                   "s,info=m.transcribe(np.zeros(16000,dtype=np.float32),language='pt',beam_size=1,vad_filter=False); list(s)")
             self._proc([py,'-I','-c',code,slot/'model'],slot,job,deadline,offline=True)
+        elif id=='kokoro':
+            from .local_voice import validate_speech_wav
+            import tempfile
+            worker=Path(__file__).resolve().with_name('local_speech_worker.py')
+            with tempfile.TemporaryDirectory(prefix='verify-',dir=slot) as tmp:
+                root=Path(tmp);inp=root/'input.json';out=root/'output.wav'
+                inp.write_text(json.dumps({'text':'Olá, sou a Paty. Tudo bem?','rate':1.0}),encoding='utf-8')
+                self._proc([py,'-I','-u',worker,slot/'model'/'kokoro-v1.0.int8.onnx',slot/'model'/'voices-v1.0.bin',inp,out],slot,job,deadline,offline=True)
+                if not validate_speech_wav(out):raise ResourceError('Teste da voz neural não produziu áudio PCM válido.')
         else:
             self._proc([py,'-I','-c',"from PIL import Image; import io; src=Image.new('RGB',(16,16),'#ffffff'); buf=io.BytesIO(); src.save(buf,format='PNG'); buf.seek(0); assert Image.open(buf).resize((8,8)).size==(8,8)"],slot,job,deadline,offline=True)
 
@@ -379,6 +443,12 @@ class ResourceManager:
                 hashes={name:_digest(_safe_chain(slot/'model'/name)) for name in MODEL_FILES}
                 if hashes['model.bin']!=MODEL_SHA256:raise ResourceError('SHA-256 pública do modelo não confere; não foi carregado.')
                 manifest.update(model_revision=MODEL_REVISION,model_sha256=hashes)
+            if id=='kokoro':
+                model_dir=slot/'model';model_dir.mkdir()
+                for name in KOKORO_FILES:
+                    self._update(job,phase='model',message='Baixando e verificando voz neural brasileira: '+name,progress=0)
+                    self._fetch_voice_asset(name,model_dir/name,job,deadline)
+                manifest['model_sha256']={name:digest for name,(digest,_) in KOKORO_FILES.items()}
             self._verify(id,slot,job,deadline);self._check(job,deadline)
             # Keep lock, model and verified venv; downloaded wheels/cache aren't needed.
             shutil.rmtree(wheels);shutil.rmtree(slot/'hf-cache',ignore_errors=True)

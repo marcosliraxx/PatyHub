@@ -244,15 +244,50 @@ class OllamaInApp:
 
     def _run_auto(self,job):
         try:
+            existing=[]
             with self.engine.lock:
-                if not setup._untouched_seed(self.engine.store,self.engine):
-                    self._update(job,status="success",phase="done",message="Configuração de IA existente preservada.",progress=100)
-                    with self.lock:self._bootstrap.update(state="existing_provider",message="Configuração de IA existente preservada.")
-                    return
+                seed=setup._untouched_seed(self.engine.store,self.engine)
+                upgrade=setup.upgrade_source(self.engine.store,self.engine) if not seed else None
+                if not seed and not upgrade:
+                    choice=setup.local_choice(self.engine.store)
+                    existing=[p for p in self.engine.store.all("provider") if setup.exact_local_route(p)
+                              and not p.get("secret_enc") and not p.get("surrogate")
+                              and setup.tested_local_route(p,self.engine.store.secret(p))
+                              and (choice is None or p["model"]==choice)]
+                    existing.sort(key=lambda p:(setup.AUTO_MODELS.index(p["model"]),p["id"]))
+                    if not existing:
+                        self._update(job,status="success",phase="done",message="Configuração de IA existente preservada.",progress=100)
+                        with self.lock:self._bootstrap.update(state="existing_provider",message="Configuração de IA existente preservada.")
+                        return
             self._check(job,time.monotonic()+100)
             models=setup.installed_models()
-            if not setup.auto_candidates(models):raise setup.SetupError("Nenhum modelo leve local compatível foi encontrado. Prepare a IA local em um clique.")
-            pid,model=setup.auto_configure(self.engine.store,self.engine,models,job["cancel"])
+            if existing:
+                compatible={m["id"] for m in setup.auto_candidates(models)}
+                selected=next((p for p in existing if p["model"] in compatible),None)
+                if not selected:raise setup.SetupError("O modelo local salvo não está mais instalado. Escolha um modelo em Recursos.")
+                self._update(job,status="success",phase="done",message="Modelo local instalado e previamente testado.",progress=100,model=selected["model"])
+                with self.lock:self._bootstrap.update(state="ready",message=job["message"],model=selected["model"],provider_id=selected["id"])
+                return
+            if upgrade:
+                compatible={m["id"] for m in setup.auto_candidates(models)}
+                if setup.PREFERRED_MODEL not in compatible:
+                    if upgrade["model"] not in compatible:
+                        raise setup.SetupError("O modelo local existente não está mais instalado. Escolha um modelo em Recursos.")
+                    self._update(job,status="success",phase="done",message="Modelo local existente preservado; nenhum download necessário.",progress=100,model=upgrade["model"])
+                    with self.lock:self._bootstrap.update(state="ready",message=job["message"],model=upgrade["model"],provider_id=upgrade["id"])
+                    return
+                self._update(job,phase="testing",message="Testando Qwen instalado para uma conversa melhor em português.")
+                try:pid,model=setup.select_installed(self.engine.store,self.engine,models,setup.PREFERRED_MODEL,job["cancel"])
+                except Exception:
+                    self._check(job,time.monotonic()+100)
+                    if upgrade["model"] not in compatible:
+                        raise setup.SetupError("Qwen não confirmou o teste e o modelo anterior não está instalado.")
+                    self._update(job,status="success",phase="done",message="Qwen não confirmou o teste; modelo existente preservado.",progress=100,model=upgrade["model"])
+                    with self.lock:self._bootstrap.update(state="ready",message=job["message"],model=upgrade["model"],provider_id=upgrade["id"])
+                    return
+            else:
+                if not setup.auto_candidates(models):raise setup.SetupError("Nenhum modelo leve local compatível foi encontrado. Prepare a IA local em um clique.")
+                pid,model=setup.auto_configure(self.engine.store,self.engine,models,job["cancel"])
             self._check(job,time.monotonic()+100)
             self._update(job,status="success",phase="done",message="IA local verificada, pronta para conversar.",progress=100,model=model)
             with self.lock:self._bootstrap.update(state="ready",message="IA local verificada, pronta para conversar.",model=model,provider_id=pid)
@@ -277,12 +312,21 @@ class OllamaInApp:
                        not p.get("generation_pending") for p in self.engine.store.all("provider"))
         with self.lock:
             active=self.job["id"] if self.job and self.job["status"]=="running" else None
+        compatible=setup.auto_candidates(models)
+        preferred=setup.local_choice(self.engine.store)
+        ready=[p for p in self.engine.store.all("provider") if p.get("model") in ids and
+               setup.exact_local_route(p) and not p.get("secret_enc") and not p.get("surrogate") and
+               setup.tested_local_route(p,self.engine.store.secret(p))]
+        selected=preferred or next((m["id"] for m in compatible if any(p["model"]==m["id"] for p in ready)),None)
         return {"state":state,"installed":installed,"models":models[:50],"model":setup.MODEL,
+                "compatible_models":compatible,"selected_model":selected,"preferred_model":preferred,
                 "approx_gb":1.3,"configured":configured,"active_job_id":active,
                 "can_install":os.name=="nt","install_max_gb":4,"install_min_free_gb":8, "bootstrap":self.bootstrap_status()}
 
-    def start(self,approve=False,approve_install=False):
+    def start(self,approve=False,approve_install=False,model=None):
         if not account_allowed(self.engine):raise ValueError(ACCESS_MESSAGE)
+        if model is not None and (not isinstance(model,str) or model not in setup.AUTO_MODELS):
+            raise ValueError("Escolha um dos modelos locais leves compatíveis já instalados.")
         if approve is not True:
             raise ValueError("Autorize a preparação do Ollama local e, se necessário, o download de aproximadamente 1,3 GB.")
         with self.lock:
@@ -293,7 +337,7 @@ class OllamaInApp:
             jid=uuid.uuid4().hex
             job={"id":jid,"status":"running","phase":"checking","message":"Verificando o Ollama local.",
                  "progress":None,"model":None,"error":None,"cancel":threading.Event(),
-                 "approve_install":approve_install is True}
+                 "approve_install":approve_install is True,"selected_model":model}
             self.job=job
             threading.Thread(target=self._run,args=(job,),daemon=True,name="ollama-setup").start()
             return jid
@@ -317,6 +361,17 @@ class OllamaInApp:
         deadline=time.monotonic()+_MAX_JOB_SECONDS
         try:
             self._check(job,deadline)
+            if job.get("selected_model"):
+                model=job["selected_model"]
+                # A selection never installs or pulls an unavailable model.
+                try:models=setup.installed_models()
+                except Exception:raise setup.SetupError("Ollama local indisponível. Abra o Ollama e tente novamente.") from None
+                self._update(job,phase="testing",message=f"Validando {model} no próprio computador.",progress=None)
+                pid,model=setup.select_installed(self.engine.store,self.engine,models,model,job["cancel"],explicit=True)
+                self._check(job,deadline)
+                self._update(job,status="success",phase="done",message="Modelo escolhido e verificado no Ollama local.",progress=100,model=model)
+                with self.lock:self._bootstrap.update(state="ready",message=job["message"],model=model,provider_id=pid)
+                return
             try:
                 models=setup.installed_models()
             except Exception:

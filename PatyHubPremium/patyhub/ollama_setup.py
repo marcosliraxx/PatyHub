@@ -17,7 +17,16 @@ from urllib.request import Request, build_opener, ProxyHandler, HTTPRedirectHand
 
 BASE = "http://127.0.0.1:11434"
 MODEL = "llama3.2:1b"
-AUTO_MODELS = (MODEL, "qwen3.5:2b")
+PREFERRED_MODEL = "qwen3.5:2b"
+# Pick the better multilingual model when already installed. MODEL remains
+# the explicitly approved small download; upgrades never pull a new model.
+AUTO_MODELS = (PREFERRED_MODEL, MODEL)
+LOCAL_CONTEXT = 2048
+LOCAL_MAX_REPLY = 192
+LOCAL_KEEP_ALIVE = "90s"
+LOCAL_SETTINGS_KIND = "assistant_local_model"
+LOCAL_SETTINGS_ID = "chat-choice"
+
 AUTO_MAX_SIZE = 4 * 1024 ** 3
 SEED_URLS = {"http://localhost:11434/v1", BASE + "/v1"}
 OPT_OUT_FILE = "ollama-auto.disabled"
@@ -40,7 +49,7 @@ def _client():
 
 
 def _open(path, *, data=None, timeout=4):
-    if path not in {"/api/tags", "/api/version", "/api/pull"}:
+    if path not in {"/api/tags", "/api/version", "/api/pull", "/api/chat"}:
         raise SetupError("Endpoint inválido.")
     body = None if data is None else json.dumps(data).encode("utf-8")
     return _client().open(
@@ -87,6 +96,126 @@ def installed_models():
                 _text_model(row, name, "openai")):
             continue
         result.append({"id": name, "size": size})
+    return result
+
+
+
+def exact_local_route(provider, secret=""):
+    """Literal local endpoints only, known installed-model tags, no key."""
+    return (not secret and provider.get("adapter") == "openai"
+            and provider.get("url", "").rstrip("/") in {
+                BASE + "/v1", "http://localhost:11434/v1",
+                BASE + "/v1/chat/completions", "http://localhost:11434/v1/chat/completions"}
+            and provider.get("model") in AUTO_MODELS)
+
+
+def tested_local_route(provider, secret=""):
+    return (exact_local_route(provider, secret)
+            and bool(provider.get("connection_tested_at"))
+            and provider.get("connection_tested_model") == provider.get("model")
+            and provider.get("generation_pending") is not True)
+
+
+def local_choice(store):
+    from .store import StoreError
+    try:
+        model=store.get(LOCAL_SETTINGS_KIND,LOCAL_SETTINGS_ID).get("model")
+    except StoreError:
+        return None
+    return model if model in AUTO_MODELS else None
+
+
+def set_local_choice(store, model):
+    from .store import StoreError
+    if model not in AUTO_MODELS:
+        raise SetupError("Escolha um modelo local compatível e instalado.")
+    try:store.modify(LOCAL_SETTINGS_KIND,LOCAL_SETTINGS_ID,lambda r:r.update(model=model))
+    except StoreError:store.create(LOCAL_SETTINGS_KIND,{"id":LOCAL_SETTINGS_ID,"model":model})
+
+
+def native_chat(model, messages, cancel, deadline, *, test=False, gate=lambda:None):
+    """Bounded native Ollama conversation, only on the fixed IPv4 loopback.
+    
+    No compatibility proxy, token, external fallback, model pull, arbitrary
+    tool payload or cloud alias. Recheck the installed model immediately
+    before inference. Native /api/chat honors num_ctx and the documented
+    boolean thinking toggle for Qwen. See https://docs.ollama.com/api/chat .
+    """
+    from .providers import ProviderError
+    last_gate=0.0
+    def checked(force=True):
+        nonlocal last_gate
+        if cancel is not None and cancel.is_set():
+            raise ProviderError("Solicitação cancelada.",kind="cancelled")
+        stamp=time.monotonic()
+        if stamp >= deadline:
+            raise ProviderError("Tempo limite da IA local.",retryable=True,kind="timeout")
+        if force or stamp-last_gate>=0.25:
+            gate();last_gate=stamp
+    if os.getenv("PATY_EGRESS_SOCKET"):
+        raise ProviderError("Roteamento personalizado ativo; a conversa local não será enviada.",kind="configuration")
+    if model not in AUTO_MODELS or not isinstance(messages,list) or not messages or len(messages)>10 or any(
+        not isinstance(m,dict) or set(m)!={"role","content"} or m["role"] not in {"system","user","assistant"} or
+        not isinstance(m["content"],str) or not m["content"].strip() for m in messages
+    ) or messages[-1]["role"]!="user" or sum(len(m["content"].encode("utf-8")) for m in messages)>3800:
+        raise ProviderError("Contexto local inválido. Diminua o texto ou inicie outra conversa.")
+    checked()
+    try:available={row["id"] for row in auto_candidates(installed_models())}
+    except Exception:
+        checked()
+        raise ProviderError("Não foi possível verificar os modelos instalados no Ollama local.",kind="transport") from None
+    if model not in available:
+        raise ProviderError("O modelo local selecionado não está mais instalado ou não é compatível.",kind="configuration")
+    checked()
+    size=len(messages[-1]["content"].encode("utf-8"))
+    tokens=24 if test else (96 if size<=160 else LOCAL_MAX_REPLY)
+    body={"model":model,"messages":messages,"stream":True,"keep_alive":LOCAL_KEEP_ALIVE,
+          "options":{"num_ctx":LOCAL_CONTEXT,"num_predict":tokens,"temperature":0.2,"top_p":0.85,"repeat_penalty":1.1}}
+    if model==PREFERRED_MODEL:
+        # Only the exact known thinking-capable model receives this field.
+        body["think"]=False
+    import socket
+    from urllib.error import URLError,HTTPError
+    text=[];received=0;finished=False
+    try:
+        timeout=max(1,min(75,deadline-time.monotonic()))
+        with _open("/api/chat",data=body,timeout=timeout) as response:
+            while True:
+                checked(False)
+                line=response.readline(65537)
+                if not line:break
+                received+=len(line)
+                if len(line)>65536 or received>262144:
+                    raise ProviderError("Resposta local excedeu o limite.",kind="model_response")
+                try:row=json.loads(line)
+                except (ValueError,TypeError):
+                    raise ProviderError("Resposta local inválida.",kind="model_response") from None
+                if not isinstance(row,dict) or row.get("error") or row.get("model")!=model:
+                    raise ProviderError("Ollama não confirmou o modelo da resposta.",kind="model_response")
+                message=row.get("message",{})
+                if not isinstance(message,dict) or message.get("tool_calls"):
+                    raise ProviderError("O modelo retornou um formato não permitido.",kind="model_response")
+                content=message.get("content","")
+                if not isinstance(content,str):
+                    raise ProviderError("Resposta local inválida.",kind="model_response")
+                # Do not expose reasoning traces as the answer.
+                text.append(content)
+                checked(False)
+                if row.get("done") is True:
+                    finished=True;break
+    except HTTPError as e:
+        checked()
+        raise ProviderError(f"Ollama local não aceitou a solicitação (HTTP {e.code}).",kind="request") from None
+    except (TimeoutError,socket.timeout):
+        checked()
+        raise ProviderError("Tempo limite da IA local. Aguarde o modelo carregar ou feche outros programas.",kind="timeout") from None
+    except (URLError,OSError,SetupError):
+        checked()
+        raise ProviderError("Ollama local indisponível. Confira se está aberto.",kind="transport") from None
+    checked()
+    result="".join(text).strip()
+    if not finished or not result:
+        raise ProviderError("O modelo local não entregou uma resposta de texto. Tente novamente.",kind="model_response")
     return result
 
 
@@ -242,7 +371,7 @@ def set_auto_enabled(directory,enabled):
 
 def _untouched_seed(store,engine):
     """Avoid restoring a deleted provider or overwriting a user-edited record."""
-    if engine._ready_auto_providers():return None
+    if engine._ready_auto_providers(include_chat_only=True):return None
     seeds=[]
     for row in store.all("provider"):
         if (row.get("name")=="Ollama local" and row.get("adapter")=="openai"
@@ -253,6 +382,82 @@ def _untouched_seed(store,engine):
             and not store.secret(row)):
             seeds.append(row)
     return seeds[0] if len(seeds)==1 else None
+
+
+
+def upgrade_source(store,engine):
+    """Offer Qwen alongside the sole legacy Llama route, never replace it.
+    
+    The old version didn't record whether Llama came from bootstrap or user
+    setup. Do not infer authorship. Preserve it verbatim and keep the new
+    route scoped to conversation. If there is online or custom configured
+    inference, only an explicit model choice may register a new route.
+    """
+    if local_choice(store) is not None:
+        return None
+    ready=engine._ready_auto_providers(include_chat_only=True)
+    if len(ready)!=1 or ready[0].get("model")!=MODEL:
+        return None
+    p,secret=engine._provider_snapshot(ready[0]["id"])
+    return p if tested_local_route(p,secret) else None
+
+
+def select_installed(store,engine,models,model,cancel,*,explicit=False):
+    """Verify before adding a chat-scoped model. Never edit old providers."""
+    from .access_gate import account_allowed
+    def checked():
+        if not account_allowed(engine) or engine.closing or cancel.is_set():
+            raise SetupError("Preparação cancelada.")
+        if os.getenv("PATY_EGRESS_SOCKET"):
+            raise SetupError("Roteamento personalizado ativo; a IA local não será enviada.")
+        if not explicit and (not getattr(engine,"account_access_required",False) or not auto_enabled(store.directory)):
+            raise SetupError("Preparação automática desativada.")
+    checked()
+    if model not in {x["id"] for x in auto_candidates(models)}:
+        raise SetupError("Modelo local compatível não encontrado. Nenhum download foi iniciado.")
+    with engine.lock:
+        old=upgrade_source(store,engine) if not explicit else None
+        if not explicit and (model!=PREFERRED_MODEL or old is None):
+            raise SetupError("Configuração de IA existente preservada.")
+        existing=next((p for p in store.all("provider") if p.get("model")==model and
+                       tested_local_route(p,store.secret(p))),None)
+    if existing:
+        # An explicit selection still verifies the native endpoint against an
+        # installed model. Existing account/route is not modified.
+        from .providers import ProviderError
+        try:reply=native_chat(model,[{"role":"user","content":"Responda apenas: OK"}],cancel,
+                              time.monotonic()+80,test=True,gate=checked)
+        except ProviderError as exc:raise SetupError(str(exc)) from None
+        if reply.casefold().strip(" .!?\n")!="ok":
+            raise SetupError("O modelo local não confirmou o teste curto em português.")
+        with engine.lock,store.lock:
+            checked()
+            if store.get("provider",existing["id"])!=existing:
+                raise SetupError("A configuração local mudou durante o teste. Tente novamente.")
+            if explicit:set_local_choice(store,model)
+            return existing["id"],model
+    # New record with a distinct name (auto naming avoids colliding with a
+    # manually configured account). The existing Llama and other routes are
+    # not overwritten, revoked or deleted.
+    payload=dict(name="",url=BASE+"/v1",adapter="openai",catalogue_id="ollama",model=model,
+                 model_mode="manual",model_policy="free_first",timeout=75,max_tokens=4096,approve_test=True)
+    result=engine.provider_test(payload,cancel=cancel,deadline=time.monotonic()+80,local_native=True)
+    checked()
+    if result.get("model")!=model or not result.get("test_token"):
+        raise SetupError("Modelo local não respondeu ao teste.")
+    payload["test_token"]=result["test_token"]
+    if model not in {x["id"] for x in auto_candidates(installed_models())}:
+        raise SetupError("O modelo local mudou durante o teste.")
+    with engine.lock,store.lock:
+        checked()
+        if not explicit and upgrade_source(store,engine)!=old:
+            raise SetupError("A configuração de IA mudou durante o teste; não foi alterada.")
+        # Avoid duplicate creation if concurrently configured manually.
+        if any(p.get("model")==model and tested_local_route(p,store.secret(p)) for p in store.all("provider")):
+            raise SetupError("O modelo foi configurado durante o teste. Tente novamente.")
+        pid=engine.provider_save(payload,local_chat_only=True)
+        if explicit:set_local_choice(store,model)
+        return pid,model
 
 
 def auto_configure(store,engine,models,cancel):
@@ -277,9 +482,9 @@ def auto_configure(store,engine,models,cancel):
         checked();model=row["id"]
         # No credential, HTTP only to literal IPv4 loopback, manual fixed exact tag.
         payload=dict(id=seed["id"],name=seed["name"],url=BASE+"/v1",adapter="openai",catalogue_id="ollama",
-                     model=model,model_mode="manual",model_policy="free_first",timeout=60,max_tokens=4096,approve_test=True)
+                     model=model,model_mode="manual",model_policy="free_first",timeout=75,max_tokens=4096,approve_test=True)
         try:
-            result=engine.provider_test(payload,cancel=cancel,deadline=time.monotonic()+45)
+            result=engine.provider_test(payload,cancel=cancel,deadline=time.monotonic()+80,local_native=True)
         except Exception:
             checked();continue
         checked()

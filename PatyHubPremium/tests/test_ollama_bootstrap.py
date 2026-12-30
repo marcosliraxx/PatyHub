@@ -47,7 +47,7 @@ class BootstrapTests(unittest.TestCase):
             def do_POST(self):
                 data=json.loads(self.rfile.read(int(self.headers['Content-Length'])))
                 seen.append((self.path,self.headers.get('Authorization'),data))
-                if self.path=='/v1/chat/completions':self.respond({'choices':[{'message':{'content':'OK'},'finish_reason':'stop'}]})
+                if self.path=='/api/chat':self.respond({'model':data['model'],'message':{'content':'OK'},'done':True})
                 else:self.send_error(404)
         try:server=ThreadingHTTPServer(('127.0.0.1',11434),H)
         except OSError:self.skipTest('Standard local Ollama port occupied; do not touch existing service.')
@@ -59,12 +59,12 @@ class BootstrapTests(unittest.TestCase):
                 e.account_access=lambda:True
                 e.ollama.auto_prepare();state=self.wait(e)
                 self.assertEqual(state['state'],'ready',state)
-                self.assertEqual(state['model'],'llama3.2:1b')
-                p=e.store.get('provider',state['provider_id']);self.assertEqual(p['url'],'http://127.0.0.1:11434/v1');self.assertEqual(p['connection_tested_model'],'llama3.2:1b')
+                self.assertEqual(state['model'],'qwen3.5:2b')
+                p=e.store.get('provider',state['provider_id']);self.assertEqual(p['url'],'http://127.0.0.1:11434/v1');self.assertEqual(p['connection_tested_model'],'qwen3.5:2b')
                 self.assertEqual(len(e.store.all('provider')),5)
                 self.assertTrue(all(auth is None for _,auth,_ in seen))
                 posts=[(path,data) for path,_,data in seen if data is not None]
-                self.assertEqual(len(posts),1,seen);self.assertEqual(posts[0][0],'/v1/chat/completions');self.assertEqual(posts[0][1]['model'],'llama3.2:1b')
+                self.assertEqual(len(posts),1,seen);self.assertEqual(posts[0][0],'/api/chat');self.assertEqual(posts[0][1]['model'],'qwen3.5:2b');self.assertFalse(posts[0][1]['think']);self.assertEqual(posts[0][1]['options']['num_predict'],24)
                 before=len(seen);e.ollama.auto_prepare();self.assertEqual(len(seen),before)
         finally:server.shutdown();server.server_close();t.join(timeout=2)
 

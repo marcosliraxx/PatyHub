@@ -35,22 +35,24 @@ class ResourceHTTPTests(unittest.TestCase):
     def test_new_features_require_verified_account_and_csrf(self):
         for path in ("/api/assistant/telemetry","/api/resources/status","/api/vision/routes","/api/local-voice/status","/resource-center.js","/local-voice.js","/vision.js"):
             status,body=self.req(path);self.assertEqual(status,403,path);self.assertTrue(body["account_required"])
-        for p in ("/api/resources/start","/api/resources/cancel","/api/local-voice/transcribe","/api/local-voice/cancel","/api/vision/prepare","/api/vision/analyze","/api/vision/cancel"):
+        for p in ("/api/resources/start","/api/resources/cancel","/api/local-voice/transcribe","/api/local-voice/synthesize","/api/local-voice/cancel","/api/vision/prepare","/api/vision/analyze","/api/vision/cancel"):
             self.assertEqual(self.req(p,{})[0],403,p)
         self.valid=True
         for p in ("/api/assistant/telemetry","/api/resources/status","/api/vision/routes","/api/local-voice/status"):
             self.assertEqual(self.req(p,token=False)[0],403,p)
-        for p in ("/api/resources/start","/api/resources/cancel","/api/local-voice/transcribe","/api/local-voice/cancel","/api/vision/prepare","/api/vision/analyze","/api/vision/cancel"):
+        for p in ("/api/resources/start","/api/resources/cancel","/api/local-voice/transcribe","/api/local-voice/synthesize","/api/local-voice/cancel","/api/vision/prepare","/api/vision/analyze","/api/vision/cancel"):
             self.assertEqual(self.req(p,{},origin=False)[0],403,p)
     def test_authenticated_ui_and_status_no_implicit_install(self):
         self.valid=True
         with patch.object(self.engine.ollama,"status",return_value={"state":"not_installed","can_install":True,"installed":False}):
             status,d=self.req("/api/resources/status")
-            self.assertEqual(status,200);self.assertEqual({x["id"] for x in d["resources"]},{"ollama","faster-whisper","vision"})
+            self.assertEqual(status,200);self.assertEqual({x["id"] for x in d["resources"]},{"ollama","faster-whisper","vision","kokoro"})
             self.assertIn("cpu",d["hardware"]);self.assertIsNone(d["job"])
             self.assertEqual(self.req("/api/resources/start",{"id":"vision","approve":False})[0],400)
         status,metrics=self.req("/api/assistant/telemetry");self.assertEqual(status,200);self.assertIn("ram_bytes",metrics);self.assertIn("cpu_percent",metrics)
-        self.assertEqual(self.req("/api/local-voice/status")[0],200)
+        status,voice=self.req("/api/local-voice/status");self.assertEqual(status,200);self.assertFalse(voice["speech_ready"])
+        self.assertEqual(self.req("/api/local-voice/synthesize",{"job_id":"a"*32,"text":"Oi","rate":1})[0],400)
+        self.assertEqual(self.req("/api/resources/start",{"id":"kokoro","approve":False})[0],400)
         self.assertEqual(self.req("/api/vision/routes")[0],200)
         status,s=self.req("/")
         self.assertEqual(status,200);self.assertIn('/resource-center.js',s);self.assertIn('/vision.js',s);self.assertIn('/local-voice.js',s)

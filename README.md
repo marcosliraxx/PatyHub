@@ -22,3 +22,7 @@ Conversas, missões, agentes, provedores, memória, metas, monitoramento, pesqui
 
 ## Validação
 Na pasta PatyHubPremium, execute python app.py --check --no-browser e python -m unittest discover -s tests. A validação no computador Windows e no celular real continua necessária; serviços externos, VM corporativa e pagamentos reais não são provisionados pela instalação local.
+
+
+### Referências visuais e licenças
+A nuvem neural e o humanoide (incluindo os quadros do atalho flutuante) são adaptações do projeto [OpenUltron](https://github.com/codeWithNitish01/OpenUltron), revisão `b17508f0b3a995313b14b2f9684f09e6c69dfcac`, Apache-2.0, com avisos preservados nos arquivos `web/neural-orb.js` e `web/neural-humanoid.js`. A Paty adapta as cores, os estados reais e a apresentação, com renderização local e sem dependências de CDN. A cabeça tridimensional é derivada de *Infinite 3D Head Scan*, de Lee Perry-Smith / Infinite Realities, CC BY 3.0, distribuída com three.js r170 (MIT); foi remodelada por OpenUltron e empacotada localmente. Licenças e créditos completos nos arquivos de renderização. O projeto não é afiliado a OpenUltron ou aos autores de OpenJarvis.

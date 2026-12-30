@@ -24,7 +24,10 @@ class AssistantReadyTest(unittest.TestCase):
    def do_POST(self):
     d=json.loads(self.rfile.read(int(self.headers["Content-Length"])))
     seen.append((self.path,self.headers.get("Authorization"),d))
-    self.reply({"choices":[{"message":{"content":"Olá! Estou pronta para conversar em português."},"finish_reason":"stop"}]})
+    if self.path=="/api/chat":
+     content="OK" if d["options"]["num_predict"]==24 else "Olá! Estou pronta para conversar em português."
+     self.reply({"model":d["model"],"message":{"content":content},"done":True})
+    else:self.send_error(404)
   try:g=ThreadingHTTPServer(("127.0.0.1",11434),H)
   except OSError:self.skipTest("Ollama port already in use")
   threading.Thread(target=g.serve_forever,daemon=True).start()
@@ -63,6 +66,12 @@ class AssistantReadyTest(unittest.TestCase):
      self.assertIn("português",result["message"]["text"]);self.assertEqual(result["message"]["model"],"llama3.2:1b")
      self.assertTrue(all(auth is None for _,auth,_ in seen))
      self.assertTrue(all(d.get("model","llama3.2:1b")=="llama3.2:1b" for _,_,d in seen))
+     post=next(d for path,_,d in reversed(seen) if path=="/api/chat")
+     self.assertEqual(post["messages"][-1],{"role":"user","content":"Olá Paty"})
+     self.assertEqual(post["messages"][0]["role"],"system")
+     self.assertNotIn("think",post)
+     self.assertEqual(post["options"]["num_ctx"],2048)
+     self.assertLessEqual(post["options"]["num_predict"],192)
      req("/api/chat/prepare",{"id":cid,"text":"Oi","brain":"online"},code=400)
      valid=False;req("/api/chat/instant",{"id":cid,"text":"que horas são?"},code=403)
     finally:s.shutdown();s.server_close();e.shutdown()

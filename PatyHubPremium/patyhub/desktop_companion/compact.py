@@ -7,9 +7,64 @@ The existing compact and dock presentation modes remain available.
 """
 from __future__ import annotations
 
+import json
+import math
+from pathlib import Path
 import time
 
 COMPACT_SIZES={"dock":(164,172),"widget":(388,590)}
+WIDGET_ATLAS_SIZE=128
+WIDGET_ATLAS_COLUMNS=8
+WIDGET_ATLAS_FRAMES=48
+WIDGET_PALETTE={"teal":(55,225,216),"blue":(88,161,255),"violet":(187,128,255),
+                "amber":(255,203,106),"rose":(255,124,178)}
+# Only fixed presentation fields cross from the genuine local renderer;
+# no text, conversation, credentials, camera or other data are read.
+WIDGET_APPEARANCE_SCRIPT="""(()=>{const s=document.querySelector('#shell:not([hidden])');
+return s?[s.dataset.patyLook||'orb',s.dataset.patyTheme||'teal']:null;})()"""
+
+
+def widget_appearance(value):
+    """Decode WebView2's bounded JSON palette and model receipt."""
+    try:
+        if not isinstance(value,str) or len(value)>64:return None
+        data=json.loads(value)
+        if (isinstance(data,list) and len(data)==2 and
+                isinstance(data[0],str) and data[0] in ("orb","humanoid") and
+                isinstance(data[1],str) and data[1] in WIDGET_PALETTE):
+            return tuple(data)
+    except (ValueError,TypeError):
+        pass
+    return None
+
+
+def widget_bounds(work,dpi):
+    """A compact but labeled shortcut inside the monitor work area.
+
+    The close control belongs *inside* the window, not beyond its top/right
+    edges when Windows applies DPI scaling.
+    """
+    x,y,w,h=(int(v) for v in work)
+    if w<1 or h<1:raise ValueError("invalid monitor")
+    scale=max(.75,min(4,int(dpi or 96)/96))
+    margin=min(round(12*scale),max(0,(min(w,h)-1)//2))
+    width=max(1,min(w-margin*2,round(120*scale)))
+    height=max(1,min(h-margin*2,round(148*scale)))
+    return x+w-width-margin,y+h-height-margin,width,height
+
+
+def widget_hue_matrix(theme):
+    """W3C hue-rotation matrix, transposed for GDI+ row-vector format."""
+    import colorsys
+    if theme not in WIDGET_PALETTE:return None
+    def hue(rgb):return colorsys.rgb_to_hsv(*(v/255 for v in rgb))[0]
+    a=(hue(WIDGET_PALETTE[theme])-hue(WIDGET_PALETTE["teal"]))*2*math.pi
+    c,s=math.cos(a),math.sin(a)
+    rows=((.213+.787*c-.213*s,.715-.715*c-.715*s,.072-.072*c+.928*s),
+          (.213-.213*c+.143*s,.715+.285*c+.140*s,.072-.072*c-.283*s),
+          (.213-.213*c-.787*s,.715-.715*c+.715*s,.072+.928*c+.072*s))
+    return tuple(tuple(rows[j][i] for j in range(3)) for i in range(3))
+
 
 
 def corner_bounds(work, dpi, mode):
@@ -49,6 +104,13 @@ class CompanionWindow:
         self.orb_enabled=True
         self.account_ready=False
         self.orb_frame=0
+        self.orb_look="orb"
+        self.orb_theme="teal"
+        self.orb_assets={}
+        self.orb_attrs=None
+        self.appearance_task=None
+        self.appearance_started=0
+        self.appearance_next=0
         self.main_hidden=False
         self.suspend_timer=None
         self.suspend_handler=None
@@ -146,6 +208,14 @@ class CompanionWindow:
         # Chromium may throttle hidden-document timers. Request the same
         # bounded account lease check explicitly, without accessing any data.
         if not self.main_hidden:return
+        # Another invocation of the desktop shortcut may use ShowWindowAsync
+        # to restore the existing native form. Reconcile real visibility so
+        # the next click on X can dock it again without a stale hidden flag.
+        try:
+            if form.Visible is True:
+                self.main_hidden=False;self.lease_task=None
+                self._sync_renderer(form,"focus");return
+        except Exception:pass
         now=time.monotonic()
         try:
             if self.lease_task is not None:
@@ -170,7 +240,7 @@ class CompanionWindow:
         from System.Drawing import Rectangle,Size
         if mode=="exit":
             self._finish_suspend();self.exiting=True;self.keep_orb=False
-            self._update_orb(form)
+            self._dispose_orb();self._dispose_tray()
             form.Close()
             return
         if mode=="full":
@@ -230,7 +300,11 @@ class CompanionWindow:
         # An explicit orb close or retirement of the server always exits.
         # Otherwise, opting in to the widget keeps it on-screen instead of
         # leaving a hidden microphone or an orphan background UI.
-        if self.exiting or not self.alive() or not self.keep_orb or not self.account_ready or self.mode=="dock":return True
+        if self.exiting or not self.alive() or not self.keep_orb or not self.account_ready or self.mode=="dock":
+            # Dispose the independent top-level WinForms shortcut before
+            # pywebview closes the owner, never leave its loop orphaned.
+            self.retire()
+            return True
         try:
             self.select("dock",sync=True)
             return False
@@ -317,64 +391,153 @@ class CompanionWindow:
         from System.Drawing import Rectangle
         area=Screen.FromControl(form).WorkingArea
         dpi=int(getattr(form,"DeviceDpi",96) or 96)
-        x,y,w,h=corner_bounds((area.X,area.Y,area.Width,area.Height),dpi,"dock")
-        # The separately painted shortcut is smaller than the old compact window.
-        side=min(w,h,round(116*max(.75,min(4,dpi/96))))
-        self.orb.Bounds=Rectangle(x+w-side,y+h-side,side,side)
+        self.orb.Bounds=Rectangle(*widget_bounds((area.X,area.Y,area.Width,area.Height),dpi))
+
+    def _appearance_tick(self,form):
+        # Asynchronous receipt, with a bounded timeout; the UI thread and the
+        # animation never wait on a hidden WebView. Do not disturb lease checks.
+        if not self.account_ready:return False
+        now=time.monotonic()
+        changed=False
+        try:
+            if self.appearance_task is not None:
+                task=self.appearance_task
+                if not task.IsCompleted:
+                    if now-self.appearance_started>4:
+                        self.appearance_task=None;self.appearance_next=now+2
+                    return False
+                self.appearance_task=None;self.appearance_next=now+.65
+                if not task.IsFaulted and not task.IsCanceled:
+                    value=widget_appearance(str(task.Result))
+                    if value is not None:
+                        changed=value!=(self.orb_look,self.orb_theme)
+                        self.orb_look,self.orb_theme=value
+            if now>=self.appearance_next:
+                self.appearance_started=now
+                self.appearance_task=form.webview.CoreWebView2.ExecuteScriptAsync(WIDGET_APPEARANCE_SCRIPT)
+        except Exception:
+            self.appearance_task=None;self.appearance_next=now+2
+        return changed
+
+    def _load_widget_assets(self):
+        # Rendered from the licensed OpenUltron v3 shader (Apache-2.0),
+        # palette-adapted for Paty. Fixed, offline atlases are loaded once,
+        # so the widget does not spawn another Chromium process.
+        from System.Drawing import Bitmap
+        asset_dir=Path(__file__).resolve().parents[2]/"web"/"paty-widget"
+        for model in ("orb","humanoid"):
+            try:
+                image=Bitmap(str(asset_dir/(model+"-atlas.png")))
+                if (int(image.Width)!=WIDGET_ATLAS_SIZE*WIDGET_ATLAS_COLUMNS or
+                    int(image.Height)!=WIDGET_ATLAS_SIZE*(WIDGET_ATLAS_FRAMES//WIDGET_ATLAS_COLUMNS)):
+                    image.Dispose();continue
+                self.orb_assets[model]=image
+            except Exception:
+                self.diagnostic("ORB_ATLAS_INDISPONIVEL")
+
+    def _widget_palette(self):
+        from System.Drawing.Imaging import ColorMatrix,ImageAttributes
+        try:
+            if self.orb_attrs is not None:self.orb_attrs.Dispose()
+        except Exception:pass
+        self.orb_attrs=None
+        if self.orb_theme=="teal":return
+        try:
+            attrs=ImageAttributes()
+            matrix=ColorMatrix()
+            rotation=widget_hue_matrix(self.orb_theme)
+            for i in range(3):
+                for j in range(3):setattr(matrix,str("Matrix"+str(i)+str(j)),float(rotation[i][j]))
+            attrs.SetColorMatrix(matrix)
+            self.orb_attrs=attrs
+        except Exception:
+            # Default teal is always usable, even on older GDI+ versions.
+            try:attrs.Dispose()
+            except Exception:pass
 
     def _create_orb(self,form):
-        import math
-        from System.Drawing import Color,Point,Size,Pen,SolidBrush,Rectangle,Region
-        from System.Drawing.Drawing2D import GraphicsPath,SmoothingMode
-        from System.Windows.Forms import Form,Button,Timer,ToolTip,FormBorderStyle,FormStartPosition,FlatStyle,Cursors,AnchorStyles
+        from System.Drawing import Color,Point,Size,SolidBrush,Rectangle,Font,FontStyle,GraphicsUnit,ContentAlignment
+        from System.Drawing.Drawing2D import SmoothingMode,InterpolationMode
+        from System.Windows.Forms import Form,Button,Label,Timer,ToolTip,FormBorderStyle,FormStartPosition,FlatStyle,Cursors,AutoScaleMode
         key=Color.FromArgb(255,0,255)
         dark=Color.FromArgb(9,24,42)
         orb=Form();self.orb=orb
         orb.Text="Atalho flutuante Paty"
         orb.FormBorderStyle=getattr(FormBorderStyle,"None")
         orb.StartPosition=FormStartPosition.Manual
+        orb.AutoScaleMode=getattr(AutoScaleMode,"None")
         orb.ShowInTaskbar=False;orb.TopMost=True
         orb.BackColor=key;orb.TransparencyKey=key
         self._place_orb(form)
-        size=max(16,min(orb.ClientSize.Width,orb.ClientSize.Height))
+        self._load_widget_assets()
+        self._widget_palette()
         main=Button();main.Text="";main.AccessibleName="Abrir assistente Paty"
         main.FlatStyle=FlatStyle.Flat;main.FlatAppearance.BorderSize=0
-        main.BackColor=dark;main.Cursor=Cursors.Hand
-        side=max(12,size-round(size*.13));main.Size=Size(side,side)
-        main.Location=Point(0,size-side)
-        path=GraphicsPath()
-        try:path.AddEllipse(Rectangle(0,0,side,side));region=Region(path);main.Region=region;self.orb_regions.append(region)
-        finally:path.Dispose()
-        close=Button();close.AccessibleName="Ocultar orb flutuante"
+        main.FlatAppearance.MouseOverBackColor=key;main.FlatAppearance.MouseDownBackColor=key
+        main.UseVisualStyleBackColor=False;main.TabStop=False
+        main.BackColor=key;main.Cursor=Cursors.Hand
+
+        name=Label();name.Text="PATY";name.AccessibleName="Abrir assistente Paty"
+        name.TextAlign=ContentAlignment.MiddleCenter;name.BackColor=key
+        name.ForeColor=Color.FromArgb(*WIDGET_PALETTE[self.orb_theme]);name.Cursor=Cursors.Hand
+        close=Button();close.AccessibleName="Ocultar atalho flutuante"
         close.Text="×";close.ForeColor=Color.White;close.BackColor=dark
         close.FlatStyle=FlatStyle.Flat;close.FlatAppearance.BorderSize=0;close.Cursor=Cursors.Hand
-        n=max(12,round(size*.23));close.Size=Size(n,n);close.Location=Point(size-n,0)
-        close.Anchor=AnchorStyles.Top|AnchorStyles.Right
-        orb.Controls.Add(main);orb.Controls.Add(close)
+        close.UseVisualStyleBackColor=False;close.TabStop=False
+        orb.Controls.Add(main);orb.Controls.Add(name);orb.Controls.Add(close)
+        close.BringToFront()
         tip=ToolTip();self.orb_tip=tip
-        tip.SetToolTip(main,"Abrir a assistente Paty");tip.SetToolTip(close,"Ocultar atalho flutuante")
+        tip.SetToolTip(main,"Abrir a assistente Paty");tip.SetToolTip(name,"Abrir a assistente Paty");tip.SetToolTip(close,"Ocultar atalho flutuante")
+
+        def layout(*args):
+            w=max(1,int(orb.ClientSize.Width));h=max(1,int(orb.ClientSize.Height))
+            # Place controls entirely inside the *client* rectangle, before
+            # painting. Never assume the rectangle equals an unscaled frame.
+            n=max(1,min(w,h,round(min(w,h)*.20)))
+            footer=max(1,min(h,round(w*.23)))
+            side=max(1,min(w,max(1,h-n-footer)))
+            main.Bounds=Rectangle(max(0,(w-side)//2),n,side,side)
+            name.Bounds=Rectangle(0,max(0,h-footer),w,footer)
+            close.Bounds=Rectangle(max(0,w-n),0,n,n)
+            name.Font=Font("Segoe UI",float(max(7,footer*.64)),FontStyle.Bold,GraphicsUnit.Pixel)
+            close.Font=Font("Segoe UI",float(max(9,n*.71)),FontStyle.Bold,GraphicsUnit.Pixel)
+        layout()
+        orb.SizeChanged+=layout;self.orb_handlers.append(layout)
+
         def paint(sender,event):
-            g=event.Graphics;g.SmoothingMode=SmoothingMode.AntiAlias
-            w=min(main.ClientSize.Width,main.ClientSize.Height)
-            if w<10:return
-            # Independent decorative animation, never claims a listening or
-            # processing state. Actual activity is shown inside Central.
-            center=w/2;phase=self.orb_frame*.13
-            for i in range(3):
-                r=w*(.34+i*.053)
-                alpha=int(80+60*(.5+.5*math.sin(phase-i*.8)))
-                pen=Pen(Color.FromArgb(alpha,40,210,229),float(max(1,w*.017)))
-                try:g.DrawEllipse(pen,float(center-r),float(center-r),float(2*r),float(2*r))
-                finally:pen.Dispose()
-            r=w*.22
-            core=SolidBrush(Color.FromArgb(9,70,94))
-            try:g.FillEllipse(core,float(center-r),float(center-r),float(r*2),float(r*2))
-            finally:core.Dispose()
-            for i in range(4):
-                a=phase*.5+i*math.pi/2
-                dot=SolidBrush(Color.FromArgb(210,102,238,247));dx=center+w*.1*math.cos(a);dy=center+w*.1*math.sin(a)
-                try:g.FillEllipse(dot,float(dx-w*.026),float(dy-w*.026),float(w*.052),float(w*.052))
-                finally:dot.Dispose()
+            g=event.Graphics;g.Clear(key)
+            g.SmoothingMode=SmoothingMode.AntiAlias
+            g.InterpolationMode=InterpolationMode.NearestNeighbor
+            w=min(int(main.ClientSize.Width),int(main.ClientSize.Height))
+            if w<6:return
+            image=self.orb_assets.get(self.orb_look)
+            if image is None:image=self.orb_assets.get("orb")
+            if image is not None:
+                i=self.orb_frame%WIDGET_ATLAS_FRAMES
+                sx=(i%WIDGET_ATLAS_COLUMNS)*WIDGET_ATLAS_SIZE
+                sy=(i//WIDGET_ATLAS_COLUMNS)*WIDGET_ATLAS_SIZE
+                dest=Rectangle(0,0,w,w)
+                if self.orb_attrs is None:
+                    g.DrawImage(image,dest,Rectangle(sx,sy,WIDGET_ATLAS_SIZE,WIDGET_ATLAS_SIZE),GraphicsUnit.Pixel)
+                else:
+                    try:g.DrawImage(image,dest,sx,sy,WIDGET_ATLAS_SIZE,WIDGET_ATLAS_SIZE,GraphicsUnit.Pixel,self.orb_attrs)
+                    except Exception:g.DrawImage(image,dest,Rectangle(sx,sy,WIDGET_ATLAS_SIZE,WIDGET_ATLAS_SIZE),GraphicsUnit.Pixel)
+                return
+            # Safe lightweight fallback if a release asset is unavailable.
+            # A rotating organic cloud, not the former concentric-ring icon.
+            t=self.orb_frame*.1;center=w/2;radius=w*.37
+            rgb=WIDGET_PALETTE[self.orb_theme]
+            for i in range(450):
+                y=1-2*(i+.5)/450;r=math.sqrt(max(0,1-y*y));a=i*2.3999632297+t*.33
+                x,z=r*math.cos(a),r*math.sin(a)
+                k=1+.12*math.sin(x*5+y*4+z*2+t)+.08*math.cos(z*6-t*1.7)
+                d=.72+.25*(z+1)/2
+                px=center+x*radius*k*d;py=center+y*radius*k*d
+                bright=.30+.65*(z+1)/2
+                brush=SolidBrush(Color.FromArgb(*(max(1,int(c*bright)) for c in rgb)))
+                try:g.FillEllipse(brush,float(px),float(py),float(max(1,w*.014)),float(max(1,w*.014)))
+                finally:brush.Dispose()
+
         def open_main(sender,event):
             if self.account_ready:self.select("full",sync=True)
         def hide(sender,event):self.hide_orb()
@@ -382,12 +545,16 @@ class CompanionWindow:
             if not self.account_ready or not self.alive():
                 self._update_orb(form);return
             self._hidden_lease_tick(form)
+            if self._appearance_tick(form):
+                self._widget_palette()
+                name.ForeColor=Color.FromArgb(*WIDGET_PALETTE[self.orb_theme])
             self.orb_frame=(self.orb_frame+1)%100000;main.Invalidate()
+
         def closing(sender,event):
             if not self.exiting:
                 event.Cancel=True;self.hide_orb()
         timer=Timer();self.orb_timer=timer;timer.Interval=100
-        main.Paint+=paint;main.Click+=open_main;close.Click+=hide;timer.Tick+=tick;orb.FormClosing+=closing
+        main.Paint+=paint;main.Click+=open_main;name.Click+=open_main;close.Click+=hide;timer.Tick+=tick;orb.FormClosing+=closing
         self.orb_handlers.extend((paint,open_main,hide,tick,closing))
 
     def _dispose_orb(self):
@@ -404,6 +571,14 @@ class CompanionWindow:
             try:region.Dispose()
             except Exception:pass
         self.orb_regions.clear();self.orb_handlers.clear()
+        for image in self.orb_assets.values():
+            try:image.Dispose()
+            except Exception:pass
+        self.orb_assets.clear()
+        if self.orb_attrs is not None:
+            try:self.orb_attrs.Dispose()
+            except Exception:pass
+        self.orb_attrs=None;self.appearance_task=None;self.appearance_next=0
 
     def _dispose_tray(self):
         for name in ("tray","tray_menu","tray_icon"):
@@ -415,6 +590,11 @@ class CompanionWindow:
             except Exception:pass
             setattr(self,name,None)
         self.tray_handlers.clear();self.tray_dock=None
+
+    def retire(self):
+        """Release independent WinForms elements before the main UI closes."""
+        self.exiting=True;self.keep_orb=False
+        self._ui(lambda _form:self.dispose())
 
     def dispose(self):
         self.exiting=True

@@ -15,7 +15,7 @@ window.PatyCompanion=(()=>{
   }
   function orb(size="small",state=snapshot().state){
     const cls=size==="hero"?" hero-orb":size==="dock"?" dock-orb":"";
-    return '<span class="paty-presence'+cls+'" data-paty-orb data-state="'+state+'" aria-hidden="true">'+(size==="hero"?'<canvas class="presence-particles" width="240" height="240" aria-hidden="true"></canvas>':"")+'<span class="presence-halo"></span><span class="presence-ring ring-a"></span><span class="presence-ring ring-b"></span><span class="presence-ring ring-c"></span><span class="presence-core"><i></i><i></i><i></i><i></i></span><span class="presence-beacon"></span></span>';
+    return '<span class="paty-presence'+cls+'" data-paty-orb data-state="'+state+'" aria-hidden="true">'+(["hero","dock"].includes(size)?'<canvas class="presence-particles" width="240" height="240" aria-hidden="true"></canvas>':"")+'<span class="presence-halo"></span><span class="presence-ring ring-a"></span><span class="presence-ring ring-b"></span><span class="presence-ring ring-c"></span><span class="presence-core"><i></i><i></i><i></i><i></i></span><span class="presence-beacon"></span></span>';
   }
   const escape=s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
   function indicators(s=snapshot()){
@@ -123,39 +123,64 @@ window.stage=(()=>{
   }};
 })();
 
-// Procedural spherical particle cloud. No camera, audio or network data.
+// OpenUltron's Apache-2.0 neural renderer, vendored offline and attributed in neural-orb.js.
+// A single canvas follows real application state. The humanoid is loaded only when selected.
 (() => {
  if(!window.requestAnimationFrame)return;
- const points=Array.from({length:960},(_,i)=>{const y=1-2*(i+.5)/960,r=Math.sqrt(Math.max(0,1-y*y)),a=i*2.3999632297;return {x:Math.cos(a)*r,y,z:Math.sin(a)*r,phase:i*1.789,weight:.6+(i%9)/20};});
- const palette={teal:[74,232,221],blue:[88,161,255],violet:[187,128,255],amber:[255,203,106],rose:[255,124,178]};
- let last=0;
- function paint(canvas,stamp){
-   const parent=canvas.parentElement;if(!parent||!canvas.isConnected||!canvas.clientWidth||!canvas.clientHeight)return;
-   const color=palette[document.getElementById("shell")?.dataset.patyTheme]||palette.teal;
-   const state=parent.dataset.state||"idle",energy=({listening:1.5,thinking:1.8,speaking:2.4,pilot:1.6,vision:1.4,connecting:1.2}[state]||.65);
-   const scale=Math.min(1.5,window.devicePixelRatio||1),w=Math.min(480,Math.max(100,Math.round(canvas.clientWidth*scale))),h=Math.min(480,Math.max(100,Math.round(canvas.clientHeight*scale)));
-   if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h;}
-   const ctx=canvas.getContext("2d");if(!ctx)return;
-   parent.classList.add("particles-rendered");
-   const time=stamp/1000,rotation=time*.21*(1+energy),sin=Math.sin(rotation),cos=Math.cos(rotation),s2=Math.sin(time*.13),c2=Math.cos(time*.13),cx=w/2,cy=h/2,R=Math.min(w,h)*.39;
-   ctx.clearRect(0,0,w,h);const glow=ctx.createRadialGradient(cx*.88,cy*.85,2,cx,cy,R*1.2);
-   glow.addColorStop(0,"rgba("+color.join(",")+",.18)");glow.addColorStop(.58,"rgba("+color.join(",")+",.08)");glow.addColorStop(1,"rgba("+color.join(",")+",0)");
-   ctx.fillStyle=glow;ctx.fillRect(0,0,w,h);
-   for(const p of points){
-     const shape=1+.075*Math.sin(p.x*6+p.y*4+time*.9)+.05*Math.cos(p.z*7+time*energy*.9+p.phase*.025),x=(p.x*cos-p.z*sin)*shape,z=(p.x*sin+p.z*cos)*shape,y=(p.y*c2-z*s2)*shape,z2=(p.y*s2+z*c2)*shape;
-     const perspective=1+z2*.12,px=cx+x*R*perspective,py=cy+y*R*perspective,front=(z2+1)/2;
-     const alpha=Math.min(.97,Math.max(.12,(.17+.75*front)*(0.66+.34*Math.sin(time*(.8+energy)+p.phase))));
-     const radius=Math.max(.45,(.50+1.28*front)*p.weight*scale);
-     ctx.fillStyle="rgba("+color.join(",")+","+alpha.toFixed(2)+")";ctx.beginPath();ctx.arc(px,py,radius,0,Math.PI*2);ctx.fill();
-   }
+ const colors={teal:"#23d8ce",blue:"#58a1ff",violet:"#bb80ff",amber:"#ffcb6a",rose:"#ff7cb2"};
+ const states={idle:"idle",listening:"listen",thinking:"normal",speaking:"speak",pilot:"tool",vision:"tool",connecting:"wake",waiting:"idle"};
+ const live=new Map();
+ let scriptPromise=null,last=0,humanUnavailable=false;
+ const reduced=window.matchMedia?.("(prefers-reduced-motion: reduce)");
+ function loadHuman(){if(window.PatyHumanoid)return Promise.resolve();if(!scriptPromise)scriptPromise=new Promise((resolve,reject)=>{const script=document.createElement("script");script.src="/neural-humanoid.js";script.onload=resolve;script.onerror=reject;document.head.append(script);});return scriptPromise;}
+ function cleanup(canvas,entry){try{entry.engine?.dispose?.();if(entry.engine&&entry.look==="orb")canvas.getContext("webgl2")?.getExtension("WEBGL_lose_context")?.loseContext();}catch{}live.delete(canvas);}
+ function recreate(canvas,entry){
+   cleanup(canvas,entry);const next=canvas.cloneNode(false);next.classList.remove("humanoid-ready");
+   canvas.replaceWith(next);return next;
+ }
+ function fallback(canvas,entry,stamp,theme,state){
+   let ctx=canvas.getContext("2d");if(!ctx)return;
+   const w=canvas.width,h=canvas.height,t=stamp*.001,cx=w/2,cy=h/2,r=Math.min(w,h)*.26;
+   const color=theme||colors.teal,eng=state==="idle"?0.35:1;
+   ctx.clearRect(0,0,w,h);ctx.globalCompositeOperation="lighter";
+   let points=entry.points;if(!points){let seed=317;const rnd=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296);points=entry.points=Array.from({length:8100},()=>{const y=rnd()*2-1,a=rnd()*Math.PI*2,rad=Math.sqrt(1-y*y),d=1-Math.pow(rnd(),4)*.65;return [Math.cos(a)*rad*d,y*d,Math.sin(a)*rad*d,rnd()];});}
+   ctx.fillStyle=color;
+   const yaw=t*.11,sn=Math.sin(yaw),cs=Math.cos(yaw);
+   for(const [x,y,z,q] of points){let b=1+.15*Math.sin(3*x+2*y+t*.8)+.1*Math.cos(4*z-2*y+t*.6)+.09*eng*Math.sin(5*y+t);let xx=(x*cs+z*sn)*b,zz=(-x*sn+z*cs)*b,yy=y*b+.08*Math.sin(t+y*4)*x;let s=3.4/(3.4-zz);ctx.globalAlpha=.04+q*.12+(zz+1)*.08;ctx.fillRect(cx+xx*r*s,cy+yy*r*s,q>.85?1.45:.75,q>.85?1.45:.75);}
+   ctx.globalAlpha=1;ctx.globalCompositeOperation="source-over";
+ }
+ function initialize(canvas,look,stamp){const entry={look,start:stamp,last:stamp,state:"idle",since:stamp,engine:null};live.set(canvas,entry);
+   if(look==="humanoid"){loadHuman().then(()=>{if(live.get(canvas)!==entry||!canvas.isConnected)return;try{entry.engine=window.PatyHumanoid.create(canvas);entry.engine.ready?.catch(()=>{entry.failed=true;});}catch{entry.failed=true;}}).catch(()=>entry.failed=true);}
+   else if(window.PatyNeuralOrb&&!canvas.dataset.forceCpu){entry.engine=window.PatyNeuralOrb.NeuralOrb.create(canvas,canvas.closest(".dock-orb")?28000:60000);entry.params=new window.PatyNeuralOrb.OrbParams();}
+   return entry;
  }
  function frame(stamp){
-   window.requestAnimationFrame(frame);
-   if(document.hidden||stamp-last<30)return;
+   requestAnimationFrame(frame);
+   if(document.hidden||stamp-last<55)return;
    last=stamp;
-   for(const canvas of document.querySelectorAll(".presence-particles")){
-     try{paint(canvas,stamp)}catch(e){canvas.parentElement?.classList.remove("particles-rendered");}
+   for(const [canvas,entry] of live)if(!canvas.isConnected)cleanup(canvas,entry);
+   for(let canvas of document.querySelectorAll(".presence-particles")){
+     if(!canvas.getClientRects().length||!canvas.clientWidth||!canvas.clientHeight)continue;
+     let parent=canvas.parentElement,shell=document.getElementById("shell");
+     let look=shell?.dataset.patyLook==="humanoid"&&!humanUnavailable?"humanoid":"orb",state=parent.dataset.state||"idle";
+     let entry=live.get(canvas);
+     if(entry&&(entry.look!==look||entry.failed)){const failed=entry.failed;canvas=recreate(canvas,entry);entry=null;if(failed){humanUnavailable=true;look="orb";}}
+     if(!entry){entry=initialize(canvas,look,stamp);}
+     parent.classList.add("particles-rendered");parent.dataset.renderLook=entry.look;
+     const color=colors[shell?.dataset.patyTheme]||colors.teal;
+     if(entry.look==="humanoid"){entry.engine?.setState?.(state==="listening"||state==="thinking"||state==="speaking"?state:["pilot","vision"].includes(state)?"thinking":"idle");continue;}
+     const px=Math.min(620,Math.max(100,Math.round(canvas.clientWidth*Math.min(1.4,window.devicePixelRatio||1))));
+     if(canvas.width!==px||canvas.height!==px){canvas.width=px;canvas.height=px;}
+     if(entry.state!==state){entry.state=state;entry.since=stamp;}
+     let elapsed=(stamp-entry.start)/1000,dt=Math.min(.1,Math.max(.001,(stamp-entry.last)/1000));entry.last=stamp;
+     // No synthetic microphone amplitudes: genuine state drives the visual only.
+     if(reduced?.matches){elapsed=.2;dt=.01;}
+     try{
+       if(entry.engine&&!entry.engine.contextLost){entry.engine.render({t:elapsed,dt,params:entry.params.step(states[state]||"idle",dt),stateAge:(stamp-entry.since)/1000,amp:0,listen:0,sinceWake:Infinity,sinceDone:Infinity,accent:color});}
+       else if(entry.engine){canvas=recreate(canvas,entry);canvas.dataset.forceCpu="1";}
+       else fallback(canvas,entry,elapsed*1000,color,state);
+     }catch{canvas=recreate(canvas,entry);canvas.dataset.forceCpu="1";}
    }
  }
- if(!window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches)window.requestAnimationFrame(frame);
+ requestAnimationFrame(frame);
 })();

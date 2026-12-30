@@ -26,6 +26,36 @@ class DesktopWindowTests(unittest.TestCase):
             self.assertEqual(desk.read_record(tmp),value)
             p.write_text(json.dumps({**value,'url':'https://example.com'}))
             self.assertIsNone(desk.read_record(tmp))
+    def test_only_exact_dedicated_child_identity(self):
+        import ntpath
+        root=r"C:\Users\test\AppData\Local\PatyHubPremium"
+        app_path=r"C:\Users\test\AppData\Local\Programs\PatyHubPremium\app.py"
+        launcher=root+r"\runtime\Scripts\pythonw.exe"
+        base=r"C:\Users\test\AppData\Local\Programs\Python\Python314\pythonw.exe"
+        argv=[launcher,app_path,"--desktop-window","--data-dir",root]
+        self.assertTrue(desk._dedicated_child_identity(argv,base,app_path,root,[base]))
+        self.assertTrue(desk._dedicated_child_identity(argv,launcher,app_path,root,[]))
+        wrong_root=r"C:\Users\test\Desktop"
+        for args in ([launcher,app_path,"--data-dir",root],
+                     [launcher,app_path,"--desktop-window","--data-dir",wrong_root],
+                     [launcher,r"C:\Other\app.py","--desktop-window","--data-dir",root],
+                     [r"C:\Other\python.exe",app_path,"--desktop-window","--data-dir",root],
+                     argv+["--browser"]):
+            self.assertFalse(desk._dedicated_child_identity(args,base,app_path,root,[base]))
+        self.assertFalse(desk._dedicated_child_identity(argv,r"C:\Other\pythonw.exe",app_path,root,[base]))
+        self.assertFalse(desk._dedicated_child_identity(argv,r"C:\Windows\explorer.exe",app_path,root,[base]))
+    def test_self_retirement_watchdog_bounded(self):
+        window=Mock();finished=Mock()
+        companion=Mock()
+        finished.wait.return_value=False
+        with patch.object(desk.os,"_exit") as stop,patch.object(desk,"_diagnostic"):
+            desk._close_retired_window(window,finished,companion=companion)
+        finished.wait.assert_called_once_with(5)
+        stop.assert_called_once_with(0)
+        finished.wait.return_value=True
+        with patch.object(desk.os,"_exit") as stop:
+            desk._close_retired_window(window,finished)
+        stop.assert_not_called()
     def test_native_navigation_guard(self):
         class FakeEdge:
             def on_navigation_start(self,sender,args):self.loaded=True

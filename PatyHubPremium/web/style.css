@@ -512,3 +512,31 @@ body:has(#shell[data-companion-mode=focus]) #modal .secondary{background:#143a46
 #shell[data-companion-mode=focus] .chat-composer textarea:focus,#shell[data-companion-mode=focus] .assistant-drawer :is(input,button,select,textarea):focus-visible{outline-color:#6ddcc8}
 #shell[data-companion-mode=focus] .assistant-drawer :is(.listrow,.config-status,.remote-confirm,.provider-summary,.config-confirm,.resource-actions a.secondary){background:#10313c!important;border-color:#365f6c!important;color:#d7f5ec!important}
 #shell[data-companion-mode=focus] .assistant-drawer a.secondary{background:#143945!important;color:#c9f9ef!important;border-color:#42757b!important}
+/* Compact Paty 4.0.8 visual console: original licensed neural renderer, no ring overlays. */
+#shell[data-companion-mode=focus] .neural-orb-wrap{width:min(30vw,41vh,420px);height:min(30vw,41vh,420px);min-width:190px;min-height:190px}
+#shell[data-companion-mode=focus] .neural-center .hero-orb.particles-rendered{width:100%;height:100%;overflow:visible}
+#shell .particles-rendered .presence-halo,#shell .particles-rendered .presence-ring,#shell .particles-rendered .presence-core,#shell .particles-rendered .presence-beacon{display:none!important}
+#shell .particles-rendered .presence-particles{inset:-16%;width:132%;height:132%;z-index:4}
+#shell .dock-orb.particles-rendered{background:transparent!important;border:0;box-shadow:none}
+#shell[data-paty-look=humanoid][data-companion-mode=focus] .neural-orb-wrap{width:min(100%,460px);height:clamp(240px,48vh,480px);min-height:220px;}
+#shell[data-paty-look=humanoid] .neural-scan{display:none}
+#shell [data-render-look=humanoid] .presence-particles{inset:0;width:100%;height:100%;filter:hue-rotate(170deg);border-radius:10px;mask-image:radial-gradient(ellipse at 50% 47%,black 46%,#000b 73%,transparent 100%)}
+#shell[data-paty-theme=blue] [data-render-look=humanoid] .presence-particles{filter:hue-rotate(210deg)}
+#shell[data-paty-theme=violet] [data-render-look=humanoid] .presence-particles{filter:hue-rotate(265deg)}
+#shell[data-paty-theme=amber] [data-render-look=humanoid] .presence-particles{filter:hue-rotate(42deg)}
+#shell[data-paty-theme=rose] [data-render-look=humanoid] .presence-particles{filter:hue-rotate(325deg)}
+#shell[data-companion-mode=focus] .chat-compose-shell{max-width:760px;padding:5px 7px}
+#shell[data-companion-mode=focus] .chat-composer{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:3px;align-items:center;padding:1px}
+#shell[data-companion-mode=focus] .chat-composer textarea{grid-column:1;min-height:35px;height:35px;max-height:80px;padding:7px;resize:vertical}
+#shell[data-companion-mode=focus] .chat-compose-actions{grid-column:2;justify-content:flex-end;gap:0;min-width:0}
+#shell[data-companion-mode=focus] .chat-compose-actions .buttonset{gap:5px}
+#shell[data-companion-mode=focus] .voice-status-slot{grid-column:1/-1;padding:0 6px}
+#shell[data-companion-mode=focus] .voice-status-slot:empty{display:none}
+#shell[data-companion-mode=focus] .chat-privacy{margin:3px 5px;font-size:9px}
+#shell[data-companion-mode=focus] .footer{font-size:10px;min-height:24px;padding-block:4px}
+#shell[data-companion-mode=focus] .neural-secondary{display:none}
+@media(max-width:620px){#shell[data-companion-mode=focus] .neural-orb-wrap{width:160px;height:160px;min-width:160px;min-height:160px}#shell[data-paty-look=humanoid][data-companion-mode=focus] .neural-orb-wrap{width:min(100%,240px);height:220px;min-height:200px}}
+#shell[data-companion-mode=focus] .footer-end{display:none}
+#shell [data-render-look=humanoid] .presence-particles{mix-blend-mode:screen;mask-image:radial-gradient(ellipse at 50% 48%,black 46%,#000a 64%,transparent 84%);filter:hue-rotate(175deg) saturate(1.2) brightness(1.1)}
+#shell[data-companion-mode=focus] .chat-privacy.sr-only{position:absolute!important;width:1px!important;height:1px!important;margin:-1px!important;overflow:hidden!important;clip-path:inset(50%)!important}
+#shell[data-companion-mode=focus] .chat-welcome{padding:2px 0}

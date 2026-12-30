@@ -6,12 +6,12 @@
   const gib=n=>Number.isFinite(n)?(n/1073741824).toLocaleString("pt-BR",{maximumFractionDigits:1})+" GB":"Não identificado";
   const size=n=>Number.isFinite(n)&&n>0?n.toLocaleString("pt-BR")+" MB estimados":"Tamanho variável";
   const states={ready:"Preparado",not_prepared:"Disponível",unsupported:"Não compatível",insufficient_resources:"Recursos insuficientes",offline:"Serviço offline",not_installed:"Não instalado",needs_model:"Falta o modelo",unavailable:"Indisponível",needs_configuration:"Falta configurar a conta",verification_failed:"Verificação falhou"};
-  const icons={"ollama":"IA","faster-whisper":"VOZ","vision":"VISÃO"};
+  const icons={"ollama":"IA","faster-whisper":"MIC","kokoro":"VOZ","vision":"VISÃO"};
   const phase={running:"Preparando",success:"Concluído",failed:"Falhou",cancelled:"Cancelado"};
   function active(){return latest?.job?.status==="running";}
   function card(r){
     let ready=r.state==="ready",install=r.can_install===true&&!active()&&!sending;
-    let extra=r.id==="vision"?"Biblioteca opcional de imagens. A interpretação de tela pede confirmação separada e um modelo visual compatível.":r.id==="faster-whisper"?"Reconhece a fala em português no próprio computador.":(Array.isArray(r.models)&&r.models.length?"Modelos detectados: "+r.models.map(m=>typeof m==="string"?m:m?.name||"modelo").slice(0,5).join(", "):"Usa o Ollama para manter a IA no computador.");
+    let extra=r.id==="vision"?"Biblioteca opcional de imagens. A interpretação de tela pede confirmação separada e um modelo visual compatível.":r.id==="faster-whisper"?"Reconhece a fala em português no próprio computador.":r.id==="kokoro"?"Converte as respostas em voz neural brasileira feminina, sem leitor do navegador e sem serviços externos.":(Array.isArray(r.models)&&r.models.length?"Modelos detectados: "+r.models.map(m=>typeof m==="string"?m:m?.name||"modelo").slice(0,5).join(", "):"Usa o Ollama para manter a IA no computador.");
     return '<article class="resource-card"><div class="resource-card-head"><span class="resource-icon">'+h(icons[r.id]||"MÓDULO")+'</span><span class="badge '+(ready?'good':r.can_install?'':'warn')+'">'+h(states[r.state]||r.state||"Verificando")+'</span></div><h2>'+h(r.title)+'</h2><p>'+h(r.description)+'</p><p class="resource-detail">'+h(extra)+'</p><div class="resource-meta">'+h(size(r.approx_mb))+' · '+h(gib(r.min_disk_bytes))+' livres</div><div class="resource-actions">'+(r.can_install?'<button type="button" class="primary compact" data-resource-start="'+h(r.id)+'"'+(install?'':' disabled')+'>'+(ready?'Verificar / reparar':'Preparar recurso')+'</button>':'')+(r.id==="ollama"?'<button type="button" class="secondary compact" data-resource-nav="providers">Provedores</button>':'')+(ready&&r.id!=="ollama"?'<button type="button" class="secondary compact" data-resource-nav="chat">Usar na conversa</button>':'')+'</div></article>';
   }
   function draw(){

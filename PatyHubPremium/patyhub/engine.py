@@ -314,7 +314,7 @@ class Engine:
                 job.update(status="cancelled",error="Teste cancelado. A chamada já enviada pode ter consumido créditos.",ended=time.monotonic())
                 job["cancel"].set()
             return {k:v for k,v in job.items() if k in {"status","error","result"}}
-    def provider_test(self,data,cancel=None,deadline=None):
+    def provider_test(self,data,cancel=None,deadline=None,*,local_native=False):
         if not account_allowed(self):raise EngineError(ACCESS_MESSAGE)
         if data.get("approve_test") is not True:
             raise EngineError("Autorize uma chamada curta que pode gerar custo.")
@@ -352,7 +352,22 @@ class Engine:
             candidate=self._test_config(dict(p,model=model),cancel,deadline)
             if len(options)>1:candidate["timeout"]=min(15,int(candidate.get("timeout",60)))
             try:
-                result=test_connection(candidate,secret,cancel) if cancel is not None else test_connection(candidate,secret)
+                if local_native:
+                    # Internal selected-model setup; no external/native routing from
+                    # the public provider-test endpoint.
+                    from .ollama_setup import exact_local_route,native_chat
+                    if mode!="manual" or not exact_local_route(candidate,secret):
+                        raise EngineError("Modelo local inválido.")
+                    def gate():
+                        if not account_allowed(self) or self.closing or (cancel is not None and cancel.is_set()):
+                            raise ProviderError(ACCESS_MESSAGE,kind="cancelled")
+                    reply=native_chat(model,[{"role":"user","content":"Responda apenas: OK"}],cancel,
+                                      deadline or time.monotonic()+80,test=True,gate=gate)
+                    if reply.casefold().strip(" .!?\n")!="ok":
+                        raise ProviderError("O modelo local não confirmou o teste curto em português.",kind="model_response")
+                    result={"ok":True,"reply":reply}
+                else:
+                    result=test_connection(candidate,secret,cancel) if cancel is not None else test_connection(candidate,secret)
                 self._test_config(p,cancel,deadline)
                 if result.get("ok") is not True or not result.get("reply"):
                     raise ProviderError("O modelo não retornou resposta de teste.",retryable=True,kind="provider")
@@ -370,7 +385,7 @@ class Engine:
         if last:
             raise EngineError("Nenhum dos modelos testados respondeu. "+str(last))
         raise EngineError("Nenhum modelo elegível para o teste.")
-    def provider_save(self,data):
+    def provider_save(self,data,*,local_chat_only=False):
         id=data.get("id")
         name=safe_text(data.get("name"),100).strip()
         old_config=self.store.get("provider",id) if id else {}
@@ -450,6 +465,14 @@ class Engine:
             raise EngineError("Ollama local não precisa de chave de API. Remova o valor da chave e tente novamente.")
         if clear and secret:
             raise EngineError("Escolha remover ou substituir a chave, não ambos.")
+        if local_chat_only:
+            # Internal exact local model registration. The public provider API
+            # cannot set this marker, and new chat routes do not enter the
+            # pre-existing automatic mission/operator roster.
+            from .ollama_setup import exact_local_route
+            if id or not receipt or not exact_local_route(provider,secret or ""):
+                raise EngineError("Registro de conversa local inválido.")
+            provider["local_chat_only"]=True
         with self.lock, self.store.lock:
             if auto_name:
                 used={p["name"].casefold() for p in self.store.all("provider")}
@@ -517,11 +540,11 @@ class Engine:
             return id
     def agent_delete(self,id):
         self.store.delete("agent",id)
-    def _ready_auto_providers(self):
+    def _ready_auto_providers(self,*,include_chat_only=False):
         from .providers import is_ollama_local
         rows=[]
         for p in self.store.all("provider"):
-            if p.get("generation_pending") is True:continue
+            if p.get("generation_pending") is True or (p.get("local_chat_only") is True and not include_chat_only):continue
             try:
                 checked=validate_provider(p)
                 secret=self.store.secret(p)
