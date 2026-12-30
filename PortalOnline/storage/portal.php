@@ -72,9 +72,7 @@ function login_user(int $id): void {$h=q('SELECT password_hash FROM ph_users WHE
 function must_user(): array {if(!$u=user())go('login');return $u;}
 function must_owner(): array {$u=must_user();if($u['role']!=='owner'){http_response_code(403);exit('Acesso restrito à administração.');}return $u;}
 function portal_require_owner_api(): void {
-    portal_session();
-    try{$u=user();}catch(Throwable){$u=null;}
-    if(!$u||$u['role']!=='owner'){http_response_code(401);header('Content-Type: application/json; charset=utf-8');echo '{"ok":false,"error":"Entre na conta administradora do portal."}';exit;}
+    http_response_code(403);header('Content-Type: application/json; charset=utf-8');echo '{"ok":false,"error":"Use a Central online da conta do cliente."}';exit;
 }
 function throttle(string $type,string $identity,int $max=8,int $period=900): void {
     $key=hash_hmac('sha256',$type.'|'.($_SERVER['REMOTE_ADDR']??'').'|'.$identity,(string)cfg()['app_key']);
@@ -154,6 +152,7 @@ function process(string $action): never {
     }
     if($action==='logout'){$_SESSION=[];session_regenerate_id(true);go();}
     $u=must_user();
+    if($u['role']!=='client'&&(str_starts_with($action,'device_')||in_array($action,['request_plan','ticket'],true)))throw new DomainException('Esta função pertence à área do cliente.');
     if(str_starts_with($action,'device_'))acc_web_action($action,$u);
     if($action==='profile'){q('UPDATE ph_users SET name=? WHERE id=?',[txt('name',120),$u['id']]);notice('Perfil atualizado.');go('profile');}
     if($action==='change_password'){
@@ -172,6 +171,15 @@ function process(string $action): never {
        q('INSERT INTO ph_tickets (user_id,subject,message) VALUES (?,?,?)',[$u['id'],txt('subject',160),txt('message',5000)]);notice('Solicitação de atendimento enviada.');go('support');
     }
     must_owner();
+    if($action==='client_create'){
+       $name=txt('name',120);$email=email_field();$pw=pass_field('password',true);
+       if(!hash_equals($pw,pass_field('confirm')))throw new DomainException('As senhas não coincidem.');
+       $plan=(int)txt('plan',20,false);
+       if($plan&&!q('SELECT id FROM ph_plans WHERE id=? AND active=1',[$plan])->fetch())throw new DomainException('Plano indisponível.');
+       try{q("INSERT INTO ph_users (name,email,password_hash,role,status,plan_id) VALUES (?,?,?,'client','active',?)",[$name,$email,hash_pass($pw),$plan?:null]);}
+       catch(PDOException $x){if($x->getCode()==='23000')throw new DomainException('E-mail já cadastrado.');throw $x;}
+       notice('Cliente cadastrado. Nenhuma cobrança foi realizada.');go('admin_clients');
+    }
     if($action==='plan_save'){
        $id=(int)txt('plan',20,false);$name=txt('name',80);$desc=txt('description',800);
        $price=txt('price',12,false);$cents=null;if($price!==''){if(!preg_match('/^\d{1,7}(?:[.,]\d{1,2})?$/D',$price))throw new DomainException('Preço inválido.');$cents=(int)round((float)str_replace(',','.',$price)*100);}

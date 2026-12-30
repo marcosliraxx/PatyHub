@@ -1,16 +1,17 @@
 <?php
 declare(strict_types=1);
 const ACCOUNT_API_LIMIT=800000;
-function entitlement(array $u): bool {return ($u['status']??'')==='active'&&(($u['role']??'')==='owner'||!empty($u['plan_id']));}
+function entitlement(array $u): bool {return ($u['status']??'')==='active'&&(($u['role']??'')==='client'&&!empty($u['plan_id']));}
 function acc_secret(mixed $v): bool {return is_string($v)&&preg_match('/^[A-Za-z0-9_-]{32,128}$/D',$v)===1;}
 function acc_id(mixed $v): bool {return is_string($v)&&preg_match('/^[a-f0-9]{32}$/D',$v)===1;}
 function acc_str(mixed $v,int $max): string {if(!is_string($v)||!preg_match('//u',$v))return ''; $v=substr($v,0,$max);while($v!==''&&!preg_match('//u',$v))$v=substr($v,0,-1);return $v;}
 function acc_online(array $d): bool {return (bool)$d['active']&&!(bool)$d['revoked']&&time()-(int)$d['last_seen']<30;}
 function acc_tx(callable $cb): mixed { $p=db();$p->beginTransaction();try{$out=$cb();$p->commit();return $out;}catch(Throwable $e){$p->rollBack();throw $e;} }
 function acc_lock_user(int $id): array {
-    $u=q('SELECT id,role,status,plan_id FROM ph_users WHERE id=? FOR UPDATE',[$id])->fetch();
+    $u=q('SELECT id,name,email,role,status,plan_id FROM ph_users WHERE id=? FOR UPDATE',[$id])->fetch();
     if(!$u||!entitlement($u))throw new DomainException('Conta sem acesso ativo à Central.');return $u;
 }
+function acc_identity(array $u): array {return ['name'=>(string)$u['name'],'email'=>(string)$u['email']];}
 function acc_owned(int $uid,int $id,bool $lock=false): array {
     $d=q('SELECT id,user_id,name,generation,active,revoked,last_seen,allow_mission,allow_computer FROM ph_devices WHERE id=? AND user_id=?'.($lock?' FOR UPDATE':''),[$id,$uid])->fetch();
     if(!$d)throw new DomainException('Computador não encontrado.');return $d;
@@ -31,6 +32,7 @@ function acc_generate(array $u): void {
     go('devices');
 }
 function acc_web_action(string $a,array $u): never {
+    if(($u['role']??'')!=='client')throw new DomainException('A Central online está disponível somente na área do cliente.');
     if($a==='device_code'){acc_generate($u);exit;}
     if($a!=='device_revoke'&&!entitlement($u))throw new DomainException('Ative um plano antes de usar a Central.');
     $id=(int)txt('device',20);
@@ -71,20 +73,20 @@ function acc_enroll(array $p): array {
     $hint=q('SELECT user_id FROM ph_activation_codes WHERE code_hash=?',[$codehash])->fetch();
     if(!$hint)throw new DomainException('Chave de instalação inválida.');
     return acc_tx(function()use($p,$codehash,$tokenhash,$gen,$hint){
-        $uid=(int)$hint['user_id'];acc_lock_user($uid);
+        $uid=(int)$hint['user_id'];$account=acc_identity(acc_lock_user($uid));
         $c=q('SELECT * FROM ph_activation_codes WHERE code_hash=? AND user_id=? FOR UPDATE',[$codehash,$uid])->fetch();
         if(!$c||$c['expires']<time())throw new DomainException('Chave de instalação inválida.');
         if($c['device_id']){
             $d=q('SELECT id,token_hash,revoked FROM ph_devices WHERE id=? AND user_id=? FOR UPDATE',[$c['device_id'],$uid])->fetch();
             if(!$d||$d['revoked']||!hash_equals($d['token_hash'],$tokenhash))throw new DomainException('Chave de instalação inválida.');
-            return ['ok'=>true,'device_id'=>(int)$d['id']];
+            return ['ok'=>true,'device_id'=>(int)$d['id'],'account'=>$account];
         }
         if((int)q('SELECT COUNT(*) FROM ph_devices WHERE user_id=? AND revoked=0',[$uid])->fetchColumn()>=10)throw new DomainException('Limite de computadores atingido.');
         if(q('SELECT id FROM ph_devices WHERE token_hash=?',[$tokenhash])->fetch())throw new DomainException('Credencial já existente. Desconecte a instalação anterior.');
         $name=trim(acc_str($p['device_name']??'Computador Windows',120));if($name==='')$name='Computador Windows';
         q('INSERT INTO ph_devices (user_id,name,token_hash,generation) VALUES (?,?,?,?)',[$uid,$name,$tokenhash,$gen]);$id=(int)db()->lastInsertId();
         q('UPDATE ph_activation_codes SET device_id=? WHERE code_hash=?',[$id,$codehash]);
-        return ['ok'=>true,'device_id'=>$id];
+        return ['ok'=>true,'device_id'=>$id,'account'=>$account];
     });
 }
 function acc_device(array $p): array {
@@ -95,7 +97,7 @@ function acc_device(array $p): array {
     $hint=q('SELECT id,user_id FROM ph_devices WHERE token_hash=?',[$hash])->fetch();
     if(!$hint)throw new DomainException('Dispositivo não autorizado.');
     return acc_tx(function()use($p,$a,$hash,$hint){
-        acc_lock_user((int)$hint['user_id']);
+        $account=acc_identity(acc_lock_user((int)$hint['user_id']));
         $d=q('SELECT * FROM ph_devices WHERE id=? AND token_hash=? FOR UPDATE',[$hint['id'],$hash])->fetch();
         if(!$d||$d['revoked'])throw new DomainException('Dispositivo não autorizado.');
         $id=(int)$d['id'];$g=$p['generation']??null;
@@ -108,7 +110,7 @@ function acc_device(array $p): array {
                 acc_retire($id);
                 q('UPDATE ph_devices SET generation=?,active=1,last_seen=?,allow_mission=0,allow_computer=0 WHERE id=?',[$g,time(),$id]);
             }
-            return ['ok'=>true];
+            return ['ok'=>true,'account'=>$account];
         }
         if(!$d['active']||!hash_equals($d['generation'],$g))throw new DomainException('Acesso desativado.');
         if($a==='ack'){
@@ -127,7 +129,7 @@ function acc_device(array $p): array {
         q('DELETE FROM ph_device_jobs WHERE device_id=? AND created<?',[$id,time()-2592000]); // 30 days
         $j=q("SELECT id,kind,objective FROM ph_device_jobs WHERE device_id=? AND generation=? AND (delivery='pending' OR (delivery='sent' AND sent<?)) ORDER BY created,id LIMIT 1",[$id,$g,time()-10])->fetch();
         if($j){q("UPDATE ph_device_jobs SET delivery='sent',sent=? WHERE id=? AND device_id=?",[time(),$j['id'],$id]);$j['generation']=$g;}
-        return ['ok'=>true,'command'=>$j?:null];
+        return ['ok'=>true,'command'=>$j?:null,'account'=>$account];
     });
 }
 function acc_reply(array $out,int $status=200): never {http_response_code($status);header('Content-Type: application/json; charset=utf-8');echo json_encode($out,JSON_UNESCAPED_UNICODE|JSON_INVALID_UTF8_SUBSTITUTE);exit;}

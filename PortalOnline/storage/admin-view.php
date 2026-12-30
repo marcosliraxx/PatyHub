@@ -126,6 +126,12 @@ if($view==='admin'):
     $rows=q('SELECT u.id,u.name,u.email,u.status,u.created_at,p.name AS plan'.$from.' ORDER BY u.id DESC LIMIT 25 OFFSET '.$offset,$params)->fetchAll();
     heading('ADMINISTRAÇÃO','Clientes','Gerencie contas, situação e planos vinculados.');
 ?>
+    <section class="adm-panel adm-add-plan"><details class="adm-details">
+    <summary><span class="adm-icon"><?=admin_icon('plus')?></span><span><strong>Novo cliente</strong><small>Cadastro administrativo de uma conta.</small></span></summary>
+    <div class="adm-details-body"><?php $opt='<option value="">Sem plano</option>';foreach(plans() as $p)$opt.='<option value="'.e($p['id']).'">'.e($p['name']).'</option>';
+    echo form('client_create','<div class="adm-form-grid">'.field('Nome','name','text','','required maxlength="120"').field('E-mail','email','email','','required autocomplete="off"').field('Senha','password','password','','required autocomplete="new-password"').field('Confirmar','confirm','password','','required autocomplete="new-password"').'</div><label>Plano<select name="plan">'.$opt.'</select></label>','Cadastrar cliente');?></div>
+    </details></section>
+
     <section class="adm-panel">
         <div class="adm-panel-head"><div><h2>Contas cadastradas</h2><p><?=admin_num($total)?> registro(s) encontrados</p></div><span class="adm-icon"><?=admin_icon('clients')?></span></div>
         <?php admin_filter('admin_clients',$search,$status,$statuses,'Nome, e-mail ou plano');?>
