@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/chat-sync.php';
+require_once __DIR__.'/settings-sync.php';
 const ACCOUNT_API_LIMIT=800000;
 function entitlement(array $u): bool {return ($u['status']??'')==='active'&&(($u['role']??'')==='client'&&!empty($u['plan_id'])&&(!array_key_exists('plan_active',$u)||(bool)$u['plan_active']));}
 function acc_secret(mixed $v): bool {return is_string($v)&&preg_match('/^[A-Za-z0-9_-]{32,128}$/D',$v)===1;}
@@ -31,7 +32,7 @@ function acc_identity(array $u,array $p=[]): array {
     return $out;
 }
 function acc_owned(int $uid,int $id,bool $lock=false): array {
-    $d=q('SELECT id,user_id,name,generation,active,revoked,paused,last_seen,allow_mission,allow_computer,allow_chat,allow_history,allow_update,client_version FROM ph_devices WHERE id=? AND user_id=?'.($lock?' FOR UPDATE':''),[$id,$uid])->fetch();
+    $d=q('SELECT id,user_id,name,generation,active,revoked,paused,last_seen,allow_mission,allow_computer,allow_chat,allow_history,allow_update,allow_settings,client_version FROM ph_devices WHERE id=? AND user_id=?'.($lock?' FOR UPDATE':''),[$id,$uid])->fetch();
     if(!$d)throw new DomainException('Computador não encontrado.');return $d;
 }
 function acc_retire(int $id): void {
@@ -55,7 +56,7 @@ function acc_web_action(string $a,array $u): never {
     if($a!=='device_revoke'&&!entitlement($u))throw new DomainException('Ative um plano antes de usar a Central.');
     $id=(int)txt('device',20);
     if($a==='device_revoke'){
-        acc_tx(function()use($u,$id){q('SELECT id FROM ph_users WHERE id=? FOR UPDATE',[$u['id']]);acc_owned((int)$u['id'],$id,true);q('UPDATE ph_devices SET active=0,revoked=1,last_seen=0,allow_mission=0,allow_computer=0,allow_chat=0,allow_history=0,allow_update=0,client_version="",generation="" WHERE id=?',[$id]);acc_retire($id);history_clear($id);});
+        acc_tx(function()use($u,$id){q('SELECT id FROM ph_users WHERE id=? FOR UPDATE',[$u['id']]);acc_owned((int)$u['id'],$id,true);q('UPDATE ph_devices SET active=0,revoked=1,last_seen=0,allow_mission=0,allow_computer=0,allow_chat=0,allow_history=0,allow_update=0,allow_settings=0,client_version="",generation="" WHERE id=?',[$id]);acc_retire($id);history_clear($id);settings_clear($id);});
         notice('Computador desconectado. Tarefas já recebidas devem ser gerenciadas na Central.');go('devices');
     }
     if($a==='device_pause'||$a==='device_resume'){
@@ -183,7 +184,7 @@ function acc_device(array $p): array {
     $a=$p['action']??null;if($a==='enroll')return acc_enroll($p);
     if($a==='enroll_account')return acc_enroll_password($p);
     $token=$p['device_token']??null;
-    if(!acc_secret($token)||!in_array($a,['activate','disable','poll','ack','verify'],true))throw new DomainException('Dispositivo não autorizado.');
+    if(!acc_secret($token)||!in_array($a,['activate','disable','poll','ack','verify','settings_fetch'],true))throw new DomainException('Dispositivo não autorizado.');
     $hash=hash('sha256',$token);
     $hint=q('SELECT id,user_id FROM ph_devices WHERE token_hash=?',[$hash])->fetch();
     if(!$hint)throw new DomainException('Dispositivo não autorizado.');
@@ -193,17 +194,18 @@ function acc_device(array $p): array {
         if(!$d||$d['revoked'])throw new DomainException('Dispositivo não autorizado.');
         $id=(int)$d['id'];$g=$p['generation']??null;
         if($a==='disable'){
-            q('UPDATE ph_devices SET active=0,last_seen=0,allow_mission=0,allow_computer=0,allow_chat=0,allow_history=0,allow_update=0,client_version="",generation="" WHERE id=?',[$id]);acc_retire($id);history_clear($id);return ['ok'=>true];
+            q('UPDATE ph_devices SET active=0,last_seen=0,allow_mission=0,allow_computer=0,allow_chat=0,allow_history=0,allow_update=0,allow_settings=0,client_version="",generation="" WHERE id=?',[$id]);acc_retire($id);history_clear($id);settings_clear($id);return ['ok'=>true];
         }
         if(!acc_id($g))throw new DomainException('Solicitação recusada.');
         if($a==='activate'){
             if($d['generation']!==$g||!$d['active']){
-                acc_retire($id);history_clear($id);
-                q('UPDATE ph_devices SET generation=?,active=1,last_seen=?,allow_mission=0,allow_computer=0,allow_chat=0,allow_history=0,allow_update=0,client_version="" WHERE id=?',[$g,time(),$id]);
+                acc_retire($id);history_clear($id);settings_clear($id);
+                q('UPDATE ph_devices SET generation=?,active=1,last_seen=?,allow_mission=0,allow_computer=0,allow_chat=0,allow_history=0,allow_update=0,allow_settings=0,client_version="" WHERE id=?',[$g,time(),$id]);
             }
             return ['ok'=>true,'licensed'=>true,'account'=>$account];
         }
         if(!$d['active']||!hash_equals($d['generation'],$g))throw new DomainException('Acesso desativado.');
+        if($a==='settings_fetch')return settings_fetch($d,$p);
         if($a==='verify')return ['ok'=>true,'licensed'=>true,'account'=>$account];
         if($a==='ack'){
             $ack=$p['ack']??null;if(!is_array($ack)||!acc_id($ack['id']??null)||!is_bool($ack['accepted']??null))throw new DomainException('Solicitação recusada.');
@@ -216,6 +218,8 @@ function acc_device(array $p): array {
         $version=$s['client_version']??'';$version=is_string($version)&&preg_match('/^v?\d+\.\d+\.\d+(?:[-+][a-zA-Z0-9.-]{1,20})?$/D',$version)&&strlen($version)<=32?$version:'';
         q('UPDATE ph_devices SET last_seen=?,allow_mission=?,allow_computer=?,allow_chat=?,client_version=? WHERE id=?',[time(),($pol['mission']??false)===true?1:0,($pol['computer']??false)===true?1:0,($pol['chat']??false)===true?1:0,$version,$id]);
         $update=($pol['update']??false)===true;if($update!==!empty($d['allow_update']))q('UPDATE ph_devices SET allow_update=? WHERE id=?',[$update?1:0,$id]);
+        $settings=($pol['settings']??false)===true;if($settings!==!empty($d['allow_settings']))q('UPDATE ph_devices SET allow_settings=? WHERE id=?',[$settings?1:0,$id]);
+        if(!$settings){if(!empty($d['allow_settings']))settings_clear($id);}elseif(isset($s['config_sync'])){try{$configOk=settings_sync($id,$g,$s['config_sync']);}catch(DomainException){$configOk=false;}} 
         $history=($pol['history']??false)===true;
         if($history!==!empty($d['allow_history']))q('UPDATE ph_devices SET allow_history=? WHERE id=?',[$history?1:0,$id]);
         if(!$history){if(!empty($d['allow_history']))history_clear($id);}
@@ -231,7 +235,7 @@ function acc_device(array $p): array {
         if($j&&($pol[$j['kind']]??false)!==true){q("UPDATE ph_device_jobs SET delivery='rejected',message='Permissão local não disponível.' WHERE id=? AND device_id=?",[$j['id'],$id]);$j=false;}
         if($j&&$j['kind']==='chat'&&$history){$j['chat_id']=(string)(q('SELECT chat_id FROM ph_device_jobs WHERE id=? AND device_id=? AND generation=?',[$j['id'],$id,$g])->fetchColumn()??'');}
         if($j){q("UPDATE ph_device_jobs SET delivery='sent',sent=? WHERE id=? AND device_id=?",[time(),$j['id'],$id]);$j['generation']=$g;}
-        return ['ok'=>true,'licensed'=>true,'command'=>$j?:null,'account'=>$account]+(($historyOk??true)?[]:['history_ok'=>false]);
+        return ['ok'=>true,'licensed'=>true,'command'=>$j?:null,'account'=>$account]+(($historyOk??true)?[]:['history_ok'=>false])+(isset($configOk)?['config_ok'=>$configOk]:[]);
     });
 }
 function acc_reply(array $out,int $status=200): never {http_response_code($status);header('Content-Type: application/json; charset=utf-8');echo json_encode($out,JSON_UNESCAPED_UNICODE|JSON_INVALID_UTF8_SUBSTITUTE);exit;}
@@ -241,7 +245,7 @@ function acc_reply(array $out,int $status=200): never {http_response_code($statu
 function acc_bearer_payload(array $p,mixed $authorization):array {
     if($authorization===null||$authorization==='')return $p;
     if(!is_string($authorization)||!preg_match('/^Bearer ([A-Za-z0-9_-]{32,128})$/Di',$authorization,$m)||
-       array_key_exists('device_token',$p)||!in_array($p['action']??null,['activate','verify','poll','ack','disable'],true))
+       array_key_exists('device_token',$p)||!in_array($p['action']??null,['activate','verify','poll','ack','disable','settings_fetch'],true))
         throw new DomainException('Dispositivo não autorizado.');
     $p['device_token']=$m[1];
     return $p;

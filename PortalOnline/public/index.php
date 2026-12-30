@@ -60,7 +60,7 @@ function portal_devices_context(array $u,mixed $requested):array{
  // The selector is a page-local context, never a session-global target.
  // Only devices from the authenticated client's own, active-entitlement list
  // can be selected. Invalid/foreign/revoked IDs never choose another computer.
- $devices=entitlement($u)?q('SELECT id,name,active,revoked,paused,last_seen,allow_mission,allow_computer,allow_chat,allow_history,allow_update,generation,client_version,created_at FROM ph_devices WHERE user_id=? AND revoked=0 ORDER BY id DESC',[$u['id']])->fetchAll():[];
+ $devices=entitlement($u)?q('SELECT id,name,active,revoked,paused,last_seen,allow_mission,allow_computer,allow_chat,allow_history,allow_update,allow_settings,generation,client_version,created_at FROM ph_devices WHERE user_id=? AND revoked=0 ORDER BY id DESC',[$u['id']])->fetchAll():[];
  $id=(is_string($requested)||is_int($requested))?filter_var($requested,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]):false;
  $selected=null;foreach($devices as $d)if($id!==false&&(int)$d['id']===$id){$selected=$d;break;}
  return ['devices'=>$devices,'selected'=>$selected,'id'=>$selected?(int)$selected['id']:0];

@@ -293,6 +293,9 @@ class Handler(BaseHTTPRequestHandler):
             if path=="/api/v3":
                 from .workbench import summary
                 self._json(200,summary(self.server.engine));return
+            if path=="/api/appearance-settings":
+                from .appearance_settings import get
+                self._json(200,{"ok":True,**get(self.server.engine.store)});return
             if path=="/api/hosted-mobile/settings":
                 hosted=getattr(self.server.engine,"hosted_mobile",None)
                 self._json(200,{"ok":True,**(hosted.settings() if hosted else {"enabled":False,"available":False})});return
@@ -454,6 +457,11 @@ class Handler(BaseHTTPRequestHandler):
                 from .windows_uninstall import launch
                 if self.server.github_update.active:raise EngineError("Aguarde a atualização terminar.")
                 value.update(launch(self.server.web_dir.parent,e.store.directory,d))
+            elif path=="/api/appearance-settings":
+                if not self._origin_guard(required=True):return
+                from .appearance_settings import save
+                if set(d)!={"values","expected_revision"}:raise EngineError("Configuração inválida.")
+                value.update(save(e.store,d["values"],expected_revision=d["expected_revision"]))
             elif path=="/api/hosted-mobile/settings":
                 hosted=getattr(e,"hosted_mobile",None)
                 if not hosted:raise EngineError("Acesso próprio indisponível.")

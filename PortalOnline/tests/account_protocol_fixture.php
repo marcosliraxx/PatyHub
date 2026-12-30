@@ -106,20 +106,21 @@ function q(string $sql,array $p=[]): Result {
     if(str_starts_with($s,'insert into ph_devices')){
         $id=++$d->last;
         $d->devices[$id]=['id'=>$id,'user_id'=>(int)$p[0],'name'=>$p[1],'token_hash'=>$p[2],'generation'=>$p[3],
-            'active'=>0,'revoked'=>0,'paused'=>0,'last_seen'=>0,'allow_mission'=>0,'allow_computer'=>0,'allow_chat'=>0,'allow_history'=>0,'allow_update'=>0,'client_version'=>''];
+            'active'=>0,'revoked'=>0,'paused'=>0,'last_seen'=>0,'allow_mission'=>0,'allow_computer'=>0,'allow_chat'=>0,'allow_history'=>0,'allow_update'=>0,'allow_settings'=>0,'client_version'=>''];
         return new Result;
     }
     if(str_starts_with($s,'update ph_devices set active=0')){
-        $id=(int)$p[0];$v=['active'=>0,'last_seen'=>0,'allow_mission'=>0,'allow_computer'=>0,'allow_chat'=>0,'allow_history'=>0,'allow_update'=>0,'client_version'=>'','generation'=>''];
+        $id=(int)$p[0];$v=['active'=>0,'last_seen'=>0,'allow_mission'=>0,'allow_computer'=>0,'allow_chat'=>0,'allow_history'=>0,'allow_update'=>0,'allow_settings'=>0,'client_version'=>'','generation'=>''];
         if(str_contains($s,'revoked=1'))$v['revoked']=1;
         $d->devices[$id]=array_replace($d->devices[$id],$v);return new Result;
     }
     if(str_starts_with($s,'update ph_devices set generation=?,active=1')){
-        $id=(int)$p[2];$d->devices[$id]=array_replace($d->devices[$id],['generation'=>$p[0],'active'=>1,'last_seen'=>$p[1],'allow_mission'=>0,'allow_computer'=>0,'allow_chat'=>0,'allow_history'=>0,'allow_update'=>0,'client_version'=>'']);return new Result;
+        $id=(int)$p[2];$d->devices[$id]=array_replace($d->devices[$id],['generation'=>$p[0],'active'=>1,'last_seen'=>$p[1],'allow_mission'=>0,'allow_computer'=>0,'allow_chat'=>0,'allow_history'=>0,'allow_update'=>0,'allow_settings'=>0,'client_version'=>'']);return new Result;
     }
     if(str_starts_with($s,'update ph_devices set last_seen=?')){
         $id=(int)$p[5];$d->devices[$id]=array_replace($d->devices[$id],['last_seen'=>$p[0],'allow_mission'=>$p[1],'allow_computer'=>$p[2],'allow_chat'=>$p[3],'client_version'=>$p[4]]);return new Result;
     }
+    if(str_starts_with($s,'update ph_devices set allow_settings=?')){$d->devices[(int)$p[1]]['allow_settings']=$p[0];return new Result;}
     if(str_starts_with($s,'update ph_devices set allow_update=?')){$d->devices[(int)$p[1]]['allow_update']=$p[0];return new Result;}
     if(str_starts_with($s,'update ph_devices set name=?')){
         $d->devices[(int)$p[1]]['name']=$p[0];return new Result;
@@ -153,6 +154,8 @@ function q(string $sql,array $p=[]): Result {
        if(count($p)===3){$c=$d->chats[implode(':',$p)]??null;return new Result(!$c?false:(str_starts_with($s,'select total')?$c['total']:$c['chat_id']));}
        return new Result(array_values(array_filter($d->chats,fn($c)=>$c['device_id']===$p[0]&&$c['generation']===$p[1])));
     }
+    if(str_starts_with($s,'delete from ph_device_settings_uploads')||str_starts_with($s,'delete from ph_device_settings'))return new Result;
+    if(str_starts_with($s,'delete from ph_device_jobs where device_id')&&str_contains($s,'kind=settings'))return new Result;
     if(str_starts_with($s,'delete from ph_device_chat_messages')||str_starts_with($s,'delete from ph_device_chats')){
        $k=str_contains($s,'messages')?'messages':'chats';foreach($d->$k as $key=>$v)if($v['device_id']===$p[0]&&(count($p)<2||$v['generation']===$p[1])&&(count($p)<3||$v['chat_id']===$p[2])&&(count($p)<4||$v['position']>=$p[3]))unset($d->{$k}[$key]);return new Result;
     }
@@ -310,6 +313,11 @@ device($ta,$ga,'ack',['ack'=>['id'=>$up2,'accepted'=>true]]);device($ta,$ga,'pol
 rejects(fn()=>update_request($a,$ida,$up3),'installing update blocks another request');
 device($ta,$ga,'poll',['snapshot'=>['policy'=>['update'=>true],'client_version'=>'v4.0.18','jobs'=>[['request_id'=>$up2,'kind'=>'update','status'=>'completed','result'=>'Versão confirmada']]]]);check($db->jobs[$up2]['job_status']==='completed'&&$db->devices[$ida]['client_version']==='v4.0.18','completion and version separately reported');
 update_request($a,$ida,$up3);check(device($ta,$ga,'poll',$policy)['command']===null&&!$db->devices[$ida]['allow_update']&&$db->jobs[$up3]['delivery']==='rejected','withdrawn permission prevents update dispatch');
+$badConfig=['snapshot'=>['policy'=>['settings'=>true,'mission'=>true],'config_sync'=>['revision'=>'bad']]];
+$answer=device($ta,$ga,'poll',$badConfig);check(($answer['config_ok']??null)===false&&$db->devices[$ida]['allow_settings']===1,'invalid config page explicitly NACKed without breaking poll');
+rejects(fn()=>submit($a,$ida,str_repeat('8',32),'settings','arbitrary command'),'generic submit cannot invoke settings');
+device($ta,$ga,'poll',$policy);check(!$db->devices[$ida]['allow_settings'],'legacy/withdrawn settings permission disabled');
+rejects(fn()=>device($ta,$ga,'settings_fetch',['request_id'=>str_repeat('8',32),'offset'=>0]),'settings fetch disabled after opt-out');
 $rid3=str_repeat('3',32);submit($a,$ida,$rid3);
 device($ta,$gc,'activate');
 check($db->jobs[$rid3]['delivery']==='cancelled','generation change retires pending tasks');

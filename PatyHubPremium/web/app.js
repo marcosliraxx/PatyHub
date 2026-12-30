@@ -30,7 +30,7 @@ const icons={
   sparkle:'<path d="m12 2 2.7 7.3L22 12l-7.3 2.7L12 22l-2.7-7.3L2 12l7.3-2.7L12 2Z"/>'
 };
 function ico(name){return '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">'+(icons[name]||icons.info)+'</svg>'}
-const VERSION = document.querySelector("meta[name=paty-version]")?.content||"4.0.17";
+const VERSION = document.querySelector("meta[name=paty-version]")?.content||"4.0.18";
 const TOKEN = $('meta[name="paty-token"]').content;
 let data={providers:[],catalogue:[],agents:[],missions:[],settings:{},platform:{},chats:[],assistant_profile:{}}, mission=null, page=window.PatyHubWorkspace.initial||"chat", missionId=null, missionTab="runs";
 const chatFollow=new Set(),deletedChats=new Set();
@@ -849,7 +849,70 @@ try{
   for(const [key,choices] of [["localVoice",localVoiceOptions],["realtimeVoice",realtimeVoiceOptions],["voiceStyle",voiceStyleOptions],["voiceMaturity",voiceMaturityOptions]])if(choices.some(([id])=>id===v[key]))appearance[key]=v[key];
 }catch(e){}
 function applyAppearance(){const shell=$("#shell");if(shell){shell.dataset.patyTheme=appearance.theme;shell.dataset.patyLook=appearance.look;}}
-function saveAppearance(){try{localStorage.setItem("patyhub-appearance",JSON.stringify(appearance))}catch(e){}applyAppearance();}
+// The Central stores authoritative exact preferences. Browser-only legacy values
+// are offered once, and only when the Central reports revision zero.
+const appearanceKeys=["theme","look","voiceMode","localVoice","realtimeVoice","voiceStyle","voiceMaturity","rate","brainMode"];
+const appearanceChoices={theme:["teal","blue","violet","amber","rose"],look:["orb","humanoid"],voiceMode:["local","realtime"],localVoice:localVoiceOptions.map(([id])=>id),realtimeVoice:realtimeVoiceOptions.map(([id])=>id),voiceStyle:voiceStyleOptions.map(([id])=>id),voiceMaturity:voiceMaturityOptions.map(([id])=>id),brainMode:["local","auto","online"]};
+const legacyAppearance=Object.fromEntries(appearanceKeys.map(k=>[k,k==="brainMode"?brainMode:appearance[k]]));
+let appearanceRemote=null,appearanceSyncBusy=false,appearanceWriteBusy=false,appearanceEpoch=0;
+function validAppearance(values){
+  return values&&Object.keys(values).length===appearanceKeys.length&&appearanceKeys.every(k=>Object.hasOwn(values,k)&&(k==="rate"?Number.isFinite(values[k])&&values[k]>=.75&&values[k]<=1.5:appearanceChoices[k].includes(values[k])));
+}
+function validAppearanceReceipt(r){
+  return r&&Number.isSafeInteger(r.revision)&&r.revision>=0&&r.initialized===(r.revision>0)&&validAppearance(r.values);
+}
+function activeAppearanceVoice(){return Boolean(window.PatyLocalVoice?.busy?.()||realtimeSession||voiceSession||chatRecognition||chatSpeaking);}
+function paintAppearanceReceipt(r){
+  if(!validAppearanceReceipt(r))return false;
+  if(appearanceRemote&&r.revision<appearanceRemote.revision)return false;
+  appearanceRemote=r;
+  let changed=false;
+  for(const key of appearanceKeys){
+    // New voice/brain choices become effective when the active voice session ends.
+    if(key!=="theme"&&key!=="look"&&activeAppearanceVoice())continue;
+    if(key==="brainMode"){if(brainMode!==r.values[key]){brainMode=r.values[key];changed=true;}}
+    else if(appearance[key]!==r.values[key]){appearance[key]=r.values[key];changed=true;}
+  }
+  if(changed){
+    applyAppearance();
+    // Patch the existing chat (keeps draft, selection and canvas). Never replace
+    // an open modal, unrelated settings page or active capture.
+    if(!modal.open&&(page==="chat"||page==="control"))render(false);
+    syncLocalVoiceControl();syncPresence();
+  }
+  return true;
+}
+async function syncAppearance(){
+  if(appearanceSyncBusy||appearanceWriteBusy)return;
+  appearanceSyncBusy=true;const epoch=appearanceEpoch;
+  try{
+    let r=await api("/api/appearance-settings");
+    if(!validAppearanceReceipt(r)||epoch!==appearanceEpoch)return;
+    if(!r.initialized){
+      try{r=await post("/api/appearance-settings",{values:legacyAppearance,expected_revision:0});}
+      catch(e){r=await api("/api/appearance-settings");}
+    }
+    if(epoch===appearanceEpoch)paintAppearanceReceipt(r);
+  }catch(e){}finally{appearanceSyncBusy=false;}
+}
+async function saveAppearance(key,value){
+  if(appearanceWriteBusy){toast("Aguarde o ajuste anterior.",true);return;}
+  if(!appearanceRemote||!appearanceRemote.initialized){
+    await syncAppearance();
+    if(!appearanceRemote?.initialized){toast("Não foi possível carregar as preferências da Central.",true);return;}
+  }
+  const values={...appearanceRemote.values,[key]:value};
+  if(!validAppearance(values))return;
+  appearanceWriteBusy=true;++appearanceEpoch;
+  try{
+    const r=await post("/api/appearance-settings",{values,expected_revision:appearanceRemote.revision});
+    if(!paintAppearanceReceipt(r))throw Error("Preferências não confirmadas pela Central.");
+  }catch(e){
+    toast(e.message,true);
+    try{paintAppearanceReceipt(await api("/api/appearance-settings"));}catch(_){}
+    if(page==="control"&&!modal.open)render(true);
+  }finally{appearanceWriteBusy=false;}
+}
 window.PatyVoicePrefs={rate:()=>appearance.rate,localVoice:()=>appearance.localVoice,realtimeVoice:()=>appearance.realtimeVoice,style:()=>appearance.voiceStyle,maturity:()=>appearance.voiceMaturity};
 function voiceChoices(id,label,options,value){return '<label class="field"><span>'+esc(label)+'</span><select id="'+esc(id)+'">'+options.map(([k,t])=>'<option value="'+esc(k)+'"'+(k===value?' selected':'')+'>'+esc(t)+'</option>').join("")+'</select></label>';}
 function appearancePanel(){
@@ -1245,12 +1308,12 @@ async function handle(btn){
    case "companion-dock":window.PatyCompanion?.activate("dock");break;
    case "companion-widget":window.PatyCompanion?.activate("widget");break;
    case "companion-full":navigate("control");break;
-   case "paty-look":if(["orb","humanoid"].includes(btn.dataset.look)){appearance.look=btn.dataset.look;saveAppearance();render(true)}break;
-   case "paty-theme":if(["teal","blue","violet","amber","rose"].includes(btn.dataset.theme)){appearance.theme=btn.dataset.theme;saveAppearance();render(true)}break;
+   case "paty-look":if(["orb","humanoid"].includes(btn.dataset.look)){await saveAppearance("look",btn.dataset.look)}break;
+   case "paty-theme":if(["teal","blue","violet","amber","rose"].includes(btn.dataset.theme)){await saveAppearance("theme",btn.dataset.theme)}break;
    case "paty-voice-mode":
      if(["local","realtime"].includes(btn.dataset.mode)){
        if(window.PatyLocalVoice?.busy?.()||realtimeSession){toast("Encerre a conversa antes de trocar o modo de voz.",true);break;}
-       appearance.voiceMode=btn.dataset.mode;saveAppearance();render(true);syncLocalVoiceControl();
+       await saveAppearance("voiceMode",btn.dataset.mode);
      }break;
    case "voice-preview":if(window.PatyLocalVoice?.busy?.()||realtimeSession){toast("Encerre a conversa antes de ouvir outra voz.",true);break;}if(appearance.voiceMode==="realtime"){await realtimeToggle(true);break;}if(window.PatyLocalVoice?.preview)await window.PatyLocalVoice.preview();else navigate("resources");break;
    case "windows-startup-toggle":{
@@ -1266,7 +1329,7 @@ async function handle(btn){
      break;
    }
    case "bootstrap-toggle":bootstrapInfo=await api("/api/ollama/bootstrap","POST",{enabled:bootstrapInfo.enabled===false});render(true);break;
-   case "brain-mode":if(["auto","local","online"].includes(btn.dataset.mode)){brainMode=btn.dataset.mode;try{localStorage.setItem("patyhub-brain-mode",brainMode)}catch(e){}render(true)}break;
+   case "brain-mode":if(["auto","local","online"].includes(btn.dataset.mode)){await saveAppearance("brainMode",btn.dataset.mode)}break;
    case "companion-realtime":if(page!=="chat")navigate("chat");window.PatyLocalVoice?.stop?.();await realtimeToggle();break;
    case "companion-local-conversation":{
      if(page!=="chat")navigate("chat");
@@ -1351,7 +1414,15 @@ document.addEventListener("click",e=>{
 });
 document.addEventListener("input",e=>{if(e.target.id==="missionSearch"){searchTerm=e.target.value;$("#missionResults").innerHTML=missionResults()}if(e.target.id==="chatInput"){if(chatRecognition&&!voiceSession)stopDictation();chatDrafts.set(chatKey(),e.target.value);syncChatComposer()}});
 document.addEventListener("keydown",e=>{if(e.key==="Escape"&&page!=="chat"&&!modal.open){e.preventDefault();navigate("chat");return;}if(e.target.id==="chatInput"&&!voiceSession&&e.key==="Enter"&&!e.shiftKey&&!e.isComposing){e.preventDefault();submitChat().catch(err=>toast(err.message,true));}});
-document.addEventListener("change",e=>{if(e.target.id==="patyVoiceChoice"||e.target.id==="patyVoiceStyle"||e.target.id==="patyVoiceMaturity"||e.target.id==="patyVoiceRate"){if(window.PatyLocalVoice?.busy?.()||realtimeSession){toast("Encerre a conversa antes de alterar a voz.",true);render(true);return;}}if(e.target.id==="patyVoiceChoice"){const key=appearance.voiceMode==="local"?"localVoice":"realtimeVoice",options=appearance.voiceMode==="local"?localVoiceOptions:realtimeVoiceOptions;if(options.some(([id])=>id===e.target.value)){appearance[key]=e.target.value;saveAppearance()}}if(e.target.id==="patyVoiceStyle"&&voiceStyleOptions.some(([id])=>id===e.target.value)){appearance.voiceStyle=e.target.value;saveAppearance()}if(e.target.id==="patyVoiceMaturity"&&voiceMaturityOptions.some(([id])=>id===e.target.value)){appearance.voiceMaturity=e.target.value;saveAppearance()}if(e.target.id==="patyVoiceRate"){appearance.rate=Number(e.target.value);saveAppearance();const label=$("#voiceRateValue");if(label)label.textContent=appearance.rate.toFixed(2)+"×"}if(e.target.id==="missionFilter"){missionFilter=e.target.value;$("#missionResults").innerHTML=missionResults()}});
+document.addEventListener("change",e=>{
+ const id=e.target.id;
+ if(["patyVoiceChoice","patyVoiceStyle","patyVoiceMaturity","patyVoiceRate"].includes(id)){
+   if(activeAppearanceVoice()){toast("Encerre a conversa antes de alterar a voz.",true);render(true);return;}
+   const key=id==="patyVoiceChoice"?(appearance.voiceMode==="local"?"localVoice":"realtimeVoice"):id==="patyVoiceStyle"?"voiceStyle":id==="patyVoiceMaturity"?"voiceMaturity":"rate";
+   void saveAppearance(key,key==="rate"?Number(e.target.value):e.target.value);
+ }
+ if(id==="missionFilter"){missionFilter=e.target.value;$("#missionResults").innerHTML=missionResults()}
+});
 $("#menuToggle").innerHTML=ico("menu");$("#refreshButton").innerHTML=ico("refresh");$("#closeModal").innerHTML=ico("close");$("#quickMission").innerHTML=ico("plus");
 $("#menuToggle").addEventListener("click",()=>navigate(page==="chat"?"control":"chat"));$("#scrim").addEventListener("click",()=>$("#shell").classList.remove("menu-open"));
 $("#refreshButton").addEventListener("click",()=>window.openGitHubUpdate());
@@ -1359,14 +1430,14 @@ window.PatyCompanion?.bind({state:companionState,ensureChat:()=>{if(page!=="chat
  stopCapture:()=>{window.PatyOverlay?.close();window.PatyVision?.stop?.();if($("#modal")?.open)modalClose();stopVoiceConversation();stopDictation();if(realtimeSession)realtimeStop();window.stage?.stopSharing?.();window.PatyLocalVoice?.stop?.();}});
 applyAppearance();if(window.PatyCompanion){const firstPage=page;window.PatyCompanion.activate("focus",false);if(firstPage!=="chat")navigate(firstPage)}
 else render(true);
-refresh(true,true);interval=setInterval(()=>{if(!document.hidden&&!modal.open)refresh(false,false)},2500);
+void syncAppearance();setInterval(syncAppearance,2500);refresh(true,true);interval=setInterval(()=>{if(!document.hidden&&!modal.open)refresh(false,false)},2500);
 // Do not leave previously visible work on screen after entitlement loss just
 // because a dialog is open or the usual app refresh is temporarily paused.
 let accountLeaseBusy=false;
 async function checkAccountLease(){
   if(accountLeaseBusy)return;accountLeaseBusy=true;
   const ctl=new AbortController(),timer=setTimeout(()=>ctl.abort(),4000);
-  try{await api("/api/session/status","GET",undefined,ctl.signal)}
+  try{await api("/api/session/status","GET",undefined,ctl.signal);void syncAppearance();}
   catch(e){lockAccountShell()}
   finally{clearTimeout(timer);accountLeaseBusy=false}
 }

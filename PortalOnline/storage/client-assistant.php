@@ -18,7 +18,7 @@ $ready=$entitled&&$connected&&!$paused&&($hasMission||($mode!=='mission'&&($hasC
 require __DIR__.'/client-history.php';
 $jobs=[];
 if($entitled&&$selectedDeviceId>0){
-    $jobs=q('SELECT j.id,j.kind,j.objective,j.delivery,j.created,j.message,j.job_status,j.progress,j.result,j.error,d.id AS device_id,d.name AS device FROM ph_device_jobs j JOIN ph_devices d ON d.id=j.device_id WHERE d.user_id=? AND d.id=? AND d.revoked=0 AND j.kind<>\'update\''.($mode==='mission'?" AND j.kind='mission'":($historyOn?" AND j.kind<>'chat'":'')).' ORDER BY j.created DESC,j.id DESC LIMIT 50',[$u['id'],$selectedDeviceId])->fetchAll();
+    $jobs=q('SELECT j.id,j.kind,j.objective,j.delivery,j.created,j.message,j.job_status,j.progress,j.result,j.error,d.id AS device_id,d.name AS device FROM ph_device_jobs j JOIN ph_devices d ON d.id=j.device_id WHERE d.user_id=? AND d.id=? AND d.revoked=0 AND j.kind NOT IN (\'update\',\'settings\')'.($mode==='mission'?" AND j.kind='mission'":($historyOn?" AND j.kind<>'chat'":'')).' ORDER BY j.created DESC,j.id DESC LIMIT 50',[$u['id'],$selectedDeviceId])->fetchAll();
 }
 $waiting=count(array_filter($jobs,fn($j)=>in_array($j['delivery'],['pending','sent'],true)));
 $accepted=count(array_filter($jobs,fn($j)=>$j['delivery']==='accepted'));

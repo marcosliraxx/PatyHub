@@ -1,3 +1,10 @@
+PATYHUB 4.0.18
+- Configurações do computador selecionado disponíveis no portal e no celular, mediante autorização local específica e sincronização por conta e geração.
+- Aparência, tema, avatar neural, vozes, ritmo, estilo e modo de IA persistidos na Central e aplicados ao aplicativo e widget; mudanças de voz aguardam o turno ativo.
+- Instruções completas sincronizadas por páginas UTF-8, com revisões e verificação de integridade. Memória, agentes, modelos locais, preparação de recursos, parâmetros e teste de provedores existentes, inicialização do Windows, regras do piloto e pausa da fila configuráveis pelo portal.
+- Alterações validadas e executadas pelo computador com confirmação de resultado, sem sobrescrever edições concorrentes. Chaves de API existentes, senhas, arquivos, áudio/tela, desinstalação e novas permissões sensíveis permanecem locais.
+- Funcionalidades anteriores, como histórico, atualização remota e mobile, preservadas. Testes de integração controlados; Windows real deve confirmar a aplicação.
+
 PATYHUB 4.0.17
 - Atualização da Central selecionada pelo portal e pelo celular, após autorização local específica. Somente o canal GitHub oficial; nenhum comando, arquivo ou URL do portal é executado.
 - Solicitação persistente e idempotente: aguarda atividades, verifica e instala pacote oficial, informa andamento e confirma o resultado após reinício.

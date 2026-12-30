@@ -6,7 +6,7 @@ $src=$argv[1]??'';$live=$argv[2]??'';$view=$argv[3]??'';
 $routes=['admin','admin_clients','admin_plans','admin_orders','admin_support','account','billing','downloads','devices','operation','profile','support'];
 if(!is_dir($src)||!is_file($live)||!in_array($view,$routes,true))throw new RuntimeException('Argumentos QA inválidos.');
 $dir=$src.'/viewqa-'.bin2hex(random_bytes(6));mkdir($dir,0700);$prefix='phqav_'.bin2hex(random_bytes(4)).'_';
-$files=['portal.php','portal-schema.php','account-schema.php','account-devices.php','chat-sync.php','admin-view.php','customer-view.php','customer-helpers.php','client-assistant.php','device-update-view.php','client-history.php','avatar.php','branding.php'];
+$files=['portal.php','portal-schema.php','account-schema.php','account-devices.php','settings-sync.php','chat-sync.php','admin-view.php','customer-view.php','customer-helpers.php','client-assistant.php','device-update-view.php','client-history.php','avatar.php','branding.php'];
 try{
  foreach($files as $name){file_put_contents($dir.'/'.$name,str_replace('ph_',$prefix,file_get_contents($src.'/'.$name)));chmod($dir.'/'.$name,0600);}
  file_put_contents($dir.'/portal-config.php',"<?php return require ".var_export($live,true).";\n");chmod($dir.'/portal-config.php',0600);
@@ -31,6 +31,6 @@ try{
  if($view==='operation'&&!str_contains($html,'QA objetivo permitido'))throw new RuntimeException('Histórico próprio não exibido.');
  echo "PASS: render ".$view." (".strlen($html)." bytes)\n";
 }finally{
- if(function_exists('db'))foreach(['device_chat_messages','device_chats','device_authorizations','device_jobs','activation_codes','devices','tickets','requests','limits','users','plans','install'] as $name){try{db()->exec('DROP TABLE IF EXISTS '.$prefix.$name);}catch(Throwable){}}
+ if(function_exists('db'))foreach(['device_settings_uploads','device_settings_payloads','device_settings','device_chat_messages','device_chats','device_authorizations','device_jobs','activation_codes','devices','tickets','requests','limits','users','plans','install'] as $name){try{db()->exec('DROP TABLE IF EXISTS '.$prefix.$name);}catch(Throwable){}}
  foreach(array_merge($files,['portal-config.php'])as $name)@unlink($dir.'/'.$name);@rmdir($dir);
 }

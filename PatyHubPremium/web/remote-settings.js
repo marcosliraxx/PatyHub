@@ -135,6 +135,13 @@
         permit.type="button";permit.disabled=!d.remote_update&&(!d.licensed||!d.remote_update_supported);
         permit.onclick=async()=>{if(busy)return;busy=true;permit.disabled=true;try{render(await timedPost("/api/hosted-mobile/settings",{action:"remote_update",enabled:!d.remote_update,confirmed:true},30000));}catch(e){addPageError(root,e)}finally{busy=false;permit.disabled=false}};
         update.append(permit);target.append(update);
+        const config=el("div",null,"config-status");
+        config.append(el("strong","Configurações pelo portal"),el("p",d.remote_settings?"Configuração remota autorizada":"Configuração remota desativada","small"),el("p","Sincroniza as instruções, preferências, memória, agentes e ajustes deste computador com tua conta privada. Não transfere chaves de API, senhas, arquivos nem capturas. Autorizações novas de acesso e segurança permanecem locais.","small muted"));
+        const remoteConfig=el("button",d.remote_settings?"Desativar configurações remotas":"Sincronizar configurações com o portal",d.remote_settings?"secondary compact":"primary compact");
+        remoteConfig.type="button";remoteConfig.disabled=!d.remote_settings&&!d.licensed;
+        remoteConfig.onclick=async()=>{if(busy)return;busy=true;remoteConfig.disabled=true;try{render(await timedPost("/api/hosted-mobile/settings",{action:"remote_settings",enabled:!d.remote_settings,confirmed:true},30000));}catch(e){addPageError(root,e)}finally{busy=false;remoteConfig.disabled=false}};
+        config.append(remoteConfig);target.append(config);
+
       }
       const group=el("div",null,"buttonset"),refresh=el("button","Conferir conexão","secondary compact");
       refresh.type="button";group.append(refresh);target.append(group);
