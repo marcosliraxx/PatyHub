@@ -30,7 +30,7 @@ const icons={
   sparkle:'<path d="m12 2 2.7 7.3L22 12l-7.3 2.7L12 22l-2.7-7.3L2 12l7.3-2.7L12 2Z"/>'
 };
 function ico(name){return '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">'+(icons[name]||icons.info)+'</svg>'}
-const VERSION = document.querySelector("meta[name=paty-version]")?.content||"4.0.18";
+const VERSION = document.querySelector("meta[name=paty-version]")?.content||"4.0.19";
 const TOKEN = $('meta[name="paty-token"]').content;
 let data={providers:[],catalogue:[],agents:[],missions:[],settings:{},platform:{},chats:[],assistant_profile:{}}, mission=null, page=window.PatyHubWorkspace.initial||"chat", missionId=null, missionTab="runs";
 const chatFollow=new Set(),deletedChats=new Set();

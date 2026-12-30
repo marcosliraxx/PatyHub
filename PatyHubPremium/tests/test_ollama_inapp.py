@@ -27,6 +27,16 @@ class SetupInAppTests(unittest.TestCase):
             if result["status"]!="running":return result
             time.sleep(.01)
         self.fail("job did not finish")
+    def test_quality_model_download_explicit_and_never_implicit(self):
+        quality={"id":setup.QUALITY_MODEL,"size":3500000000}
+        with patch.object(setup,"installed_models",return_value=MODELS),patch.object(setup,"pull_model") as pull:
+            self.assertEqual(self.wait(self.service.start(True,model=setup.QUALITY_MODEL))["status"],"failed")
+            pull.assert_not_called()
+        with patch.object(setup,"installed_models",side_effect=[MODELS,MODELS+[quality]]),patch.object(setup,"pull_model") as pull,patch.object(setup,"select_installed",return_value=("provider",setup.QUALITY_MODEL)) as select:
+            result=self.wait(self.service.start(True,model=setup.QUALITY_MODEL,approve_quality=True))
+            self.assertEqual(result["status"],"success",result)
+            self.assertTrue(pull.call_args.kwargs["quality"])
+            self.assertEqual(select.call_args.args[3],setup.QUALITY_MODEL)
     def test_status_and_approval_are_read_only(self):
         with patch.object(app,"find_installed",return_value=None),patch.object(setup,"installed_models",return_value=[]),patch.object(setup,"pull_model") as pull:
             self.assertEqual(self.service.status()["state"],"needs_model")

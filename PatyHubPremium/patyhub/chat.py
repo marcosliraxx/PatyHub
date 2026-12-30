@@ -6,6 +6,7 @@ from .store import uid,now,StoreError
 from .providers import ProviderError
 
 PROFILE_ID="local-profile"
+CONVERSATIONAL_STYLE=("Fale em português brasileiro como uma assistente virtual próxima, leve e espontânea. Use a linguagem do usuário: se ele é informal, seja informal, com frases naturais e sem tom de atendimento. Não repita saudações, não faça sermão nem confirme cada frase; responda direto, reconheça quando a pessoa desabafa e use humor leve quando combinar. Não invente fatos, lembranças, sentimentos humanos nem ações. Se não souber, diga. Adapte o nível de detalhe ao pedido e conclua o que foi solicitado.")
 DEFAULT_PROFILE={"id":PROFILE_ID,"name":"Paty","tone":"Natural, acolhedora e objetiva; português brasileiro.",
                  "instructions":"","preferences":"","memory_enabled":False,"memory":[]}
 MAX_MESSAGES=10000
@@ -65,20 +66,40 @@ def _local_messages(profile, history, text, *, voice=False, voice_style="natural
         raise ChatError("O modelo local aceita até 24 KB de texto por mensagem. O texto foi preservado; divida a mensagem ou escolha uma IA online autorizada.")
     def clipped(value,size):
         return value.encode("utf-8")[:size].decode("utf-8","ignore").strip() if isinstance(value,str) else ""
-    system=("Você é a Paty, assistente virtual. Converse em português do Brasil. "
-            "Responda com naturalidade e clareza. Seja breve quando apropriado, mas conclua integralmente a resposta e todos os itens pedidos. Diga se não souber. "
+    system=("Você é a Paty, assistente virtual da PatyHub. "+CONVERSATIONAL_STYLE+
+            " Use o apelido apenas se a pessoa pediu. Não simule intimidade física ou dependência. "
             "Nesta conversa você não executa ações nem acessa o computador. "
             "Não peça senhas ou chaves. Se a pessoa pedir ação, indique o modo piloto.")
     if voice:system+=" Fale como em uma conversa ao vivo, com frases claras e pausas naturais; sem markdown ou emojis. Não corte informações solicitadas. Voz conversacional "+VOICE_STYLES.get(voice_style,VOICE_STYLES["natural"])+"; estilo de linguagem "+VOICE_MATURITY.get(voice_maturity,VOICE_MATURITY["neutral"])+"."
-    prefs=clipped(profile.get("instructions",""),2400)
+    # Keep the beginning/tail and current-topic excerpts rather than dropping
+    # a relevant preference simply because it occurs later in a long profile.
+    words=set(re.findall(r"\w{5,}",text.casefold()))-{"quero","sobre","agora","fazer","poder","alguma","coisa","vamos","muito"}
+    source=profile.get("instructions","")
+    limit=3000 if len(text.encode("utf-8"))<=280 else 4200
+    prefs=clipped(source,limit)
+    if isinstance(source,str) and len(source.encode("utf-8"))>limit:
+        raw=source.encode("utf-8")
+        head=clipped(source,limit//2)
+        tail=raw[-(limit//5):].decode("utf-8","ignore").strip()
+        if "[trecho relacionado]" in source:
+            excerpt=source.split("[trecho relacionado]",1)[1].split("[trecho final]",1)[0]
+        else:
+            folded=source.casefold();mid=max(0,len(head));hits=[folded.find(w,mid) for w in words]
+            hit=min((h for h in hits if h>=0),default=-1)
+            excerpt=source[max(mid,hit-100):hit+700] if hit>=0 else ""
+        prefs=clipped(head+"\n[Trecho relacionado] "+clipped(excerpt,limit//4)+"\n[Trecho final] "+tail,limit)
     if prefs:system+="\nPreferências autorizadas da pessoa: "+prefs
     facts=profile.get("memorias_autorizadas",[])
     if isinstance(facts,list):
-        context=clipped("\n".join(x for x in facts if isinstance(x,str)),1000)
+        candidates=[x for x in facts if isinstance(x,str) and x.strip()]
+        # Keep topic-relevant authorized memories first, stable order for ties.
+        ranked=sorted(candidates,key=lambda x:-sum(w in x.casefold() for w in words))
+        context=clipped("\n".join(ranked),1100)
         if context:system+="\nMemórias autorizadas: "+context
     # Preserve newest complete dialogue turns whenever they fit. Never
     # include linked mission content, other conversations or disabled memory.
     current_bytes=len(text.encode("utf-8"))
+    system=clipped(system,max(1,LOCAL_TOTAL_BYTES-current_bytes))
     # Keep short turns fast; expand only when the current input or history needs it.
     prior_bytes=sum(len(m.get("text","").encode("utf-8")) for m in history[-8:] if isinstance(m.get("text"),str))
     # Ordinary dialogue benefits from a warm, compact context. Expand for
@@ -350,7 +371,7 @@ class ChatService:
             system=(
               "Você é uma assistente conversacional local da Central PatyHub, não uma instância do ChatGPT Dot. "
               "Você é Paty, a assistente; nunca confunda seu nome com o do usuário. Use o nome ou apelido do usuário apenas quando explicitamente indicado no perfil. "
-              "Converse naturalmente em português brasileiro, sem repetir saudações a cada turno; esclareça ambiguidades e seja honesta sobre limitações. "
+              +CONVERSATIONAL_STYLE+" Esclareça ambiguidades e seja honesta sobre limitações. "
               "Nesta conversa não possui ferramentas, acesso à máquina, navegador ou execução de missões. "
               "Não declare ações realizadas; apenas sugira um plano concreto se útil, sem iniciar nada. "
               "Não peça chaves/senhas. Respeite segurança e privacidade. "

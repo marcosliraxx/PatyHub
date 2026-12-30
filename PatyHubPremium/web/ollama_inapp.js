@@ -77,7 +77,7 @@ async function showOllamaPreparation(){
       html+='<p class="small muted">Ao clicar em Preparar, você autoriza iniciar o Ollama instalado, reutilizar modelo local disponível ou baixar somente <strong>'+esc(model)+'</strong> (cerca de '+esc(state.approx_gb||3.1)+' GB) se não houver modelo compatível. O download pode levar até 30 minutos. A Central testa a resposta local antes de registrar o provedor.</p><div class="buttonset">'+button("Preparar e testar","download","ollama-start","primary compact","",ollamaStarting)+button("Consultar novamente","refresh","ollama-open","secondary compact")+'</div>';
     }else html+='<div class="buttonset">'+button("Consultar novamente","refresh","ollama-open","secondary compact")+'</div>';
     if(Array.isArray(state.compatible_models)&&state.compatible_models.length){
-      html+='<section class="drawer-section"><h3>Modelo da conversa</h3><label class="field"><span>Escolher um modelo instalado</span><select id="ollamaModelChoice"><option value="">Automático (recomendado)</option>'+state.compatible_models.map(m=>'<option value="'+esc(m.id)+'"'+(m.id===state.preferred_model?" selected":"")+'>'+esc(m.id)+'</option>').join("")+'</select></label><p class="small muted">Modelo atual: '+esc(state.selected_model||"Aguardando preparação")+'. O Qwen costuma lidar melhor com português.</p></section>';
+      html+='<section class="drawer-section"><h3>Modelo da conversa</h3><label class="field"><span>Escolher um modelo instalado</span><select id="ollamaModelChoice"><option value="">Automático (recomendado)</option>'+state.compatible_models.map(m=>'<option value="'+esc(m.id)+'"'+(m.id===state.preferred_model?" selected":"")+'>'+esc(m.id===state.quality_model?m.id+" · mais qualidade":m.id)+'</option>').join("")+((state.state==="ready"&&state.quality_model&&!state.compatible_models.some(m=>m.id===state.quality_model))?'<option value="'+esc(state.quality_model)+'" data-download="1">Qwen 4B · baixar '+esc(state.quality_gb||4)+' GB</option>':'')+'</select></label><p class="small muted">Modelo atual: '+esc(state.selected_model||"Aguardando preparação")+'. O Qwen 4B oferece uma opção de maior capacidade, mas pode consumir mais memória e demorar mais. Seleciona e aperta Preparar e testar para baixar; podes voltar ao 2B a qualquer momento.</p></section>';
     } 
     ollamaSetView(html,epoch);
   }catch(e){
@@ -86,10 +86,10 @@ async function showOllamaPreparation(){
 }
 async function startOllamaPreparation(){
   if(ollamaStarting||ollamaJobId)return;
-  const epoch=modalEpoch;const model=$("#ollamaModelChoice")?.value||"";ollamaStarting=true;
+  const epoch=modalEpoch;const choice=$("#ollamaModelChoice"),model=choice?.value||"",quality=choice?.selectedOptions?.[0]?.dataset.download==="1";ollamaStarting=true;
   ollamaSetView(note("Iniciando preparação autorizada…"),epoch);
   try{
-    const result=await timedPost("/api/ollama/start",{approve:true,approve_install:ollamaAllowInstall,...(model?{model}: {})},10000);
+    const result=await timedPost("/api/ollama/start",{approve:true,approve_install:ollamaAllowInstall,...(model?{model}: {}),...(quality?{approve_quality:true}:{})},10000);
     if(!result.job_id)throw Error("A Central não retornou um trabalho de preparação.");
     ollamaJobId=result.job_id;
     if(modal.open&&modalEpoch===epoch)ollamaPoll(ollamaJobId,epoch);

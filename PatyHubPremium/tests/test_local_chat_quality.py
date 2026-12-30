@@ -80,7 +80,7 @@ class LocalChatQualityTests(unittest.TestCase):
         self.assertEqual(self.e.store.get("provider",old["id"]),old)
         self.assertEqual(self.e.ollama.status()["selected_model"],setup.PREFERRED_MODEL)
         self.assertEqual([p["model"] for p in self.e._ready_auto_providers()],[setup.MODEL])
-        self.assertEqual({p["model"] for p in self.e._ready_auto_providers(include_chat_only=True)},set(setup.AUTO_MODELS))
+        self.assertEqual({p["model"] for p in self.e._ready_auto_providers(include_chat_only=True)},{setup.PREFERRED_MODEL,setup.MODEL})
         cid=self.e.chat.create();self.assertFalse(self.e.chat.instant(cid,"oi")["handled"])
         result=self.send(cid,"oi","auto")
         self.assertEqual(result["status"],"success",result);self.assertEqual(result["message"]["model"],setup.PREFERRED_MODEL)
@@ -109,6 +109,16 @@ class LocalChatQualityTests(unittest.TestCase):
         self.assertEqual(p["providers"][0]["model"],setup.MODEL)
         self.assertEqual(self.e.ollama.status()["selected_model"],setup.MODEL)
 
+    def test_conversation_style_and_relevant_authorized_preferences(self):
+        profile={"instructions":"Fale em português de forma leve. "+("x"*9000)+"\n[trecho relacionado] Preferência astronômica: planetas.\n[trecho final] Use tu.",
+                 "memorias_autorizadas":["x"*1000,"Gosta de astronomia e planetas."]}
+        prompt=_local_messages(profile,[],"Converse sobre astronomia")
+        system=prompt[0]["content"]
+        self.assertIn("sem tom de atendimento",system)
+        self.assertIn("Preferência astronômica",system)
+        self.assertIn("Use tu",system)
+        self.assertIn("Gosta de astronomia",system)
+        self.assertLessEqual(sum(len(m["content"].encode()) for m in prompt),LOCAL_TOTAL_BYTES)
     def test_uninstalled_or_remote_model_never_sends_prompt(self):
         old=self.legacy()
         self.models=[{"name":setup.MODEL,"size":1300000000,"remote_host":"https://example.invalid"}]

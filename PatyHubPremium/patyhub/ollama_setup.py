@@ -18,10 +18,11 @@ from urllib.request import Request, build_opener, ProxyHandler, HTTPRedirectHand
 BASE = "http://127.0.0.1:11434"
 MODEL = "llama3.2:1b"
 PREFERRED_MODEL = "qwen3.5:2b"
+QUALITY_MODEL = "qwen3.5:4b"
 # Prefer Qwen for a fresh installation. Keep the legacy Llama tag accepted
 # when already installed; upgrades never pull another model automatically.
 DOWNLOAD_MODEL = PREFERRED_MODEL
-AUTO_MODELS = (PREFERRED_MODEL, MODEL)
+AUTO_MODELS = (PREFERRED_MODEL, QUALITY_MODEL, MODEL)
 LOCAL_CONTEXT = 2048
 LOCAL_MAX_REPLY = 2048
 LOCAL_MAX_TEXT = 64000
@@ -209,9 +210,13 @@ def _native_chat_segment(model, messages, cancel, deadline, *, test=False, gate=
     # continues a length-limited segment rather than discarding the answer.
     special=bool(re.search(r"(?i)\b(?:detalhe|detalhad[oa]|complet[oa]|explique|passo a passo|relat[oó]rio|documento|projeto|continue)\b",messages[-1]["content"]))
     tokens=24 if test else (LOCAL_MAX_REPLY if special or size>1500 else 1024 if size>280 else 768)
+    # Ordinary conversation benefits from a little variation. Keep technical,
+    # factual and test prompts conservative; no hidden reasoning in the reply.
+    technical=bool(re.search(r"(?i)\b(?:calcule|calcular|c[oó]digo|programa(?:ção|r)?|diagn[oó]stico|fato|documento|relat[oó]rio|pesquis[ae]|sql|python|javascript|php|matem[aá]tica|precis[aã]o)\b|\d+\s*[+*/=-]\s*\d+",messages[-1]["content"]))
+    temperature=0.2 if test else 0.35 if technical or special else 0.63
     body={"model":model,"messages":messages,"stream":True,"keep_alive":LOCAL_KEEP_ALIVE,
-          "options":{"num_ctx":ctx,"num_predict":tokens,"temperature":0.2,"top_p":0.85,"repeat_penalty":1.1}}
-    if model==PREFERRED_MODEL:
+          "options":{"num_ctx":ctx,"num_predict":tokens,"temperature":temperature,"top_p":0.9 if temperature>0.5 else 0.85,"repeat_penalty":1.08}}
+    if model in {PREFERRED_MODEL,QUALITY_MODEL}:
         # Only the exact known thinking-capable model receives this field.
         body["think"]=False
     import socket
@@ -272,18 +277,19 @@ def check_disk():
         raise SetupError("Espaço insuficiente. Reserve pelo menos 5 GB para o modelo local.")
 
 
-def pull_model(progress=print, cancel=None, *, compatible_only=False):
+def pull_model(progress=print, cancel=None, *, compatible_only=False, quality=False):
     """Pull one fixed official tiny model after opt-in, with bounded stream."""
     if cancel is not None and cancel.is_set():
         raise SetupError("Preparação cancelada.")
     models=installed_models()
-    if (auto_candidates(models) if compatible_only else models):
+    target=QUALITY_MODEL if quality is True else DOWNLOAD_MODEL
+    if (any(row["id"]==target for row in auto_candidates(models)) if quality is True else (auto_candidates(models) if compatible_only else models)):
         return  # Never re-download when the required local model is present.
     check_disk()
     deadline = time.monotonic() + 30 * 60
     success = False
     percent = -1
-    with _open("/api/pull", data={"model": DOWNLOAD_MODEL, "stream": True}, timeout=30) as response:
+    with _open("/api/pull", data={"model": target, "stream": True}, timeout=30) as response:
         if response.status != 200:
             raise SetupError("Download do modelo não iniciado.")
         while time.monotonic() < deadline:
@@ -310,7 +316,7 @@ def pull_model(progress=print, cancel=None, *, compatible_only=False):
                 break
     if cancel is not None and cancel.is_set():
         raise SetupError("Preparação cancelada.")
-    if not success or not any(row["id"] == DOWNLOAD_MODEL for row in installed_models()):
+    if not success or not any(row["id"] == target for row in installed_models()):
         raise SetupError("Download não confirmado. Abra o guia do Ollama na Central para tentar novamente.")
 
 

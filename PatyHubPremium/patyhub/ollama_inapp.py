@@ -320,10 +320,10 @@ class OllamaInApp:
         selected=(preferred if any(p["model"]==preferred for p in ready) else None) if preferred else next((m["id"] for m in compatible if any(p["model"]==m["id"] for p in ready)),None)
         return {"state":state,"installed":installed,"models":models[:50],"model":setup.DOWNLOAD_MODEL,
                 "compatible_models":compatible,"selected_model":selected,"preferred_model":preferred,
-                "approx_gb":3.1,"configured":configured,"native_ready":selected is not None,"active_job_id":active,
+                "quality_model":setup.QUALITY_MODEL,"quality_gb":4.0,"approx_gb":3.1,"configured":configured,"native_ready":selected is not None,"active_job_id":active,
                 "can_install":os.name=="nt" or state in {"ready","needs_model"},"install_max_gb":4,"install_min_free_gb":10, "bootstrap":self.bootstrap_status()}
 
-    def start(self,approve=False,approve_install=False,model=None,*,native_default=False):
+    def start(self,approve=False,approve_install=False,model=None,*,native_default=False,approve_quality=False):
         if not account_allowed(self.engine):raise ValueError(ACCESS_MESSAGE)
         if model is not None and (not isinstance(model,str) or model not in setup.AUTO_MODELS):
             raise ValueError("Escolha um dos modelos locais leves compatíveis já instalados.")
@@ -337,7 +337,8 @@ class OllamaInApp:
             jid=uuid.uuid4().hex
             job={"id":jid,"status":"running","phase":"checking","message":"Verificando o Ollama local.",
                  "progress":None,"model":None,"error":None,"cancel":threading.Event(),
-                 "approve_install":approve_install is True,"selected_model":model,"native_default":native_default is True}
+                 "approve_install":approve_install is True,"selected_model":model,"native_default":native_default is True,
+                 "approve_quality":approve_quality is True and model==setup.QUALITY_MODEL}
             self.job=job
             threading.Thread(target=self._run,args=(job,),daemon=True,name="ollama-setup").start()
             return jid
@@ -366,6 +367,11 @@ class OllamaInApp:
                 # A selection never installs or pulls an unavailable model.
                 try:models=setup.installed_models()
                 except Exception:raise setup.SetupError("Ollama local indisponível. Abra o Ollama e tente novamente.") from None
+                if model==setup.QUALITY_MODEL and model not in {m["id"] for m in setup.auto_candidates(models)} and job.get("approve_quality"):
+                    self._update(job,phase="downloading",message="Baixando Qwen 3.5 4B (até 4,0 GB), versão de qualidade.",progress=0)
+                    setup.pull_model(lambda m:self._progress(job,m),cancel=job["cancel"],quality=True)
+                    self._check(job,deadline)
+                    models=setup.installed_models()
                 self._update(job,phase="testing",message=f"Validando {model} no próprio computador.",progress=None)
                 pid,model=setup.select_installed(self.engine.store,self.engine,models,model,job["cancel"],explicit=True)
                 self._check(job,deadline)

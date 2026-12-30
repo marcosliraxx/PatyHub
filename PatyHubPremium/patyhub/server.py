@@ -509,7 +509,7 @@ class Handler(BaseHTTPRequestHandler):
                     with e.lock:
                         if e.closing:raise EngineError("A Central está encerrando.")
                         if e.resources.busy():raise EngineError("Já existe uma preparação em andamento.")
-                        value["job_id"]=e.ollama.start(d.get("approve"),d.get("approve_install"),d.get("model"))
+                        value["job_id"]=e.ollama.start(d.get("approve"),d.get("approve_install"),d.get("model"),approve_quality=d.get("approve_quality") is True)
                 except ValueError as exc:raise EngineError(str(exc)) from None
             elif path in {"/api/ollama/job","/api/ollama/cancel"}:
                 try:value.update(e.ollama.job_status(d["job_id"],cancel=path.endswith("/cancel")))

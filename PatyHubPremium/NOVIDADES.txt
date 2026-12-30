@@ -1,3 +1,10 @@
+PATYHUB 4.0.19
+
+- Conversa mais espontânea em português brasileiro, respostas diretas, contexto e memórias autorizadas mais relevantes.
+- Amostragem adaptada: mais natural em conversa cotidiana, conservadora em cálculos e tarefas técnicas.
+- Opcional: Qwen 3.5 4B (até 4 GB), instalado apenas ao selecionar e confirmar Preparar e testar; pode ficar mais lento. Modelo 2B continua padrão.
+- Preserva as instruções e as escolhas da versão anterior, inclusive sincronização com o portal e permissões locais.
+
 PATYHUB 4.0.18
 - Configurações do computador selecionado disponíveis no portal e no celular, mediante autorização local específica e sincronização por conta e geração.
 - Aparência, tema, avatar neural, vozes, ritmo, estilo e modo de IA persistidos na Central e aplicados ao aplicativo e widget; mudanças de voz aguardam o turno ativo.
