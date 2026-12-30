@@ -1,3 +1,11 @@
+PATYHUB 4.0.5
+- Central de Recursos com compatibilidade e preparacao opcional, sem downloads automaticos.
+- Assistente animada e modo compacto no Windows.
+- Ditado local em portugues e leitura em voz local quando disponivel.
+- Visao pontual da tela com selecao, previa e autorizacao.
+- Login de cliente ativo e tarefas com permissoes preservados.
+- Preparacao de modelos, captura e audio ainda precisam de homologacao no Windows.
+
 PATYHUB 4.0.4
 
 - Acesso obrigatório mediante conta cliente ativa, com autorização segura pelo portal.

@@ -1,0 +1,61 @@
+"""Companion presentation contract; native WinForms smoke requires Windows."""
+import os
+from pathlib import Path
+import subprocess
+import shutil
+import types
+import unittest
+from unittest.mock import Mock, patch
+from patyhub.desktop_companion.compact import corner_bounds, CompanionWindow
+from patyhub import desktop_window
+
+ROOT=Path(__file__).resolve().parents[1]
+
+DOM_FIXTURE = 'const fs=require("fs"),vm=require("vm"),assert=require("assert");\nconst {parseHTML}=require("linkedom");\nconst {window,document}=parseHTML(fs.readFileSync("web/index.html","utf8"));\nconst delay=()=>new Promise(r=>setImmediate(r));\nlet native=[],voice=0,vision=0,stops=0,voiceState=null,visionState={active:false};\nwindow.pywebview={}; window.open=(route)=>native.push(route);\nwindow.PatyVision={open(){vision++},stop(){stops++},status:()=>visionState};\nwindow.PatyLocalVoice={open(){voice++},stop(){stops++},state:()=>voiceState};\nwindow.PatyHubWorkspace={initial:"chat",quickLinks:()=>[],isPage:()=>false,deactivate:()=>{}};\nwindow.patyAutonomy={deactivate:()=>{}};\nconst storage={getItem:()=>null,setItem:()=>{}};\nconst context=vm.createContext({window,document,console,localStorage:storage,navigator:{},location:{search:"",pathname:"/",replace:x=>native.push(x)},history:{},AbortController,URLSearchParams,\nsetTimeout:()=>0,clearTimeout:()=>{},setInterval:()=>0,clearInterval:()=>{},fetch:async(path,opts)=>{\n let data={ok:true};\n if(path==="/api/state")data={ok:true,agents:[],providers:[],catalogue:[],missions:[],chats:[],settings:{},platform:{},assistant_profile:{}};\n if(path==="/api/hosted-mobile/settings")data={ok:true,licensed:true,account_verified:true,enabled:true,connected:true,account:{id:123,name:"Teste"}};\n return {ok:true,status:200,json:async()=>data};\n}});\nfor(const name of ["web/avatar_stage.js","web/app.js"])vm.runInContext(fs.readFileSync(name,"utf8"),context,{filename:name});\nconst q=s=>document.querySelector(s),click=async action=>{\n const el=q(\'[data-action="\'+action+\'"]\');assert(el,action+" missing");\n el.dispatchEvent(new window.Event("click",{bubbles:true,cancelable:true}));await delay();\n};\n(async()=>{\n await delay();await delay();\n assert(q("#chatInput"),"normal composer");\n const shell=q("#shell"),dock=q("#companionDock");\n assert.equal(shell.dataset.companionMode,"normal");\n assert(dock.hidden);assert.equal(voice+vision+native.length,0);\n q("#chatInput").value="rascunho";q("#chatInput").dispatchEvent(new window.Event("input",{bubbles:true}));\n await click("companion-focus");\n assert.equal(shell.dataset.companionMode,"focus");assert.equal(q("#chatInput").value,"rascunho");\n assert.equal(document.querySelectorAll("#chatInput").length,1);\n await click("companion-vision");await click("companion-local-voice");\n assert.equal(voice,1);assert.equal(vision,1);\n voiceState="recording";window.PatyCompanion.sync();assert.equal(q(\'[data-presence-value="voice"]\').textContent,"Ouvindo");\n assert.equal(q(\'[data-paty-orb]\').dataset.state,"listening");\n voiceState=null;visionState={active:true};window.PatyCompanion.sync();\n assert.equal(q(\'[data-presence-value="vision"]\').textContent,"Em análise");\n visionState={active:false};window.PatyCompanion.sync();\n await click("companion-dock");\n assert.equal(shell.dataset.companionMode,"dock");assert.equal(native.at(-1),"/?paty_companion=dock");\n assert(!dock.hidden);assert(stops>=2);\n await click("companion-full");\n assert.equal(shell.dataset.companionMode,"normal");assert.equal(native.at(-1),"/?paty_companion=full");\n await click("companion-widget");assert.equal(shell.dataset.companionMode,"widget");assert.equal(native.at(-1),"/?paty_companion=widget");\n assert.equal(q("#chatInput").value,"rascunho");\n window.PatyCompanion.nativeSelect("dock");\n assert.equal(shell.dataset.companionMode,"dock");assert(!dock.hidden);\n await click("companion-exit");assert.equal(native.at(-1),"/?paty_companion=exit");\n vm.runInContext("lockAccountShell()",context);assert(shell.hidden);assert.equal(native.at(-1),"/access");\n console.log("Companion real DOM navigation, status, explicit capture, draft and account lock passed.");\n})().catch(e=>{console.error(e);process.exitCode=1});\n'
+
+class CompanionTests(unittest.TestCase):
+    def test_corner_bounds(self):
+        self.assertEqual(corner_bounds((0,0,1920,1040),96,"dock"),(1744,856,164,172))
+        self.assertEqual(corner_bounds((-1920,-100,1920,1040),144,"dock"),(-264,664,246,258))
+        for mode in ("dock","widget"):
+            x,y,w,h=corner_bounds((-50,-20,300,150),192,mode)
+            self.assertGreaterEqual(x,-50);self.assertGreaterEqual(y,-20)
+            self.assertLessEqual(x+w,250); self.assertLessEqual(y+h,130)
+        with self.assertRaises(ValueError):corner_bounds((0,0,100,100),96,"bad")
+    def test_native_user_gesture(self):
+        class Edge:
+            def on_navigation_start(self,sender,args):self.original=args.Uri
+            def load_url(self,url):self.loaded=url
+        mode=Mock(); recovery=Mock()
+        desktop_window._configure_navigation(types.SimpleNamespace(EdgeChrome=Edge),"http://127.0.0.1:8766",mode,recovery)
+        view=Edge()
+        def nav(url,user=True):
+            return types.SimpleNamespace(Uri=url,IsUserInitiated=user,Cancel=False,Handled=False)
+        base="http://127.0.0.1:8766"
+        for value in ("dock","widget","full","exit"):
+            args=nav(base+"/?paty_companion="+value)
+            view.on_new_window_request(None,args)
+            self.assertTrue(args.Handled)
+            mode.assert_called_with(value)
+        mode.reset_mock()
+        view.on_new_window_request(None,nav(base+"/?paty_companion=dock",False))
+        mode.assert_not_called()
+        for route in ("/?paty_companion=dock&other=1","/foo?paty_companion=dock"):
+            view.on_new_window_request(None,nav(base+route))
+            self.assertEqual(view.loaded,base+route)
+            mode.assert_not_called()
+        view.on_navigation_start(None,nav(base+"/access"))
+        recovery.assert_called_once()
+    def test_close_behavior_and_recovery(self):
+        c=CompanionWindow(None,"icon.ico",lambda:True)
+        c.select=Mock()
+        self.assertTrue(c.closing());c.keep_orb=True
+        self.assertFalse(c.closing());c.select.assert_called_once_with("dock",sync=True)
+        c.mode="dock";c.recovery();self.assertFalse(c.keep_orb);c.select.assert_called_with("full",sync=False)
+        c.exiting=True;self.assertTrue(c.closing())
+    def test_actual_dom(self):
+        node=shutil.which("node")
+        if not node:self.skipTest("Node unavailable")
+        if subprocess.run([node,"-e","require.resolve('linkedom')"],capture_output=True).returncode:self.skipTest("Linkedom unavailable")
+        result=subprocess.run([node,"-e",DOM_FIXTURE],cwd=ROOT,capture_output=True,text=True,timeout=30)
+        self.assertEqual(result.returncode,0,result.stdout+result.stderr)

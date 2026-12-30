@@ -20,6 +20,8 @@ from .remote_dashboard import RemoteError
 from .realtime_voice import RealtimeError,MODEL,VOICE,MAX_SESSION_SECONDS
 from .local_auth import LocalAuth,LocalAuthError,LoginRateLimited
 from .access_gate import MESSAGE as ACCESS_MESSAGE
+from .vision import VisionError
+from .local_voice import LocalVoiceError
 
 MAX_BODY=2_000_000
 ACCESS_PREFIX="/api/access/"
@@ -50,6 +52,7 @@ class HubServer(ThreadingHTTPServer):
         self.host=f"127.0.0.1:{self.server_port}"
         def busy_extra():
             if getattr(engine,"registration_pending",False):return True
+            if any(getattr(engine,name,None) and getattr(engine,name).busy() for name in ("resources","vision","local_voice")):return True
             ollama=getattr(engine,"ollama",None)
             job=getattr(ollama,"job",None)
             if isinstance(job,dict) and job.get("status")=="running":return True
@@ -302,6 +305,12 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(200,self.server.engine.autonomy.configuration());return
             if path=="/api/autonomy/workflows":
                 self._json(200,self.server.engine.autonomy.workflows());return
+            if path=="/api/resources/status":
+                self._json(200,{"ok":True,**self.server.engine.resources.status()});return
+            if path=="/api/vision/routes":
+                self._json(200,{"ok":True,**self.server.engine.vision.routes()});return
+            if path=="/api/local-voice/status":
+                self._json(200,{"ok":True,**self.server.engine.local_voice.status()});return
             if path=="/api/ollama/status":
                 self._json(200,self.server.engine.ollama.status());return
             if path=="/api/realtime/accounts":
@@ -334,6 +343,11 @@ class Handler(BaseHTTPRequestHandler):
                     "/favicon.svg":("favicon.svg","image/svg+xml"),
                     "/app.js":("app.js","text/javascript; charset=utf-8"),
                     "/ollama_inapp.js":("ollama_inapp.js","text/javascript; charset=utf-8"),
+                    "/resource-center.js":("resource-center.js","text/javascript; charset=utf-8"),
+                    "/resource-center.css":("resource-center.css","text/css; charset=utf-8"),
+                    "/local-voice.js":("local-voice.js","text/javascript; charset=utf-8"),
+                    "/vision.js":("vision.js","text/javascript; charset=utf-8"),
+                    "/vision.css":("vision.css","text/css; charset=utf-8"),
                     "/autonomy.js":("autonomy.js","text/javascript; charset=utf-8"),
                     "/workflows.css":("workflows.css","text/css; charset=utf-8"),
                     "/update.js":("update.js","text/javascript; charset=utf-8"),
@@ -354,7 +368,7 @@ class Handler(BaseHTTPRequestHandler):
                 self._headers(200,len(body),ctype)
                 self.wfile.write(body);return
             self._json(404,{"ok":False,"error":"Página não encontrada."})
-        except (EngineError,StoreError,ProviderError,ActionError,ChatError,OperatorError,RealtimeError,UpdateError,RemoteError) as e:
+        except (EngineError,StoreError,ProviderError,ActionError,ChatError,OperatorError,RealtimeError,UpdateError,RemoteError,VisionError,LocalVoiceError) as e:
             self._json(400,{"ok":False,"error":str(e)})
         except (BrokenPipeError,ConnectionResetError):
             pass
@@ -458,10 +472,21 @@ class Handler(BaseHTTPRequestHandler):
                 value.update(e.autonomy.launch_workflow(d))
             elif path=="/api/autonomy/workflow/cancel":
                 value.update(e.autonomy.cancel_workflow(d))
+            elif path in {"/api/resources/start","/api/resources/cancel","/api/local-voice/transcribe","/api/local-voice/cancel","/api/vision/prepare","/api/vision/analyze","/api/vision/cancel"}:
+                if not self._origin_guard(required=True):return
+                # Only the authenticated local shell has access to resource
+                # installation, microphone data and screen frames. No bridge.
+                operations={"/api/resources/start":e.resources.start,"/api/resources/cancel":e.resources.cancel,
+                    "/api/local-voice/transcribe":e.local_voice.transcribe,"/api/local-voice/cancel":e.local_voice.cancel,
+                    "/api/vision/prepare":e.vision.prepare,"/api/vision/analyze":e.vision.analyze,"/api/vision/cancel":e.vision.cancel}
+                try:value.update(operations[path](d))
+                except ValueError as exc:raise EngineError(str(exc)) from None
+                if not self.server.account_verified():self._access_denied();return
             elif path=="/api/ollama/start":
                 try:
                     with e.lock:
                         if e.closing:raise EngineError("A Central está encerrando.")
+                        if e.resources.busy():raise EngineError("Já existe uma preparação em andamento.")
                         value["job_id"]=e.ollama.start(d.get("approve"),d.get("approve_install"))
                 except ValueError as exc:raise EngineError(str(exc)) from None
             elif path in {"/api/ollama/job","/api/ollama/cancel"}:
@@ -565,7 +590,7 @@ class Handler(BaseHTTPRequestHandler):
             self._json(429,{"ok":False,"error":str(exc)})
         except LocalAuthError as exc:
             self._json(400,{"ok":False,"error":str(exc)})
-        except (EngineError,StoreError,ProviderError,ActionError,ChatError,OperatorError,RealtimeError,UpdateError,RemoteError) as exc:
+        except (EngineError,StoreError,ProviderError,ActionError,ChatError,OperatorError,RealtimeError,UpdateError,RemoteError,VisionError,LocalVoiceError) as exc:
             self._json(400,{"ok":False,"error":str(exc)})
         except (KeyError,ValueError,TypeError):
             self._json(400,{"ok":False,"error":"Dados incompletos ou inválidos."})

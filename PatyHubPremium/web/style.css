@@ -255,3 +255,96 @@ html,body{height:100%;overflow:hidden}
 img.brandmark{display:block;object-fit:contain;background:transparent;padding:0;flex:none;border-radius:6px}.brandname{min-width:0}.brandname #brandName{color:var(--text);display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 
 #patyConfigPage{max-width:1000px;margin-inline:auto;width:100%;min-width:0}#patyConfigPage .config-panel{padding:24px;margin-bottom:16px}#patyConfigPage .config-panel .fieldgrid{gap:12px}#patyConfigPage .config-panel .buttonset{flex-wrap:wrap;margin-top:14px}#patyConfigPage .config-panel p{line-height:1.6}#patyConfigPage .config-panel .field{display:grid;gap:5px}#patyConfigPage .config-panel .fieldgrid input,#patyConfigPage .config-panel .fieldgrid select{width:100%}#patyConfigPage .config-status{padding:12px;margin:12px 0;border:1px solid var(--line);border-radius:6px;background:var(--panel2)}#patyConfigPage .config-confirm{padding:14px;margin-top:12px;border:1px solid var(--line);border-radius:6px;background:var(--panel2)}#patyConfigPage .form-error{margin-top:12px}#patyConfigPage .config-panel a.secondary{display:inline-flex;align-items:center;justify-content:center;text-decoration:none}
+
+/* Paty's original presence: animated orbital rings orbit a luminous nucleus.
+   Animations stay in this assistant-only surface; the enterprise shell is unchanged. */
+.paty-presence{--orb-light:#63eddd;--orb-ring:#2bb4bc;position:relative;display:inline-grid;place-items:center;width:46px;height:46px;flex:0 0 auto;isolation:isolate;border-radius:50%;background:#15364f;box-shadow:0 0 0 1px #bbe0df,0 2px 8px #15364f26}
+.paty-presence .presence-halo{position:absolute;inset:9%;border:1px solid #8ae4df58;border-radius:50%;box-shadow:inset 0 0 10px #16a4a55c,0 0 12px #36d1d060;animation:paty-presence-breathe 3.8s ease-in-out infinite}
+.paty-presence .presence-ring{position:absolute;inset:10%;border:1px solid #72d7df42;border-top-color:var(--orb-light);border-right-color:var(--orb-ring);border-radius:50%;animation:paty-presence-orbit 6s linear infinite}
+.paty-presence .ring-b{inset:18%;border-width:2px;border-color:#24929d45;border-left-color:var(--orb-light);border-bottom-color:#61c3c9;animation-duration:4.8s;animation-direction:reverse}
+.paty-presence .ring-c{inset:3%;border-style:dashed;border-width:1px;border-color:#8fc1d370;border-right-color:var(--orb-light);animation-duration:12s}
+.paty-presence .presence-core{position:absolute;inset:31%;border-radius:50%;background:#2ac7c5;border:2px solid #a2f9ed;box-shadow:inset 0 0 8px #ffffffa0,0 0 14px var(--orb-light);animation:paty-core-pulse 3.8s ease-in-out infinite}
+.paty-presence .presence-core i{position:absolute;width:17%;height:17%;border-radius:50%;background:#effffb;box-shadow:0 0 3px #fff}
+.paty-presence .presence-core i:nth-child(1){left:29%;top:27%}
+.paty-presence .presence-core i:nth-child(2){left:64%;top:31%}
+.paty-presence .presence-core i:nth-child(3){left:39%;top:69%}
+.paty-presence .presence-core i:nth-child(4){left:65%;top:63%}
+.paty-presence .presence-beacon{position:absolute;width:9%;height:9%;border-radius:50%;top:12%;left:46%;background:var(--orb-light);box-shadow:0 0 6px var(--orb-light);transform-origin:50% 420%;animation:paty-presence-orbit 5.6s linear infinite}
+.paty-presence[data-state=listening]{--orb-light:#9ef4c5;--orb-ring:#45bd82}
+.paty-presence[data-state=listening] .presence-core{animation-duration:.9s}
+.paty-presence[data-state=listening] .presence-halo{animation-duration:1s}
+.paty-presence[data-state=speaking]{--orb-light:#a1dffb;--orb-ring:#6e9ed4}
+.paty-presence[data-state=speaking] .presence-core{animation:paty-core-pulse .46s ease-in-out infinite}
+.paty-presence[data-state=thinking]{--orb-light:#f7c983;--orb-ring:#d29d53}
+.paty-presence[data-state=thinking] .presence-ring,.paty-presence[data-state=pilot] .presence-ring{animation-duration:1.6s}
+.paty-presence[data-state=vision]{--orb-light:#b1d4ff;--orb-ring:#7699c8}
+.paty-presence[data-state=pilot]{--orb-light:#70e1d4;--orb-ring:#44acd3}
+.paty-presence[data-state=waiting],.paty-presence[data-state=connecting]{--orb-light:#f6d49d;--orb-ring:#bda275}
+.paty-presence.hero-orb{width:104px;height:104px}
+.paty-presence.dock-orb{width:76px;height:76px}
+@keyframes paty-presence-orbit{to{transform:rotate(360deg)}}
+@keyframes paty-presence-breathe{0%,100%{transform:scale(.93);opacity:.62}50%{transform:scale(1.05);opacity:1}}
+@keyframes paty-core-pulse{0%,100%{transform:scale(.87);opacity:.9}50%{transform:scale(1.1);opacity:1}}
+@media(prefers-reduced-motion:reduce){.paty-presence *{animation:none!important}}
+.companion-identity{display:flex;flex-direction:column;gap:7px;min-width:0;flex:1}
+.companion-identity .chat-identity{min-width:0}
+.presence-headline{font-size:11px;color:var(--muted);font-weight:600;margin-top:2px}
+.presence-indicators{display:flex;gap:5px;flex-wrap:wrap;max-width:100%;min-width:0}
+.presence-chip{display:flex;align-items:center;gap:5px;border:1px solid var(--line);border-radius:6px;padding:4px 7px;background:#f4f6f8;line-height:1.15;font-size:10px}
+.presence-chip>i{width:6px;height:6px;border-radius:50%;background:#8798a4;flex:none}
+.presence-chip b,.presence-chip small{display:block;font-size:10px;overflow-wrap:anywhere}
+.presence-chip small{font-size:9px;color:var(--muted);margin-top:2px}
+.presence-chip.is-active{border-color:#9bcfca;background:#e1f1f3}
+.presence-chip.is-active>i{background:#007f98}
+.presence-actions{justify-content:flex-end;flex-shrink:0;gap:5px;max-width:42%}
+.presence-actions .iconbutton{width:32px;height:32px}
+.presence-actions .secondary{padding:8px;font-size:11px}
+#patyStage{padding:12px;min-width:138px;gap:7px}
+#shell.chat-view~#patyStage{display:none}
+#patyStage button:disabled{opacity:.5}
+#companionDock{position:relative;min-width:0;min-height:0}
+#shell[data-companion-mode=focus],#shell[data-companion-mode=widget]{grid-template-columns:minmax(0,1fr)}
+#shell[data-companion-mode=focus]>.sidebar,#shell[data-companion-mode=widget]>.sidebar,
+#shell[data-companion-mode=focus]>.scrim,#shell[data-companion-mode=widget]>.scrim{display:none!important}
+#shell[data-companion-mode=focus] .mobile-toggle,#shell[data-companion-mode=widget] .mobile-toggle{display:none!important}
+#shell[data-companion-mode=focus] .chat-layout,#shell[data-companion-mode=widget] .chat-layout{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr);max-width:1100px;margin:auto}
+#shell[data-companion-mode=focus] .chat-history,#shell[data-companion-mode=widget] .chat-history{display:none}
+#shell[data-companion-mode=focus] .chat-head{align-items:center;padding:20px 24px;gap:16px;flex-wrap:wrap}
+#shell[data-companion-mode=focus] .companion-identity{align-items:center;flex-basis:100%;text-align:center;gap:14px}
+#shell[data-companion-mode=focus] .chat-identity{flex-direction:column;gap:10px}
+#shell[data-companion-mode=focus] .chat-identity h2{font-size:23px}
+#shell[data-companion-mode=focus] .presence-indicators{justify-content:center}
+#shell[data-companion-mode=focus] .presence-chip{padding:6px 12px}
+#shell[data-companion-mode=focus] .presence-actions{justify-content:center;max-width:100%;width:100%}
+#shell[data-companion-mode=widget] .topbar{display:none}
+#shell[data-companion-mode=widget] #content{padding:6px}
+#shell[data-companion-mode=widget] .chat-head{flex-direction:column;gap:6px;padding:9px}
+#shell[data-companion-mode=widget] .companion-identity{align-items:center;text-align:center;gap:5px;width:100%}
+#shell[data-companion-mode=widget] .chat-identity{gap:9px}
+#shell[data-companion-mode=widget] .hero-orb{width:60px;height:60px}
+#shell[data-companion-mode=widget] .presence-indicators{display:grid;grid-template-columns:1fr 1fr;width:100%;gap:3px;text-align:left}
+#shell[data-companion-mode=widget] .presence-actions{max-width:100%;justify-content:center;width:100%;gap:4px}
+#shell[data-companion-mode=widget] .presence-actions .secondary{padding:5px;font-size:10px}
+#shell[data-companion-mode=widget] .chat-log{padding:8px;min-height:40px}
+#shell[data-companion-mode=widget] .chat-welcome{min-height:100px;gap:4px}
+#shell[data-companion-mode=widget] .chat-welcome .chat-orb,#shell[data-companion-mode=focus] .chat-welcome .chat-orb{display:none}
+#shell[data-companion-mode=widget] .chat-welcome h1{font-size:15px}
+#shell[data-companion-mode=widget] .chat-welcome p,#shell[data-companion-mode=widget] .chat-example{font-size:11px}
+#shell[data-companion-mode=widget] .chat-compose-shell{padding:6px}
+#shell[data-companion-mode=widget] .chat-composer textarea{min-height:45px;max-height:65px}
+#shell[data-companion-mode=widget] .chat-privacy,#shell[data-companion-mode=widget] .chat-compose-actions>.muted{display:none}
+#shell[data-companion-mode=widget] .chat-compose-actions .buttonset{flex-wrap:wrap}
+#shell[data-companion-mode=widget] .chat-compose-actions .secondary,#shell[data-companion-mode=widget] .chat-compose-actions .primary{padding:6px;font-size:10px}
+#shell[data-companion-mode=widget] .footer{padding:4px 8px;font-size:10px}
+#shell[data-companion-mode=widget] .footer-end>span:first-child{display:none}
+#shell[data-companion-mode=dock]{display:grid;grid-template-columns:1fr;background:#f4f6f8}
+#shell[data-companion-mode=dock]>.sidebar,#shell[data-companion-mode=dock]>.scrim,#shell[data-companion-mode=dock]>.mainframe{display:none!important}
+.companion-dock{display:grid;place-content:center;justify-items:center;gap:0;border:1px solid #b9d6d9;border-radius:12px;background:#f4f6f8;width:100%;height:100%;overflow:hidden}
+.dock-open{display:grid;justify-items:center;gap:2px;border:0;background:none;color:#15364f;padding:2px 7px;cursor:pointer;min-width:0}
+.dock-open:hover .paty-presence,.dock-open:focus-visible .paty-presence{box-shadow:0 0 0 3px #a3e2de,0 0 15px #1ca4b46b}
+.dock-open strong{font-size:12px}
+.dock-open small{font-size:9px;color:#52697a;max-width:122px;line-height:1.15;text-align:center;overflow-wrap:anywhere}
+.dock-close.iconbutton{position:absolute;right:3px;top:3px;width:22px;height:22px;padding:0;font-size:16px;line-height:1}
+.dock-mini.textbutton{padding:1px 5px;font-size:10px}
+@media(max-width:740px){.chat-head{flex-wrap:wrap}.companion-identity{flex-basis:100%}.presence-actions{max-width:100%;justify-content:flex-start}}
+.chat-welcome .chat-orb:has(.paty-presence){width:104px;height:104px;background:none;border:none;border-radius:50%}

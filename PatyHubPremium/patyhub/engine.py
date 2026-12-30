@@ -134,6 +134,12 @@ class Engine:
         self.model_pool=ModelPool(self)
         from .ollama_inapp import OllamaInApp
         self.ollama=OllamaInApp(self)
+        from .resource_manager import ResourceManager
+        from .vision import VisionService
+        from .local_voice import LocalVoice
+        self.resources=ResourceManager(self)
+        self.vision=VisionService(self)
+        self.local_voice=LocalVoice(self.store.directory)
     def public_state(self):
         return {
             "chats":self.chat.list(),"assistant_profile":self.chat.profile_summary(),
@@ -799,6 +805,9 @@ class Engine:
             self.store.modify("mission",id,lambda m:m.update(status="cancelando"))
             self.store.event(id,"system","Cancelamento solicitado. Chamadas em trânsito podem ter custo.")
     def shutdown(self):
+        self.resources.shutdown()
+        self.vision.shutdown()
+        self.local_voice.close()
         self.ollama.shutdown()
         self.operator.shutdown()
         self.chat.shutdown()

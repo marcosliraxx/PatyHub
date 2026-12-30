@@ -29,7 +29,7 @@ const icons={
   sparkle:'<path d="m12 2 2.7 7.3L22 12l-7.3 2.7L12 22l-2.7-7.3L2 12l7.3-2.7L12 2Z"/>'
 };
 function ico(name){return '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">'+(icons[name]||icons.info)+'</svg>'}
-const VERSION = document.querySelector("meta[name=paty-version]")?.content||"4.0.4";
+const VERSION = document.querySelector("meta[name=paty-version]")?.content||"4.0.5";
 const TOKEN = $('meta[name="paty-token"]').content;
 let data={providers:[],catalogue:[],agents:[],missions:[],settings:{},platform:{},chats:[],assistant_profile:{}}, mission=null, page=window.PatyHubWorkspace.initial||"chat", missionId=null, missionTab="runs";
 const chatFollow=new Set(),deletedChats=new Set();
@@ -37,7 +37,7 @@ let chatId=null,chat=null,chatSelected=false,chatDrafts=new Map(),chatJobs=new M
 let dictationAllowed=false,speechAllowed=false,voiceSession=null,voiceSequence=0,dictationState="";
 let providerGrants=[],grantsLoaded=false,realtimeSession=null,realtimeSequence=0,computerConfig=null,modelFallbackConfig=null;
 let searchTerm="", missionFilter="", busy=false, online=false, lastRender="", modalSubmit=null, interval=null;
-const pages={chat:"Conversar",overview:"Visão geral",missions:"Missões",agents:"Agentes",providers:"Provedores",settings:"Permissões",autonomy:"Fila de trabalho","remote-open":"Computadores","security-open":"Login local opcional","uninstall-open":"Desinstalar",...Object.fromEntries(window.PatyHubWorkspace.quickLinks().map(x=>[x.id,x.title]))};
+const pages={chat:"Conversar",overview:"Visão geral",missions:"Missões",agents:"Agentes",providers:"Provedores",resources:"Central de Recursos",settings:"Permissões",autonomy:"Fila de trabalho","remote-open":"Computadores","security-open":"Login local opcional","uninstall-open":"Desinstalar",...Object.fromEntries(window.PatyHubWorkspace.quickLinks().map(x=>[x.id,x.title]))};
 const statusMap={
   rascunho:["Rascunho",""],planejando:["Planejando","active"],executando:["Executando","active"],sintetizando:["Sintetizando","active"],aplicando:["Aplicando","active"],
   pausada:["Pausada","paused"],cancelando:["Cancelando","pending"],cancelada:["Cancelada","bad"],interrompida:["Interrompida","pending"],aguardando_acoes:["Aguardando ações","pending"],
@@ -69,7 +69,7 @@ function toast(message,error=false){
   d.querySelector(".close").addEventListener("click",()=>d.remove());$("#toastStack").append(d);
   setTimeout(()=>d.remove(),error?8500:4500);
 }
-function lockAccountShell(){const shell=$("#shell");if(shell)shell.hidden=true;try{$("#modal")?.close()}catch(e){}location.replace("/access");}
+function lockAccountShell(){window.stage?.stop();const shell=$("#shell");if(shell)shell.hidden=true;try{$("#modal")?.close()}catch(e){}location.replace("/access");}
 function setOnline(ok){online=ok;const health=$("#health"),label=$("#connection"),description=ok?"Central local conectada":"Central local sem conexão";health.className="connection-dot "+(ok?"online":"offline");health.title=description;if(label.textContent!==description)label.textContent=description;}
 async function api(path,method="GET",payload=undefined,signal=undefined){
   const opts={method,headers:{"X-Paty-Token":TOKEN,"Accept":"application/json"},cache:"no-store",signal};
@@ -95,7 +95,7 @@ const navGroups=[
   ["knowledge","Conhecimento","layers",[["facts","layers"],["research","search"]]],
   ["projects","Projetos e criação","folder",[["spaces","folder"],["files","file"],["storage","folder"]]],
   ["security","Segurança","shield",[["drafts","check"],["audit","shield"],["settings","shield"]]],
-  ["config","Configurações","settings",[["providers","providers"],["remote-open","network","Computadores"],["security-open","shield","Login local opcional"],["uninstall-open","settings","Desinstalar"]]]
+  ["config","Configurações","settings",[["providers","providers"],["resources","download"],["remote-open","network","Computadores"],["security-open","shield","Login local opcional"],["uninstall-open","settings","Desinstalar"]]]
 ];
 let expandedNav=new Set(["central"]),lastNavPage=null;
 try{const saved=JSON.parse(localStorage.getItem("patyhub-nav-groups")||"null");if(Array.isArray(saved))expandedNav=new Set(saved.filter(id=>navGroups.some(g=>g[0]===id)).slice(0,1))}catch(e){}
@@ -338,6 +338,9 @@ function render(force=false){
   renderNav();
   const workspace=window.PatyHubWorkspace;
   const autonomy=window.patyAutonomy;
+  const resources=window.PatyResources;
+  if(page==="resources"&&resources){window.PatyRemoteSettings?.deactivate();autonomy?.deactivate();workspace.deactivate();resources.mount($("#content"),{api,toast,navigate});lastRender="resources";return;}
+  resources?.deactivate();
   if(page==="autonomy"&&autonomy){window.PatyRemoteSettings?.deactivate();workspace.deactivate();autonomy.mount($("#content"));lastRender="autonomy";return;}
   autonomy?.deactivate();
   const config=window.PatyRemoteSettings;
@@ -346,16 +349,16 @@ function render(force=false){
   if(workspace.isPage(page)){workspace.mount($("#content"),page,{api,toast,navigate,icon:ico,confirm,modal:modalOpen,escape:esc,openMission});lastRender="workspace:"+page;return;}
   workspace.deactivate();
   let html=page==="chat"?chatPage():page==="missions"?missionList():page==="agents"?agentsPage():page==="providers"?providersPage():page==="settings"?settingsPage():page==="detail"?detailPage():overview();
-  if(!force&&html===lastRender)return;
+  if(!force&&html===lastRender){syncPresence();return;}
   const target=$("#content");
-  if(page==="chat"&&patchChatShell(target,html)){lastRender=html;return;}
+  if(page==="chat"&&patchChatShell(target,html)){lastRender=html;syncPresence();return;}
   const priorFocus=document.activeElement, editableFocus=["missionSearch","chatInput"].includes(priorFocus?.id)?priorFocus.id:null;
   const selection=editableFocus?[priorFocus.selectionStart,priorFocus.selectionEnd]:null;
   const oldLog=$("#chatLog"),oldId=oldLog?.dataset.chat,oldTop=oldLog?.scrollTop||0;
   const stick=!oldLog||oldLog.scrollHeight-oldLog.scrollTop-oldLog.clientHeight<100;
   target.innerHTML=html;lastRender=html;
   if(editableFocus){const el=$("#"+editableFocus);if(el){el.focus({preventScroll:true});try{el.setSelectionRange(selection[0],selection[1])}catch(e){}}}
-  const log=$("#chatLog");if(log){if(chatFollow.delete(chatKey())||stick||oldId!==log.dataset.chat)log.scrollTop=log.scrollHeight;else log.scrollTop=oldTop;}if(page==="chat")syncChatComposer();
+  const log=$("#chatLog");if(log){if(chatFollow.delete(chatKey())||stick||oldId!==log.dataset.chat)log.scrollTop=log.scrollHeight;else log.scrollTop=oldTop;}if(page==="chat")syncChatComposer();syncPresence();
 }
 async function refresh(force=false,showError=false){
   if(busy)return;busy=true;
@@ -364,7 +367,7 @@ async function refresh(force=false,showError=false){
 async function openMission(id,tab=null){
   const m=await api("/api/missions/"+encodeURIComponent(id));mission=m;missionId=id;missionTab=tab||(m.status==="falhou"?"events":"runs");page="detail";render(true);$("#content").scrollTop=0;$("#shell").classList.remove("menu-open");
 }
-function navigate(p){if(p!=="chat"){stopVoiceConversation();stopDictation();}page=Object.hasOwn(pages,p)?p:"chat";if(p!=="missions"){searchTerm="";missionFilter=""}mission=null;missionId=null;lastRender="";$("#shell").classList.remove("menu-open");render(true);if(["chat","providers","settings"].includes(page))refresh(true,true);$("#content").scrollTop=0;}
+function navigate(p){if(p!=="chat"){if(window.PatyCompanion?.mode?.()!=="normal")window.PatyCompanion?.activate?.("normal");stopVoiceConversation();stopDictation();}page=Object.hasOwn(pages,p)?p:"chat";if(p!=="missions"){searchTerm="";missionFilter=""}mission=null;missionId=null;lastRender="";$("#shell").classList.remove("menu-open");render(true);if(["chat","providers","settings"].includes(page))refresh(true,true);$("#content").scrollTop=0;}
 function providerOptions(selected=null,inherit=false){return (inherit?'<option value="">Escolha automática</option>':'<option value="" disabled'+(selected==null?" selected":"")+'>Selecione o provedor</option>')+data.providers.map(p=>'<option value="'+esc(p.id)+'"'+(String(p.id)===String(selected)?" selected":"")+(!providerReady(p)&&String(p.id)!==String(selected)?" disabled":"")+'>'+esc(p.name)+' · '+esc(modelLabel(p))+(providerReady(p)?"":" · pendente")+'</option>').join("")}
 function field(label,name,value="",type="text",attrs="",hint="",full=false){return '<label class="field'+(full?" full":"")+'"><span>'+esc(label)+'</span><input type="'+esc(type)+'" name="'+esc(name)+'" value="'+esc(value)+'" '+attrs+'>'+(hint?'<span class="hint">'+esc(hint)+'</span>':"")+'</label>'}
 function select(label,name,options,attrs="",hint="",full=false){return '<label class="field'+(full?" full":"")+'"><span>'+esc(label)+'</span><select name="'+esc(name)+'" '+attrs+'>'+options+'</select>'+(hint?'<span class="hint">'+esc(hint)+'</span>':"")+'</label>'}
@@ -546,7 +549,7 @@ function assistantName(){return String(data.assistant_profile?.name||"Paty")}
 function chatDraft(){return chatDrafts.get(chatKey())||""}
 function setChatDraft(value,focus=true){chatDrafts.set(chatKey(),value);const el=$("#chatInput");if(el){el.value=value;if(focus)el.focus()}syncChatComposer();}
 function voiceStatusMarkup(){if(voiceSession)return '<span class="voice-status '+(voiceSession.state==="listening"?"listening":"")+'" role="status" aria-live="polite">'+ico(voiceSession.state==="speaking"?"speaker":voiceSession.state==="listening"?"mic":"activity")+'<span class="voice-wave" aria-hidden="true"><i></i><i></i><i></i><i></i></span>'+esc({starting:"Abrindo microfone…",listening:"Ouvindo você…",processing:"Preparando resposta…",speaking:assistantName()+" está falando…",consenting:"Aguardando sua autorização…"}[voiceSession.state]||"Conversa por voz ativa")+'</span>';if(chatRecognition)return '<span class="voice-status listening" role="status" aria-live="polite">'+ico("mic")+'<span class="voice-wave" aria-hidden="true"><i></i><i></i><i></i><i></i></span>Gravando ditado…</span>';return "";}
-function syncVoiceUi(){const status=$("#voiceStatus");if(status)status.innerHTML=voiceStatusMarkup();const voice=$("#chatVoice");if(voice){voice.innerHTML=ico(voiceSession?"stop":"speaker")+esc(voiceSession?"Encerrar voz":"Voz por turnos");voice.classList.toggle("recording",Boolean(voiceSession));voice.setAttribute("aria-pressed",String(Boolean(voiceSession)));}const input=$("#chatInput");if(input)input.readOnly=Boolean(voiceSession);}
+function syncVoiceUi(){const status=$("#voiceStatus");if(status)status.innerHTML=voiceStatusMarkup();const voice=$("#chatVoice");if(voice){voice.innerHTML=ico(voiceSession?"stop":"speaker")+esc(voiceSession?"Encerrar voz":"Voz por turnos");voice.classList.toggle("recording",Boolean(voiceSession));voice.setAttribute("aria-pressed",String(Boolean(voiceSession)));}const input=$("#chatInput");if(input)input.readOnly=Boolean(voiceSession);syncPresence();}
 function chatNaturalText(value){let raw=String(value??"");const trimmed=raw.trim().replace(/^```(?:json)?\s*/i,"").replace(/\s*```$/,"").trim();if(trimmed.startsWith("{")&&/["\']message["\']\s*:/.test(trimmed)){try{const obj=JSON.parse(trimmed);if(typeof obj.message==="string")raw=obj.message;}catch(e){const m=trimmed.match(/"message"\s*:\s*("(?:[^"\\]|\\.)*")/s);if(m){try{const text=JSON.parse(m[1]);if(typeof text==="string")raw=text;}catch(e){}}if(raw===String(value??""))return "A resposta recebida estava em formato incompatível. Tente novamente.";}}return raw;}
 function chatTextMarkup(value){return esc(chatNaturalText(value)).replace(/\*\*([^*\n]+)\*\*/g,"<strong>$1</strong>").replace(/__([^_\n]+)__/g,"<strong>$1</strong>").replace(/(^|\n)#{1,6}\s+([^\n]+)/g,"$1<strong>$2</strong>").replace(/`([^`\n]+)`/g,"<code>$1</code>");}
 function syncChatComposer(){const send=$("#chatSend");if(send)send.disabled=Boolean(voiceSession)||!chatDraft().trim()||chatPreparing||chatJobs.has(chatKey())||chat?.status==="running";const mic=$("#chatMic");if(mic){mic.innerHTML=ico(chatRecognition?"stop":"mic");mic.title=chatRecognition?"Parar ditado":"Ditar mensagem";mic.setAttribute("aria-label",mic.title);mic.classList.toggle("recording",Boolean(chatRecognition));mic.disabled=Boolean(voiceSession);}syncVoiceUi();}
@@ -681,7 +684,7 @@ function retryOperator(objective){
 }
 async function stopOperator(id){await timedPost("/api/operator/cancel",{id},10000);toast("Parada solicitada ao operador.");await refresh(true);}
 function chatWelcome(){
-  return '<div data-entry="welcome" class="chat-welcome"><div class="chat-orb">'+ico("sparkle")+'</div><span class="eyebrow">ESTOU AQUI PARA AJUDAR</span><h1>Oi, eu sou '+esc(assistantName())+'.</h1><p>Converse comigo ou peça uma ação no computador, por texto ou microfone. Eu escolho o caminho adequado ao pedido.</p><button type="button" class="chat-example" data-action="chat-example">'+ico("sparkle")+' Quero organizar meus projetos digitais '+ico("arrow")+'</button></div>';
+  return '<div data-entry="welcome" class="chat-welcome"><div class="chat-orb">'+(window.PatyCompanion?.orb?.("hero")||ico("sparkle"))+'</div><span class="eyebrow">ESTOU AQUI PARA AJUDAR</span><h1>Oi, eu sou '+esc(assistantName())+'.</h1><p>Converse comigo ou peça uma ação no computador, por texto ou microfone. Eu escolho o caminho adequado ao pedido.</p><button type="button" class="chat-example" data-action="chat-example">'+ico("sparkle")+' Quero organizar meus projetos digitais '+ico("arrow")+'</button></div>';
 }
 function chatTimeline(messages,operators){
   const items=messages.map((m,i)=>({time:String(m.time||""),index:i,html:chatMessage(m)}));
@@ -693,11 +696,47 @@ function chatTimeline(messages,operators){
   items.sort((a,b)=>a.time.localeCompare(b.time)||a.index-b.index);
   return items.length?items.map(x=>x.html).join(""):chatWelcome();
 }
+function companionState(){
+  const sending=chatPreparing||chatJobs.has(chatKey())||chat?.status==="running";
+  const operations=safeData(chat?.operators);
+  const pilotRunning=operations.some(o=>o.status==="running"),pilotWaiting=operations.some(o=>o.status==="prepared");
+  const liveVoice=realtimeSession?.state||voiceSession?.state||(chatRecognition?"listening":chatSpeaking?"speaking":"");
+  const sharing=window.stage?.isSharing?.()===true;
+  const vision=window.PatyVision?.status?.();
+  const localVoice=window.PatyLocalVoice?.state?.();
+  const localState=typeof localVoice==="string"?localVoice:localVoice?.state;
+  const voiceState=liveVoice||({recording:"listening",listening:"listening",transcribing:"processing",processing:"processing",speaking:"speaking",starting:"connecting",checking:"connecting"}[localState]||"");
+  const state=voiceState==="listening"?"listening":voiceState==="speaking"?"speaking":voiceState==="connecting"||voiceState==="starting"?"connecting":pilotRunning?"pilot":sharing||vision?.active===true?"vision":voiceState==="processing"||sending?"thinking":pilotWaiting||voiceState==="consenting"?"waiting":"idle";
+  return {state,text:sending?"Processando":"Disponível",voice:({listening:"Ouvindo",speaking:"Falando",processing:"Processando",connecting:"Conectando",starting:"Conectando",consenting:"Autorização",connected:"Ativa"}[voiceState]||"Desligada"),
+    vision:sharing?"Janela autorizada":vision?.active===true?"Em análise":"Desligada",pilot:pilotRunning?"Executando":pilotWaiting?"Autorização":"Inativo",
+    shareAvailable:window.stage?.canShare?.()===true,sharing};
+}
+function syncPresence(){window.PatyCompanion?.sync?.()}
+function companionHead(){
+  const companion=window.PatyCompanion,mode=companion?.mode?.()||"normal",presence=companionState();
+  const orb=companion?.orb?.(mode==="normal"?"small":"hero")||'<span class="avatar paty-avatar">'+ico("sparkle")+'</span>';
+  let controls="";
+  if(mode==="normal")controls+=button("Companheira","sparkle","companion-focus","secondary compact");
+  else controls+=button("Central","back","companion-full","secondary compact");
+  if(companion?.nativeAvailable?.()&&mode!=="dock"){
+    controls+=ib("Orb no canto","network","companion-dock");
+    if(mode!=="widget")controls+=ib("Conversa compacta","browser","companion-widget");
+  }
+  if(window.PatyVision?.open)controls+=button("Visão","search","companion-vision","secondary compact");
+  if(window.PatyLocalVoice)controls+=button("Voz local","mic","companion-local-voice","secondary compact");
+  if(realtimeSession){
+    const shareLabel=presence.sharing?"Parar visão":"Compartilhar janela";
+    const shareTitle=presence.sharing||presence.shareAvailable?shareLabel:"Inicie uma ligação compatível para compartilhar uma janela";
+    controls+='<button type="button" class="secondary compact" data-action="companion-share" title="'+esc(shareTitle)+'" aria-label="'+esc(shareLabel)+'" aria-pressed="'+presence.sharing+'"'+(!presence.shareAvailable&&!presence.sharing?' disabled':'')+'><span data-vision-label>'+esc(shareLabel)+'</span></button>'+button("Encerrar ligação","stop","realtime-stop","dangerbutton compact");
+  }
+  controls+=ib("Personalizar assistente","settings","chat-profile");
+  return '<header class="chat-head"><div class="companion-identity"><div class="chat-identity">'+orb+'<div><h2>'+esc(assistantName())+'</h2>'+ (companion?.headline?.()||'<p>Assistente da tua empresa digital</p>')+'</div></div>'+(companion?.indicators?.()||"")+'</div><div class="buttonset presence-actions">'+controls+'</div></header>';
+}
 function chatPage(){
   const messages=safeData(chat?.messages),running=chatJobs.has(chatKey())||chat?.status==="running";
   const error=chatErrors.get(chatKey())||chat?.error||"";
   const microphone=Boolean(window.SpeechRecognition||window.webkitSpeechRecognition),voiceCapable=microphone&&("speechSynthesis" in window);
-  return '<div class="chat-layout">'+chatHistory()+'<section class="chat-board"><header class="chat-head"><div class="chat-identity"><span class="avatar paty-avatar">'+ico("sparkle")+'</span><div><h2>'+esc(assistantName())+'</h2><p>Assistente da tua empresa digital</p></div></div>'+'<div class="buttonset">'+button("Personalizar","settings","chat-profile","secondary compact")+'</div></header><div class="chat-log" id="chatLog" data-chat="'+esc(chatKey())+'" role="log" aria-live="polite" aria-label="Conversa">'+chatTimeline(messages,safeData(chat?.operators))+(running||chatPreparing?'<div data-entry="working" class="chat-working"><span class="spinner"></span><span>'+esc(chatPreparing?"Preparando a conversa…":assistantName()+" está pensando…")+'</span></div>':"")+(error?'<div data-entry="error" class="chat-error" role="alert">'+ico("alert")+'<span>'+esc(error)+'</span></div>':"")+'</div><div class="chat-compose-shell"><div class="chat-composer"><div id="voiceStatus" class="voice-status-slot">'+voiceStatusMarkup()+'</div><textarea id="chatInput" aria-label="Mensagem para a assistente" rows="2" maxlength="12000" placeholder="Converse ou peça uma ação aqui…"'+(voiceSession?" readonly":"")+'>'+esc(chatDraft())+'</textarea><div class="chat-compose-actions"><span class="small muted">Enter envia · Shift+Enter quebra linha</span><div class="buttonset">'+(microphone?'<button type="button" id="chatMic" class="iconbutton'+(chatRecognition?" recording":"")+'" title="'+(chatRecognition?"Parar ditado":"Ditar mensagem")+'" aria-label="'+(chatRecognition?"Parar ditado":"Ditar mensagem")+'" data-action="chat-dictate"'+(voiceSession?" disabled":"")+'>'+ico(chatRecognition?"stop":"mic")+'</button>':"")+button("Ligar para a Paty","speaker","realtime-toggle","secondary compact")+(voiceCapable?'<button id="chatVoice" type="button" class="secondary compact voice-button'+(voiceSession?" recording":"")+'" aria-pressed="'+Boolean(voiceSession)+'" data-action="chat-voice">'+ico(voiceSession?"stop":"speaker")+esc(voiceSession?"Encerrar voz":"Voz por turnos")+'</button>':"")+(running?button("Parar resposta","stop","chat-cancel","secondary compact"):'<button id="chatSend" class="primary compact" type="button" data-action="chat-send"'+(voiceSession||!chatDraft().trim()||chatPreparing?' disabled':'')+'>'+ico("send")+'Enviar</button>')+'</div></div></div><p class="chat-privacy">'+ico("shield")+' Não inclua senhas ou dados confidenciais. A conversa usa os provedores de IA autorizados por você.'+(!microphone?" O ditado não está disponível neste navegador.":"")+'</p></div></section></div>';
+  return '<div class="chat-layout">'+chatHistory()+'<section class="chat-board">'+companionHead()+'<div class="chat-log" id="chatLog" data-chat="'+esc(chatKey())+'" role="log" aria-live="polite" aria-label="Conversa">'+chatTimeline(messages,safeData(chat?.operators))+(running||chatPreparing?'<div data-entry="working" class="chat-working"><span class="spinner"></span><span>'+esc(chatPreparing?"Preparando a conversa…":assistantName()+" está pensando…")+'</span></div>':"")+(error?'<div data-entry="error" class="chat-error" role="alert">'+ico("alert")+'<span>'+esc(error)+'</span></div>':"")+'</div><div class="chat-compose-shell"><div class="chat-composer"><div id="voiceStatus" class="voice-status-slot">'+voiceStatusMarkup()+'</div><textarea id="chatInput" aria-label="Mensagem para a assistente" rows="2" maxlength="12000" placeholder="Converse ou peça uma ação aqui…"'+(voiceSession?" readonly":"")+'>'+esc(chatDraft())+'</textarea><div class="chat-compose-actions"><span class="small muted">Enter envia · Shift+Enter quebra linha</span><div class="buttonset">'+(microphone?'<button type="button" id="chatMic" class="iconbutton'+(chatRecognition?" recording":"")+'" title="'+(chatRecognition?"Parar ditado":"Ditar mensagem")+'" aria-label="'+(chatRecognition?"Parar ditado":"Ditar mensagem")+'" data-action="chat-dictate"'+(voiceSession?" disabled":"")+'>'+ico(chatRecognition?"stop":"mic")+'</button>':"")+button("Ligar para a Paty","speaker","realtime-toggle","secondary compact")+(voiceCapable?'<button id="chatVoice" type="button" class="secondary compact voice-button'+(voiceSession?" recording":"")+'" aria-pressed="'+Boolean(voiceSession)+'" data-action="chat-voice">'+ico(voiceSession?"stop":"speaker")+esc(voiceSession?"Encerrar voz":"Voz por turnos")+'</button>':"")+(running?button("Parar resposta","stop","chat-cancel","secondary compact"):'<button id="chatSend" class="primary compact" type="button" data-action="chat-send"'+(voiceSession||!chatDraft().trim()||chatPreparing?' disabled':'')+'>'+ico("send")+'Enviar</button>')+'</div></div></div><p class="chat-privacy">'+ico("shield")+' Não inclua senhas ou dados confidenciais. A conversa usa os provedores de IA autorizados por você.'+(!microphone?" O ditado não está disponível neste navegador.":"")+'</p></div></section></div>';
 }
 async function openChat(id){
   if(deletedChats.has(String(id)))return;
@@ -858,7 +897,7 @@ function speakVoiceReply(v,text){if(voiceSession!==v)return;v.state="speaking";s
   try{chatSpeaking=true;window.speechSynthesis.speak(utterance);v.timer=setTimeout(()=>{if(voiceSession===v){toast("A leitura por voz excedeu o tempo de espera.");stopVoiceConversation();}},120000);}catch(e){stopVoiceConversation();}
 }
 function realtimeCapable(){return Boolean(window.RTCPeerConnection&&navigator.mediaDevices?.getUserMedia);}
-function realtimeUpdate(v,state){if(realtimeSession!==v)return;v.state=state;syncRealtimeUi();window.stage?.update(v);}
+function realtimeUpdate(v,state){if(realtimeSession!==v)return;v.state=state;syncRealtimeUi();window.stage?.update(v);syncPresence();}
 function syncRealtimeUi(){
  const host=$("#realtimeStatus");if(!host)return;const v=realtimeSession;
  host.hidden=!v;host.innerHTML=v?'<span class="voice-status listening" role="status">'+ico(v.state==="speaking"?"speaker":v.state==="connecting"?"activity":"mic")+'<span class="voice-wave" aria-hidden="true"><i></i><i></i><i></i><i></i></span>'+esc({connecting:"Conectando a ligação…",listening:"Ligação · ouvindo",speaking:"Ligação · Paty falando",processing:"Ligação · preparando resposta",connected:"Ligação ativa",error:"Ligação interrompida"}[v.state]||"Ligação ativa")+'</span>'+button("Encerrar","stop","realtime-stop","dangerbutton compact")+(v.audioBlocked?button("Ativar áudio","speaker","realtime-audio","secondary compact"):""):"";
@@ -867,7 +906,7 @@ async function realtimeStop(message="",error=false){
  const v=realtimeSession;realtimeSession=null;window.stage?.stop();if(!v)return;
  clearTimeout(v.timer);clearTimeout(v.connectTimer);v.abort?.abort();try{v.dc?.close()}catch(e){}try{v.peer?.close()}catch(e){}for(const t of v.stream?.getTracks?.()||[])try{t.stop()}catch(e){}
  const audio=$("#realtimeAudio");if(audio){try{audio.pause();audio.srcObject=null;}catch(e){}}
- syncRealtimeUi();
+ syncRealtimeUi();syncPresence();if(page==="chat")render(true);
  if(v.sessionId)timedPost("/api/realtime/stop",{session_id:v.sessionId},8000).catch(()=>{});
  if(message)toast(message,error);
 }
@@ -888,7 +927,7 @@ async function realtimeToggle(){
  },"Iniciar ligação","VOZ EM TEMPO REAL");
 }
 async function realtimeStart(providerId,preview){
- const v={id:++realtimeSequence,state:"connecting",abort:new AbortController(),sessionId:null,stream:null,peer:null,dc:null,timer:null,connectTimer:null,audioBlocked:false};realtimeSession=v;syncRealtimeUi();
+ const v={id:++realtimeSequence,state:"connecting",abort:new AbortController(),sessionId:null,stream:null,peer:null,dc:null,timer:null,connectTimer:null,audioBlocked:false};realtimeSession=v;syncRealtimeUi();syncPresence();if(page==="chat")render(true);
  // Limit both setup and call. The stop button is visible outside the chat.
  v.connectTimer=setTimeout(()=>{if(realtimeSession===v)realtimeStop("A ligação não conectou no tempo esperado.",true);},45000);
  try{
@@ -915,8 +954,8 @@ async function realtimeStart(providerId,preview){
 function speakChat(id){
   if(voiceSession||realtimeSession){toast("Encerre a conversa por voz antes de ouvir outra mensagem.");return;}const m=safeData(chat?.messages).find(x=>String(x.id)===String(id)&&x.role==="assistant");
   if(!m?.text||!("speechSynthesis" in window))return;
-  if(chatSpeaking){window.speechSynthesis.cancel();chatSpeaking=false;return;}
-  const speak=()=>{const utterance=new SpeechSynthesisUtterance(chatNaturalText(m.text));utterance.lang="pt-BR";const voices=window.speechSynthesis.getVoices();const voice=voices.find(v=>v.localService&&String(v.lang).toLowerCase()==="pt-br");if(voice)utterance.voice=voice;utterance.onend=utterance.onerror=()=>{chatSpeaking=false;};chatSpeaking=true;window.speechSynthesis.speak(utterance)};
+  if(chatSpeaking){window.speechSynthesis.cancel();chatSpeaking=false;syncPresence();return;}
+  const speak=()=>{const utterance=new SpeechSynthesisUtterance(chatNaturalText(m.text));utterance.lang="pt-BR";const voices=window.speechSynthesis.getVoices();const voice=voices.find(v=>v.localService&&String(v.lang).toLowerCase()==="pt-br");if(voice)utterance.voice=voice;utterance.onend=utterance.onerror=()=>{chatSpeaking=false;syncPresence();};chatSpeaking=true;syncPresence();window.speechSynthesis.speak(utterance)};
   if(!speechAllowed){modalOpen("Ouvir a resposta?",note("A leitura usa as vozes do navegador ou do sistema. Dependendo da voz, o fornecedor do navegador pode processar o texto. Nada é reproduzido automaticamente.",true),async()=>{speechAllowed=true;speak();},"Ouvir resposta","VOZ");return;}
   speak();
 }
@@ -1035,6 +1074,14 @@ function missionExport(m){modalOpen("Exportar arquivos alterados",field("Destino
 async function handle(btn){
   const action=btn.dataset.action,id=btn.dataset.id;
   switch(action){
+   case "companion-focus":window.PatyCompanion?.activate("focus");break;
+   case "companion-dock":window.PatyCompanion?.activate("dock");break;
+   case "companion-widget":window.PatyCompanion?.activate("widget");break;
+   case "companion-full":window.PatyCompanion?.activate("normal");break;
+   case "companion-exit":window.PatyCompanion?.exit?.();break;
+   case "companion-vision":window.PatyVision?.open?.();break;
+   case "companion-local-voice":window.PatyLocalVoice?.open?.();break;
+   case "companion-share":if(window.stage?.isSharing?.())window.stage.stopSharing();else if(window.stage?.canShare?.())confirm("Compartilhar uma janela?","Uma imagem da janela escolhida poderá ser enviada para a OpenAI a cada cinco segundos durante a ligação ativa. Não compartilhe senhas nem dados privados. Você pode parar a visão a qualquer momento.",()=>window.stage.toggle(true),"Escolher janela");break;
    case "chat-new":await newChat();break;
    case "chat-open":await openChat(id);break;
    case "chat-delete":deleteChat(id);break;
@@ -1105,6 +1152,8 @@ document.addEventListener("change",e=>{if(e.target.id==="missionFilter"){mission
 $("#menuToggle").innerHTML=ico("menu");$("#refreshButton").innerHTML=ico("refresh");$("#closeModal").innerHTML=ico("close");$("#quickMission").innerHTML=ico("plus");
 $("#menuToggle").addEventListener("click",()=>$("#shell").classList.toggle("menu-open"));$("#scrim").addEventListener("click",()=>$("#shell").classList.remove("menu-open"));
 $("#refreshButton").addEventListener("click",()=>window.openGitHubUpdate());
+window.PatyCompanion?.bind({state:companionState,ensureChat:()=>{if(page!=="chat")navigate("chat")},refresh:()=>render(true),notice:toast,
+ stopCapture:()=>{window.PatyVision?.stop?.();if($("#modal")?.open)modalClose();stopVoiceConversation();stopDictation();if(realtimeSession)realtimeStop();window.stage?.stopSharing?.();window.PatyLocalVoice?.stop?.();}});
 if(window.PatyHubWorkspace.initial)render(true);
 refresh(true,true);interval=setInterval(()=>{if(!document.hidden&&!modal.open)refresh(false,false)},2500);
 // Do not leave previously visible work on screen after entitlement loss just

@@ -176,7 +176,7 @@ def _still_same(directory,record):
     return read_record(directory)==record
 
 
-def _configure_navigation(backend,origin):
+def _configure_navigation(backend,origin,companion_mode=None,recovery_mode=None):
     """Pinned pywebview backend hooks: cancel non-local top-level navigation.
 
     Only explicit user clicks may open a safe HTTP(S) URL outside Central.
@@ -186,6 +186,9 @@ def _configure_navigation(backend,origin):
     def navigation(view,sender,args):
         url=str(args.Uri)
         if url=="about:blank" or same_origin(origin,url):
+            if recovery_mode and same_origin(origin,url) and urllib.parse.urlsplit(url).path in ("/access","/login","/security"):
+                try:recovery_mode()
+                except Exception:pass
             return original(view,sender,args)
         args.Cancel=True
         if bool(args.IsUserInitiated) and browser_link(url):
@@ -194,6 +197,10 @@ def _configure_navigation(backend,origin):
         args.Handled=True
         url=str(args.Uri)
         if not bool(args.IsUserInitiated):return
+        if companion_mode and url in {origin+"/?paty_companion="+m for m in ("dock","widget","full","exit")}:
+            try:companion_mode(url.rsplit("=",1)[1])
+            except Exception:_diagnostic("ORB_JANELA_INDISPONIVEL")
+            return
         if same_origin(origin,url):view.load_url(url)
         elif browser_link(url):webbrowser.open(url,new=2)
     backend.EdgeChrome.on_navigation_start=navigation
@@ -212,7 +219,6 @@ def run_native(directory,record):
     if gui.renderer!="edgechromium":
         raise RuntimeError("WebView2 required")
     from webview.platforms import edgechromium
-    _configure_navigation(edgechromium,record["url"])
     # Preserve local login and controls without exposing a JS API or starting
     # another HTTP listener. Use a standalone window with normal Windows chrome.
     from .branding import Branding
@@ -225,9 +231,18 @@ def run_native(directory,record):
         (Path(directory)/"desktop-window"/"title").write_text(title,encoding="utf-8")
     except Exception:pass
     window=webview.create_window(title,record["url"]+"/",width=1260,height=820,
-        min_size=(880,620),background_color="#f4f6f8",text_select=True,zoomable=True,js_api=None)
+        min_size=(300,300),background_color="#f4f6f8",text_select=True,zoomable=True,js_api=None)
     if not window:
         raise RuntimeError("Desktop window unavailable")
+    from .desktop_companion.compact import CompanionWindow
+    companion=CompanionWindow(window,branding.asset("icon"),lambda:_still_same(directory,record))
+    _configure_navigation(edgechromium,record["url"],companion.select,companion.recovery)
+    window.events.before_show += companion.install_tray
+    window.events.closing += companion.closing
+    def mark_native(*args):
+        try:window.run_js("window.__patyNativeWindow=true;window.PatyCompanion?.sync?.()")
+        except Exception:pass
+    window.events.loaded += mark_native
     finished=threading.Event()
     failed=threading.Event()
     window.events.closed += finished.set
@@ -249,7 +264,7 @@ def run_native(directory,record):
         # Keep desktop cookies isolated from the owner's ordinary web browser.
         webview.start(gui="edgechromium",debug=False,private_mode=True,icon=str(branding.asset("icon")),
             storage_path=str(Path(directory)/"desktop-window"/"webview"))
-    finally:finished.set()
+    finally:finished.set();companion.dispose()
     if failed.is_set():raise RuntimeError("WebView2 startup timeout")
 
 

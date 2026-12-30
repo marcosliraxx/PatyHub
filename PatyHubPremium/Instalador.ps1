@@ -411,7 +411,7 @@ $menu=Check 'Criar atalho no Menu Iniciar' 25 167
 $playwright=Check 'Instalar navegador IA (Playwright + Chromium; download maior)' 25 199
 $launch=Check 'Abrir Central assim que terminar' 25 231
 $ollama=Check 'Preparar IA local (Ollama: modelo ~1,3 GB + programa até 4 GB)' 25 263
-$ollama.Checked=$true
+$ollama.Checked=$false
 $progress=New-Object Windows.Forms.ProgressBar;$progress.Location=New-Object Drawing.Point(25,297);$progress.Size=New-Object Drawing.Size(600,20)
 $box=New-Object Windows.Forms.TextBox;$box.Multiline=$true;$box.ReadOnly=$true;$box.ScrollBars='Vertical';$box.Location=New-Object Drawing.Point(25,328);$box.Size=New-Object Drawing.Size(600,137)
 $install=New-Object Windows.Forms.Button;$install.Text='Instalar agora';$install.Location=New-Object Drawing.Point(25,480);$install.Size=New-Object Drawing.Size(170,38)

@@ -1,0 +1,15 @@
+#patyVisionDialog{width:min(820px,calc(100vw - 28px));max-height:calc(100dvh - 26px);color:var(--text);background:var(--panel)}
+#patyVisionDialog .modal-inner{max-height:calc(100dvh - 26px)}
+#patyVisionDialog .vision-body{display:grid;gap:13px;min-width:0}
+#patyVisionDialog [hidden]{display:none!important}
+#patyVisionDialog .vision-preview,#patyVisionDialog .vision-route{display:grid;gap:8px;border:1px solid var(--line);border-radius:var(--radius);padding:12px;min-width:0;background:var(--panel)}
+#patyVisionDialog .vision-preview canvas{display:block;width:auto;height:auto;max-width:100%;max-height:42vh;margin-inline:auto;cursor:crosshair;touch-action:none;outline:1px solid var(--line);background:#fff}
+#patyVisionDialog .vision-route{overflow-wrap:anywhere;background:var(--panel2)}
+#patyVisionDialog .vision-destination{font:12px/1.4 monospace;overflow-wrap:anywhere;color:var(--muted)}
+#patyVisionDialog .vision-check{display:flex;align-items:flex-start;gap:9px;font-size:13px;line-height:1.45}
+#patyVisionDialog .vision-check input{flex:0 0 15px;margin-top:3px;accent-color:var(--accent)}
+#patyVisionDialog .vision-result{display:grid;gap:9px;min-width:0}
+#patyVisionDialog .vision-answer{white-space:pre-wrap;overflow-wrap:anywhere}
+#patyVisionDialog .buttonset{flex-wrap:wrap}
+#patyVisionDialog .field{min-width:0}
+#patyVisionDialog textarea,#patyVisionDialog select{width:100%;min-width:0;max-width:100%}

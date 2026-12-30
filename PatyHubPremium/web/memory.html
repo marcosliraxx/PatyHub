@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="paty-version" content="4.0.4">
+  <meta name="paty-version" content="4.0.5">
   <meta name="paty-token" content="__PATY_TOKEN__">
   <meta name="color-scheme" content="light">
   <title>PatyHub Premium · Empresa Digital</title>
@@ -15,12 +15,24 @@
   <script src="/ollama_inapp.js" defer></script>
   <script src="/hub.js" defer></script>
   <script src="/app.js" defer></script>
+  <script src="/resource-center.js" defer></script>
+  <script src="/local-voice.js" defer></script>
+  <script src="/vision.js" defer></script>
+  <link rel="stylesheet" href="/resource-center.css">
+  <link rel="stylesheet" href="/vision.css">
   <script src="/autonomy.js" defer></script>
   <script src="/update.js" defer></script>
   <script src="/remote-settings.js" defer></script>
 </head>
 <body>
-  <div id="shell" class="shell">
+  <div id="shell" class="shell" data-companion-mode="normal">
+    <section id="companionDock" class="companion-dock" aria-label="Atalho flutuante da Paty" hidden>
+      <button class="dock-close iconbutton" type="button" data-action="companion-exit" title="Fechar orb" aria-label="Fechar orb">×</button>
+      <button class="dock-open" type="button" data-action="companion-full" title="Abrir Central" aria-label="Abrir Central">
+        <span id="companionDockVisual"></span><strong>Paty</strong><small data-presence-headline role="status">Pronta para conversar</small>
+      </button>
+      <button class="dock-mini textbutton" type="button" data-action="companion-widget" title="Abrir conversa compacta">Conversa</button>
+    </section>
     <aside class="sidebar" id="sidebar">
       <div class="brand">
         <img class="brandmark" id="brandLogo" src="/brand/logo.png" alt="">
@@ -61,7 +73,7 @@
       <main id="content" tabindex="-1" aria-live="off">
         <div class="loading"><span class="spinner"></span> Carregando tua empresa digital...</div>
       </main>
-      <footer class="footer"><span><span id="brandFooter">PatyHub</span> · v4.0.4</span><span class="footer-end"><span>Empresa digital · Controle por missão</span><span class="connection-dot pending" id="health" role="status" title="Conectando à Central local"><span class="pulse" aria-hidden="true"></span><span id="connection" class="sr-only">Conectando à Central local</span></span></span></footer>
+      <footer class="footer"><span><span id="brandFooter">PatyHub</span> · v4.0.5</span><span class="footer-end"><span>Empresa digital · Controle por missão</span><span class="connection-dot pending" id="health" role="status" title="Conectando à Central local"><span class="pulse" aria-hidden="true"></span><span id="connection" class="sr-only">Conectando à Central local</span></span></span></footer>
     </div>
   </div>
   <audio id="realtimeAudio" autoplay playsinline hidden></audio>

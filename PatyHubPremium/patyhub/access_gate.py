@@ -58,6 +58,11 @@ def stop_unlicensed_work(engine):
             if isinstance(job,dict) and job.get("status")=="running":
                 engine.ollama.job_status(job["id"],cancel=True)
     except Exception:pass
+    for name in ("resources","vision","local_voice"):
+        try:
+            service=getattr(engine,name,None)
+            if service:service.cancel_all()
+        except Exception:pass
     # Revoking the local session reservation cannot revoke an already-issued
     # WebRTC token at the provider; the shell's access polling closes the peer.
     try:

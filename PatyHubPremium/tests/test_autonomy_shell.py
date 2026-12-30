@@ -69,7 +69,8 @@ let c={document,window:{PatyHubWorkspace:{isPage:()=>false,mount(){mounts++},dea
  stopVoiceConversation(){},stopDictation(){},searchTerm:'',missionFilter:'',mission:null,missionId:null,
  overview:()=>'<h1>Overview</h1>',chatPage:()=>'',missionList:()=>'',agentsPage:()=>'',providersPage:()=>'',settingsPage:()=>'',detailPage:()=>'',patchChatShell:()=>false,chatKey:()=>'',chatFollow:new Set(),syncChatComposer:()=>{},
  openMission:async()=>{},setTimeout,crypto:{randomUUID:()=> 'fixture-request'}};
-vm.createContext(c);vm.runInContext(app.slice(app.indexOf('function render(force='),app.indexOf('async function refresh(')),c);
+vm.createContext(c);vm.runInContext(app.slice(app.indexOf('function syncPresence()'),app.indexOf('function companionHead()')),c);
+vm.runInContext(app.slice(app.indexOf('function render(force='),app.indexOf('async function refresh(')),c);
 vm.runInContext(app.slice(app.indexOf('function navigate(p)'),app.indexOf('function providerOptions(')),c);
 vm.runInContext(queue,c);
 const settle=()=>new Promise(resolve=>setTimeout(resolve,5));
