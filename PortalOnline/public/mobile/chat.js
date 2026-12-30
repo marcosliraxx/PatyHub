@@ -4,7 +4,30 @@ const form=document.getElementById('chat-form'),text=document.getElementById('me
 let busy=false,polling=false,blocked=false,networkRetry=false,epoch=0,timer=0;const anchor=()=>document.getElementById('chat-scroll');
 const scrollEnd=()=>{const node=anchor();node.scrollTop=node.scrollHeight;};
 const autoSize=()=>{text.style.height='0px';text.style.height=Math.min(110,Math.max(36,text.scrollHeight))+'px';};
-let initialHeight=window.visualViewport?.height||window.innerHeight;const resize=()=>{const h=window.visualViewport?.height||window.innerHeight;initialHeight=Math.max(initialHeight,h);app.style.setProperty('--chat-height',Math.round(h)+'px');app.classList.toggle('keyboard-open',document.activeElement===text&&initialHeight-h>100);};text.addEventListener('focus',resize);text.addEventListener('blur',resize);window.visualViewport?.addEventListener('resize',resize);window.addEventListener('resize',resize);resize();autoSize();scrollEnd();
+// iOS Safari/Chrome pan the *visual* viewport to the focused textarea. Its
+// top may be far below the layout viewport even when page scrolling is locked.
+// Keep the entire flex shell on the visible viewport, not just its height.
+const vv=window.visualViewport;
+let initialHeight=vv?.height||window.innerHeight,initialWidth=vv?.width||window.innerWidth,layoutFrame=0;
+function placeChat(){
+ layoutFrame=0;
+ const h=Math.max(1,Math.round(vv?.height||window.innerHeight)),w=vv?.width||window.innerWidth;
+ if(Math.abs(w-initialWidth)>80){initialWidth=w;initialHeight=h;}
+ if(document.activeElement!==text)initialHeight=Math.max(initialHeight,h);
+ const top=Math.max(0,Math.round(vv?.offsetTop||0));
+ const pane=anchor(),near=pane.scrollHeight-pane.scrollTop-pane.clientHeight<64;
+ app.style.setProperty('--chat-height',h+'px');
+ app.style.setProperty('--chat-top',top+'px');
+ app.classList.toggle('keyboard-open',initialHeight-h>80&&document.activeElement===text);
+ if(near)scrollEnd();
+}
+function queuePlace(){if(!layoutFrame)layoutFrame=requestAnimationFrame(placeChat);}
+function settleChat(){queuePlace();for(const t of [80,200,400,700])setTimeout(queuePlace,t);}
+text.addEventListener('focus',settleChat);text.addEventListener('blur',settleChat);
+vv?.addEventListener('resize',queuePlace);vv?.addEventListener('scroll',queuePlace);
+window.addEventListener('resize',queuePlace);window.addEventListener('scroll',queuePlace,{passive:true});
+window.addEventListener('orientationchange',()=>{initialHeight=vv?.height||window.innerHeight;initialWidth=vv?.width||window.innerWidth;settleChat();});
+placeChat();autoSize();scrollEnd();
 const url=()=>new URL(app.dataset.canonical,location.origin);const notice=s=>{const n=app.querySelector('[data-part="notice"]');if(n)n.textContent=s;};
 function canonicalize(){const u=url();if(u.origin===location.origin&&u.pathname==='/mobile/chat.php'&&u.href!==location.href)history.replaceState(null,'',u.pathname+u.search);}
 if(app.dataset.openUpdates==='1'&&dialog.showModal)dialog.showModal();canonicalize();

@@ -58,6 +58,19 @@ function q($sql,$p){$s=state();$u=user();$rows=[];
    expect(page.locator('.bubble.outgoing')).to_have_count(15);expect(page.locator('.bubble.incoming')).to_have_count(15)
    expect(page.locator('.header-copy')).to_contain_text('Meu PC QA');assert page.evaluate('document.documentElement.scrollWidth<=innerWidth && document.documentElement.scrollHeight<=innerHeight')
    assert page.locator('#chat-form').bounding_box()['y']+page.locator('#chat-form').bounding_box()['height']<=844
+   # iPhone keyboard can pan the visual viewport independently of the layout.
+   # Exercise both events with a nonzero offset while retaining the real page.
+   page.locator('#message').focus()
+   page.evaluate('''() => {window.__qaViewport={top:210,height:390};Object.defineProperties(visualViewport,{offsetTop:{configurable:true,get:()=>window.__qaViewport.top},height:{configurable:true,get:()=>window.__qaViewport.height}});visualViewport.dispatchEvent(new Event('resize'));visualViewport.dispatchEvent(new Event('scroll'));}''')
+   page.clock.fast_forward(100)
+   assert page.evaluate('''()=>{const a=document.querySelector('#mobile-chat').getBoundingClientRect(),c=document.querySelector('#chat-form').getBoundingClientRect();return Math.abs(a.top-210)<2&&Math.abs(a.bottom-600)<2&&c.bottom<=601&&c.top>480&&document.querySelector('#mobile-chat').classList.contains('keyboard-open')}''')
+   page.evaluate('''()=>{window.__qaViewport.top=125;visualViewport.dispatchEvent(new Event('scroll'));}''');page.clock.fast_forward(100)
+   assert page.evaluate("Math.abs(document.querySelector('#mobile-chat').getBoundingClientRect().top-125)<2")
+   page.locator('#message').blur()
+   page.evaluate('''()=>{delete visualViewport.offsetTop;delete visualViewport.height;visualViewport.dispatchEvent(new Event('resize'));visualViewport.dispatchEvent(new Event('scroll'));}''');page.clock.fast_forward(800)
+   assert page.evaluate("document.querySelector('#mobile-chat').getBoundingClientRect().top===0&&!document.querySelector('#mobile-chat').classList.contains('keyboard-open')")
+   expect(page.locator('.mobile-bottom-nav')).to_be_visible()
+   print('PASS keyboard viewport pan/resize: composer stays above keyboard; navigation restored')
    assert page.locator('.chat-header img').evaluate('el=>el.complete&&el.naturalWidth>0');screenshot=os.getenv('QA_SCREENSHOT');
    if screenshot:page.screenshot(path=screenshot)
    # An update uses an explicit confirmation, no request until confirmed, and
