@@ -1,0 +1,147 @@
+<?php
+declare(strict_types=1);
+const ACCOUNT_API_LIMIT=800000;
+function entitlement(array $u): bool {return ($u['status']??'')==='active'&&(($u['role']??'')==='owner'||!empty($u['plan_id']));}
+function acc_secret(mixed $v): bool {return is_string($v)&&preg_match('/^[A-Za-z0-9_-]{32,128}$/D',$v)===1;}
+function acc_id(mixed $v): bool {return is_string($v)&&preg_match('/^[a-f0-9]{32}$/D',$v)===1;}
+function acc_str(mixed $v,int $max): string {if(!is_string($v)||!preg_match('//u',$v))return ''; $v=substr($v,0,$max);while($v!==''&&!preg_match('//u',$v))$v=substr($v,0,-1);return $v;}
+function acc_online(array $d): bool {return (bool)$d['active']&&!(bool)$d['revoked']&&time()-(int)$d['last_seen']<30;}
+function acc_tx(callable $cb): mixed { $p=db();$p->beginTransaction();try{$out=$cb();$p->commit();return $out;}catch(Throwable $e){$p->rollBack();throw $e;} }
+function acc_lock_user(int $id): array {
+    $u=q('SELECT id,role,status,plan_id FROM ph_users WHERE id=? FOR UPDATE',[$id])->fetch();
+    if(!$u||!entitlement($u))throw new DomainException('Conta sem acesso ativo à Central.');return $u;
+}
+function acc_owned(int $uid,int $id,bool $lock=false): array {
+    $d=q('SELECT id,user_id,name,generation,active,revoked,last_seen,allow_mission,allow_computer FROM ph_devices WHERE id=? AND user_id=?'.($lock?' FOR UPDATE':''),[$id,$uid])->fetch();
+    if(!$d)throw new DomainException('Computador não encontrado.');return $d;
+}
+function acc_retire(int $id): void {
+    q("UPDATE ph_device_jobs SET delivery='cancelled',message='Conexão encerrada antes da confirmação.' WHERE device_id=? AND delivery IN ('pending','sent')",[$id]);
+}
+function acc_generate(array $u): void {
+    if(!entitlement($u))throw new DomainException('Ative um plano antes de conectar um computador.');
+    throttle('activation',(string)$u['id'],10,3600);
+    $code=rtrim(strtr(base64_encode(random_bytes(32)),'+/','-_'),'=');
+    acc_tx(function()use($u,$code){
+        acc_lock_user((int)$u['id']);
+        q('DELETE FROM ph_activation_codes WHERE expires<? OR (user_id=? AND device_id IS NULL)',[time(),$u['id']]);
+        q('INSERT INTO ph_activation_codes (code_hash,user_id,expires) VALUES (?,?,?)',[hash('sha256',$code),$u['id'],time()+600]);
+    });
+    $_SESSION['activation_code']=$code; // One display, expires in ten minutes.
+    go('devices');
+}
+function acc_web_action(string $a,array $u): never {
+    if($a==='device_code'){acc_generate($u);exit;}
+    if($a!=='device_revoke'&&!entitlement($u))throw new DomainException('Ative um plano antes de usar a Central.');
+    $id=(int)txt('device',20);
+    if($a==='device_revoke'){
+        acc_tx(function()use($u,$id){q('SELECT id FROM ph_users WHERE id=? FOR UPDATE',[$u['id']]);acc_owned((int)$u['id'],$id,true);q('UPDATE ph_devices SET active=0,revoked=1,last_seen=0,allow_mission=0,allow_computer=0,generation="" WHERE id=?',[$id]);acc_retire($id);});
+        notice('Computador desconectado. Tarefas já recebidas devem ser gerenciadas na Central.');go('devices');
+    }
+    if($a==='device_rename'){
+        $name=txt('name',120);acc_tx(function()use($u,$id,$name){acc_lock_user((int)$u['id']);$d=acc_owned((int)$u['id'],$id,true);if($d['revoked'])throw new DomainException('Computador desconectado.');q('UPDATE ph_devices SET name=? WHERE id=?',[$name,$id]);});
+        notice('Nome atualizado.');go('devices');
+    }
+    if($a==='device_cancel'){
+        $rid=txt('job',32);if(!acc_id($rid))throw new DomainException('Tarefa inválida.');
+        acc_tx(function()use($u,$id,$rid){acc_lock_user((int)$u['id']);acc_owned((int)$u['id'],$id,true);$row=q("UPDATE ph_device_jobs SET delivery='cancelled',message='Envio cancelado antes da entrega.' WHERE id=? AND device_id=? AND delivery='pending'",[$rid,$id]);if(!$row->rowCount())throw new DomainException('O envio já saiu da fila. Confira a situação na Central.');});
+        notice('Envio cancelado.');go('operation');
+    }
+    if($a==='device_submit'){
+        $kind=txt('kind',20);$obj=txt('objective',12000);$rid=txt('request_id',32);
+        if(!in_array($kind,['mission','computer'],true)||!acc_id($rid))throw new DomainException('Tarefa inválida.');
+        acc_tx(function()use($u,$id,$kind,$obj,$rid){
+            acc_lock_user((int)$u['id']);$d=acc_owned((int)$u['id'],$id,true);
+            if(!acc_online($d))throw new DomainException('Computador offline. Abra a Central antes de enviar.');
+            if(!$d['allow_'.$kind])throw new DomainException('Autorize este modo na Central local.');
+            $existing=q('SELECT id,kind,objective,generation,delivery FROM ph_device_jobs WHERE id=? AND device_id=?',[$rid,$id])->fetch();
+            if($existing){if($existing['generation']!==$d['generation']||in_array($existing['delivery'],['cancelled','expired'],true))throw new DomainException('Atualize a página e gere um novo pedido.');if($existing['kind']!==$kind||$existing['objective']!==$obj)throw new DomainException('Identificador reutilizado.');return;}
+            q("UPDATE ph_device_jobs SET delivery='expired',message='Sem confirmação; confira a fila local.' WHERE device_id=? AND delivery IN ('pending','sent') AND created<?",[$id,time()-90]);
+            if((int)q("SELECT COUNT(*) FROM ph_device_jobs WHERE device_id=? AND delivery IN ('pending','sent')",[$id])->fetchColumn()>=10)throw new DomainException('Fila de envio cheia.');
+            q('INSERT INTO ph_device_jobs (id,device_id,generation,kind,objective,created) VALUES (?,?,?,?,?,?)',[$rid,$id,$d['generation'],$kind,$obj,time()]);
+        });
+        notice('Tarefa enviada à Central. Acompanhe o retorno aqui.');go('operation');
+    }
+    throw new DomainException('Operação inválida.');
+}
+function acc_enroll(array $p): array {
+    $code=$p['setup_key']??null;$token=$p['device_token']??null;$gen=$p['generation']??null;
+    if(!acc_secret($code)||!acc_secret($token)||!acc_id($gen))throw new DomainException('Chave de instalação inválida.');
+    $codehash=hash('sha256',$code);$tokenhash=hash('sha256',$token);
+    $hint=q('SELECT user_id FROM ph_activation_codes WHERE code_hash=?',[$codehash])->fetch();
+    if(!$hint)throw new DomainException('Chave de instalação inválida.');
+    return acc_tx(function()use($p,$codehash,$tokenhash,$gen,$hint){
+        $uid=(int)$hint['user_id'];acc_lock_user($uid);
+        $c=q('SELECT * FROM ph_activation_codes WHERE code_hash=? AND user_id=? FOR UPDATE',[$codehash,$uid])->fetch();
+        if(!$c||$c['expires']<time())throw new DomainException('Chave de instalação inválida.');
+        if($c['device_id']){
+            $d=q('SELECT id,token_hash,revoked FROM ph_devices WHERE id=? AND user_id=? FOR UPDATE',[$c['device_id'],$uid])->fetch();
+            if(!$d||$d['revoked']||!hash_equals($d['token_hash'],$tokenhash))throw new DomainException('Chave de instalação inválida.');
+            return ['ok'=>true,'device_id'=>(int)$d['id']];
+        }
+        if((int)q('SELECT COUNT(*) FROM ph_devices WHERE user_id=? AND revoked=0',[$uid])->fetchColumn()>=10)throw new DomainException('Limite de computadores atingido.');
+        if(q('SELECT id FROM ph_devices WHERE token_hash=?',[$tokenhash])->fetch())throw new DomainException('Credencial já existente. Desconecte a instalação anterior.');
+        $name=trim(acc_str($p['device_name']??'Computador Windows',120));if($name==='')$name='Computador Windows';
+        q('INSERT INTO ph_devices (user_id,name,token_hash,generation) VALUES (?,?,?,?)',[$uid,$name,$tokenhash,$gen]);$id=(int)db()->lastInsertId();
+        q('UPDATE ph_activation_codes SET device_id=? WHERE code_hash=?',[$id,$codehash]);
+        return ['ok'=>true,'device_id'=>$id];
+    });
+}
+function acc_device(array $p): array {
+    $a=$p['action']??null;if($a==='enroll')return acc_enroll($p);
+    $token=$p['device_token']??null;
+    if(!acc_secret($token)||!in_array($a,['activate','disable','poll','ack'],true))throw new DomainException('Dispositivo não autorizado.');
+    $hash=hash('sha256',$token);
+    $hint=q('SELECT id,user_id FROM ph_devices WHERE token_hash=?',[$hash])->fetch();
+    if(!$hint)throw new DomainException('Dispositivo não autorizado.');
+    return acc_tx(function()use($p,$a,$hash,$hint){
+        acc_lock_user((int)$hint['user_id']);
+        $d=q('SELECT * FROM ph_devices WHERE id=? AND token_hash=? FOR UPDATE',[$hint['id'],$hash])->fetch();
+        if(!$d||$d['revoked'])throw new DomainException('Dispositivo não autorizado.');
+        $id=(int)$d['id'];$g=$p['generation']??null;
+        if($a==='disable'){
+            q('UPDATE ph_devices SET active=0,last_seen=0,allow_mission=0,allow_computer=0,generation="" WHERE id=?',[$id]);acc_retire($id);return ['ok'=>true];
+        }
+        if(!acc_id($g))throw new DomainException('Solicitação recusada.');
+        if($a==='activate'){
+            if($d['generation']!==$g||!$d['active']){
+                acc_retire($id);
+                q('UPDATE ph_devices SET generation=?,active=1,last_seen=?,allow_mission=0,allow_computer=0 WHERE id=?',[$g,time(),$id]);
+            }
+            return ['ok'=>true];
+        }
+        if(!$d['active']||!hash_equals($d['generation'],$g))throw new DomainException('Acesso desativado.');
+        if($a==='ack'){
+            $ack=$p['ack']??null;if(!is_array($ack)||!acc_id($ack['id']??null)||!is_bool($ack['accepted']??null))throw new DomainException('Solicitação recusada.');
+            q("UPDATE ph_device_jobs SET delivery=?,message=? WHERE id=? AND device_id=? AND generation=? AND delivery IN ('pending','sent','expired')",[$ack['accepted']?'accepted':'rejected',acc_str($ack['message']??'',500),$ack['id'],$id,$g]);
+            return ['ok'=>true];
+        }
+        $s=$p['snapshot']??[];if(!is_array($s))throw new DomainException('Solicitação recusada.');
+        $pol=$s['policy']??[];if(!is_array($pol))$pol=[];
+        q('UPDATE ph_devices SET last_seen=?,allow_mission=?,allow_computer=? WHERE id=?',[time(),($pol['mission']??false)===true?1:0,($pol['computer']??false)===true?1:0,$id]);
+        if(is_array($s['jobs']??null))foreach(array_slice($s['jobs'],0,30) as $j){
+            if(!is_array($j)||!acc_id($j['request_id']??null))continue;
+            q("UPDATE ph_device_jobs SET delivery='accepted',job_status=?,progress=?,result=?,error=? WHERE id=? AND device_id=? AND generation=? AND delivery IN ('sent','accepted','expired')",[acc_str($j['status']??'',60),acc_str($j['progress']??'',1200),acc_str($j['result']??'',12000),acc_str($j['error']??'',2000),$j['request_id'],$id,$g]);
+        }
+        q("UPDATE ph_device_jobs SET delivery='expired',message='Sem confirmação; confira a fila local.' WHERE device_id=? AND delivery IN ('pending','sent') AND created<?",[$id,time()-90]);
+        q('DELETE FROM ph_device_jobs WHERE device_id=? AND created<?',[$id,time()-2592000]); // 30 days
+        $j=q("SELECT id,kind,objective FROM ph_device_jobs WHERE device_id=? AND generation=? AND (delivery='pending' OR (delivery='sent' AND sent<?)) ORDER BY created,id LIMIT 1",[$id,$g,time()-10])->fetch();
+        if($j){q("UPDATE ph_device_jobs SET delivery='sent',sent=? WHERE id=? AND device_id=?",[time(),$j['id'],$id]);$j['generation']=$g;}
+        return ['ok'=>true,'command'=>$j?:null];
+    });
+}
+function acc_reply(array $out,int $status=200): never {http_response_code($status);header('Content-Type: application/json; charset=utf-8');echo json_encode($out,JSON_UNESCAPED_UNICODE|JSON_INVALID_UTF8_SUBSTITUTE);exit;}
+function account_api(): never {
+    if(($_SERVER['REQUEST_METHOD']??'')!=='POST')acc_reply(['ok'=>false,'error'=>'Método inválido.'],405);
+    if(!str_starts_with(strtolower($_SERVER['CONTENT_TYPE']??''),'application/json')||(int)($_SERVER['CONTENT_LENGTH']??0)>ACCOUNT_API_LIMIT)acc_reply(['ok'=>false,'error'=>'Solicitação inválida.'],400);
+    try{
+        $raw=file_get_contents('php://input',false,null,0,ACCOUNT_API_LIMIT+1);
+        if($raw===false||strlen($raw)>ACCOUNT_API_LIMIT)throw new DomainException('Solicitação recusada.');
+        $p=json_decode($raw,true,16,JSON_THROW_ON_ERROR);
+        if(!is_array($p))throw new DomainException('Solicitação recusada.');
+        if(($p['action']??null)==='enroll')throttle('device-enroll','',30,600);
+        acc_reply(acc_device($p));
+    }catch(DomainException $x){acc_reply(['ok'=>false,'error'=>$x->getMessage()],403);}
+     catch(JsonException){acc_reply(['ok'=>false,'error'=>'Solicitação inválida.'],400);}
+     catch(Throwable){acc_reply(['ok'=>false,'error'=>'Servidor indisponível. Confira a configuração de hospedagem.'],503);}
+}

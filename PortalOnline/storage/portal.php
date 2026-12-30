@@ -4,7 +4,7 @@ const PORTAL_ORIGIN='https://patyhub.digital.log.br';
 const PORTAL_COOKIE='__Host-patyhub-portal';
 const PORTAL_DB='patyhub';
 const PORTAL_USER='patyhub_user';
-const PORTAL_VERSION='1.0.0';
+const PORTAL_VERSION='2.0.0';
 const PORTAL_STORAGE=__DIR__;
 
 function portal_headers(): void {
@@ -65,10 +65,10 @@ function db(): PDO {static $pdo=null;if(!$pdo){$c=cfg();if(!$c)throw new DomainE
 function q(string $sql,array $p=[]): PDOStatement {$s=db()->prepare($sql);$s->execute($p);return $s;}
 function user(): ?array {
     if(!cfg()||!isset($_SESSION['uid']))return null;
-    $u=q('SELECT id,name,email,role,status,plan_id FROM ph_users WHERE id=?',[(int)$_SESSION['uid']])->fetch();
-    if(!$u||$u['status']!=='active'){unset($_SESSION['uid']);return null;}return $u;
+    $u=q('SELECT id,name,email,role,status,plan_id,password_hash FROM ph_users WHERE id=?',[(int)$_SESSION['uid']])->fetch();
+    if(!$u||$u['status']!=='active'||!hash_equals(hash('sha256',$u['password_hash']),(string)($_SESSION['auth_version']??''))){unset($_SESSION['uid']);return null;}unset($u['password_hash']);return $u;
 }
-function login_user(int $id): void {session_regenerate_id(true);$_SESSION=['uid'=>$id,'csrf'=>bin2hex(random_bytes(32)),'at'=>time()];}
+function login_user(int $id): void {$h=q('SELECT password_hash FROM ph_users WHERE id=?',[$id])->fetchColumn();session_regenerate_id(true);$_SESSION=['uid'=>$id,'auth_version'=>hash('sha256',(string)$h),'csrf'=>bin2hex(random_bytes(32)),'at'=>time()];}
 function must_user(): array {if(!$u=user())go('login');return $u;}
 function must_owner(): array {$u=must_user();if($u['role']!=='owner'){http_response_code(403);exit('Acesso restrito à administração.');}return $u;}
 function portal_require_owner_api(): void {
@@ -109,7 +109,7 @@ function setup(): never {
       if(!hash_equals($admin,pass_field('confirm')))throw new DomainException('As senhas não coincidem.');
       $c=['password'=>$pass,'app_key'=>bin2hex(random_bytes(32))];
       try{$pdo=connect_db($c);}catch(Throwable){throw new DomainException('O MySQL recusou a conexão. Confira senha e permissões do usuário no banco indicado.');}
-      $schema=require PORTAL_STORAGE.'/portal-schema.php';
+      $schema=array_merge(require PORTAL_STORAGE.'/portal-schema.php',require PORTAL_STORAGE.'/account-schema.php');
       foreach($schema as $sql)$pdo->exec($sql);
       // Lock the singleton across concurrent requests and support safe retry if
       // schema/owner were committed but writing private config failed.
@@ -130,7 +130,7 @@ function setup(): never {
       if(file_put_contents($tmp,$body)!==strlen($body)||!rename($tmp,PORTAL_STORAGE.'/portal-config.php')){@unlink($tmp);throw new DomainException('Não foi possível salvar a configuração privada.');}
       // Setup key is now permanently disabled; config existence gates setup.
       @unlink($hashFile);
-      login_user($id); notice('Plataforma instalada e banco conectado.');go('admin');
+      session_regenerate_id(true);$_SESSION=['uid'=>$id,'auth_version'=>hash('sha256',(string)$pdo->query('SELECT password_hash FROM ph_users WHERE id='.(int)$id)->fetchColumn()),'csrf'=>bin2hex(random_bytes(32)),'at'=>time()]; notice('Plataforma instalada e banco conectado.');go('admin');
     }finally{if(isset($pdo)&&$pdo->inTransaction())$pdo->rollBack();flock($lock,LOCK_UN);fclose($lock);}
 }
 
@@ -154,17 +154,18 @@ function process(string $action): never {
     }
     if($action==='logout'){$_SESSION=[];session_regenerate_id(true);go();}
     $u=must_user();
+    if(str_starts_with($action,'device_'))acc_web_action($action,$u);
     if($action==='profile'){q('UPDATE ph_users SET name=? WHERE id=?',[txt('name',120),$u['id']]);notice('Perfil atualizado.');go('profile');}
     if($action==='change_password'){
        $old=q('SELECT password_hash FROM ph_users WHERE id=?',[$u['id']])->fetchColumn();
        if(!verify_pass(pass_field('current'),$old))throw new DomainException('Senha atual incorreta.');
        $new=pass_field('password',true);if(!hash_equals($new,pass_field('confirm')))throw new DomainException('As senhas não coincidem.');
-       q('UPDATE ph_users SET password_hash=? WHERE id=?',[hash_pass($new),$u['id']]);login_user((int)$u['id']);notice('Senha atualizada.');go('profile');
+       acc_tx(function()use($u,$new){q('SELECT id FROM ph_users WHERE id=? FOR UPDATE',[$u['id']]);q('UPDATE ph_users SET password_hash=? WHERE id=?',[hash_pass($new),$u['id']]);q('DELETE FROM ph_activation_codes WHERE user_id=?',[$u['id']]);q("UPDATE ph_devices SET active=0,revoked=1,last_seen=0,allow_mission=0,allow_computer=0,generation='' WHERE user_id=?",[$u['id']]);q("UPDATE ph_device_jobs j JOIN ph_devices d ON d.id=j.device_id SET j.delivery='cancelled',j.message='Credenciais da conta alteradas.' WHERE d.user_id=? AND j.delivery IN ('pending','sent')",[$u['id']]);});login_user((int)$u['id']);notice('Senha atualizada.');go('profile');
     }
     if($action==='request_plan'){
        $id=(int)txt('plan',20);if(!q('SELECT id FROM ph_plans WHERE id=? AND active=1',[$id])->fetch())throw new DomainException('Plano indisponível.');
        // Duplicate-safe one active request per plan/account.
-       q("INSERT IGNORE INTO ph_requests (user_id,plan_id,status,open_key) VALUES (?,?,'pending',1)",[$u['id'],$id]);notice('Solicitação registrada; nenhuma cobrança foi realizada.');go('account');
+       q("INSERT IGNORE INTO ph_requests (user_id,plan_id,status,open_key) VALUES (?,?,'pending',1)",[$u['id'],$id]);notice('Solicitação registrada; nenhuma cobrança foi realizada.');go('billing');
     }
     if($action==='ticket'){
        throttle('ticket',(string)$u['id'],8,3600);
@@ -190,7 +191,7 @@ function process(string $action): never {
     }
     if($action==='client_status'){
        $id=(int)txt('id',20);$status=txt('status',20);if(!in_array($status,['active','blocked'],true))throw new DomainException('Status inválido.');
-       q("UPDATE ph_users SET status=? WHERE id=? AND role='client'",[$status,$id]);notice('Conta atualizada.');go('admin_clients');
+       acc_tx(function()use($id,$status){$r=q("SELECT id FROM ph_users WHERE id=? AND role='client' FOR UPDATE",[$id])->fetch();if(!$r)throw new DomainException('Cliente não encontrado.');q("UPDATE ph_users SET status=? WHERE id=? AND role='client'",[$status,$id]);if($status==='blocked'){q('DELETE FROM ph_activation_codes WHERE user_id=?',[$id]);q("UPDATE ph_devices SET active=0,revoked=1,last_seen=0,allow_mission=0,allow_computer=0,generation='' WHERE user_id=?",[$id]);q("UPDATE ph_device_jobs j JOIN ph_devices d ON d.id=j.device_id SET j.delivery='cancelled',j.message='Conta bloqueada.' WHERE d.user_id=? AND j.delivery IN ('pending','sent')",[$id]);}});notice('Conta atualizada.');go('admin_clients');
     }
     if($action==='ticket_reply'){
        $id=(int)txt('id',20);$status=txt('status',20);if(!in_array($status,['open','closed'],true))throw new DomainException('Status inválido.');
