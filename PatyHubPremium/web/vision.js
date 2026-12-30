@@ -2,16 +2,17 @@
  * Media tracks stop before review; no image leaves the browser until approved. */
 (() => {
   "use strict";
-  let dialog, canvas, preview, banner, routeSelect, routeInfo, question, approved, cloudApproved, cloudRow;
+  let dialog, canvas, preview, banner, routeSelect, routeInfo, question, approved, cloudApproved, cloudRow, reviewSteps, routeMissing, captureSection;
   let captureBtn, analyzeBtn, cancelBtn, result, captureLabel;
   let routes=[],routesReady=false,limits={max_bytes:1000000,max_edge:1600,max_pixels:2000000};
   let selectedImage=false, stream=null, capturing=false, running=false, nonce=null, generation=0, controller=null;
   let dragStart=null;
   const el=(tag,text,cls)=>{const node=document.createElement(tag);if(text!=null)node.textContent=text;if(cls)node.className=cls;return node;};
   const put=(parent,...children)=>{parent.append(...children);return parent;};
+  const isOpen=()=>Boolean(window.PatyOverlay?.isOpen?.("vision"));
   function button(text,fn,cls="secondary"){const b=el("button",text,cls);b.type="button";b.addEventListener("click",()=>Promise.resolve(fn()).catch(error=>{report(error.message||"Não foi possível concluir.",true);}));return b;}
   function check(text){const input=el("input");input.type="checkbox";return {input,row:put(el("label",null,"vision-check"),input,el("span",text))};}
-  function report(text,error=false){banner.textContent=text||"";banner.className=text?(error?"notice warn":"notice"):"";banner.hidden=!text;}
+  function report(text,error=false){banner.textContent=text||"";banner.className=text?(error?"neural-tool-status warn":"neural-tool-status"):"";banner.hidden=!text;}
   function stopTracks(media){if(media){for(const track of media.getTracks())track.stop();}if(stream===media)stream=null;}
   function wipe(){
     canvas.width=1;canvas.height=1;preview.hidden=true;captureLabel.textContent="";
@@ -25,6 +26,7 @@
     routeSelect.disabled=locked;question.disabled=locked;approved.disabled=locked||!selectedImage;
     cloudApproved.disabled=locked||!selectedImage;
     captureBtn.disabled=locked||!routesReady||!p||!navigator.mediaDevices?.getDisplayMedia;
+    captureSection.hidden=!routesReady||!p;routeMissing.hidden=!routesReady||Boolean(p);reviewSteps.hidden=!selectedImage;
     analyzeBtn.disabled=locked||!selectedImage||!p||!question.value.trim()||!approved.checked||(!p.local&&!cloudApproved.checked);
     cancelBtn.disabled=!locked&&!selectedImage;
     window.PatyCompanion?.sync?.();
@@ -40,11 +42,11 @@
     resetApproval();
   }
   async function loadRoutes(){
-    if(!dialog?.open||capturing||running)return;
-    const epoch=generation;routesReady=false;sync();
+    if(!isOpen()||capturing||running)return;
+    const epoch=generation;routesReady=false;report("Verificando os destinos de interpretação…");sync();
     try{
       const data=await api("/api/vision/routes");
-      if(epoch!==generation||!dialog.open)return;
+      if(epoch!==generation||!isOpen())return;
       limits.max_bytes=data.max_bytes||limits.max_bytes;limits.max_edge=data.max_edge||limits.max_edge;limits.max_pixels=data.max_pixels||limits.max_pixels;
       const previous=routeSelect.value;
       routes=Array.isArray(data.providers)?data.providers:[];routesReady=true;
@@ -56,19 +58,16 @@
       }
       if(routes.some(p=>p.id===previous))routeSelect.value=previous;
       // There is no default cloud approval, even when a remote route is selected.
-      describeRoute();
-    }catch(e){if(epoch===generation&&dialog.open){routes=[];routesReady=false;routeSelect.replaceChildren(el("option","Provedores indisponíveis"));describeRoute();report(e.message,true);}}
+      describeRoute();if(!routes.length)report("Ainda não há um destino de IA configurado para interpretar imagens. Configure um provedor antes.",true);else if(!navigator.mediaDevices?.getDisplayMedia)report("Seleção de tela indisponível neste navegador. Use Edge ou Chrome atualizado.",true);else report("");
+    }catch(e){if(epoch===generation&&isOpen()){routes=[];routesReady=false;routeSelect.replaceChildren(el("option","Provedores indisponíveis"));describeRoute();report(e.message,true);}}
   }
   function create(){
     if(dialog)return;
     if(!document.querySelector('link[href="/vision.css"]')){const css=el("link");css.rel="stylesheet";css.href="/vision.css";document.head.append(css);}
-    dialog=el("dialog");dialog.id="patyVisionDialog";dialog.setAttribute("aria-labelledby","patyVisionTitle");
-    const inner=el("div",null,"modal-inner"),head=el("header",null,"modal-head");
-    const title=el("h2","Visão da tela");title.id="patyVisionTitle";
-    put(head,title,button("Fechar",()=>{void cancelAndWipe();dialog.close();},"secondary compact"));
-    const body=el("div",null,"modal-body vision-body");
+    dialog=el("section",null,"vision-body neural-tool-body");dialog.id="patyVisionDialog";
+    const body=dialog;
     banner=el("div");banner.hidden=true;banner.setAttribute("role","status");
-    captureBtn=button("Escolher janela ou tela",capture,"primary");
+    captureBtn=button("Escolher tela ou janela",capture,"primary");
     captureLabel=el("span",null,"small muted");
     preview=el("section",null,"vision-preview");preview.hidden=true;
     canvas=el("canvas");canvas.width=1;canvas.height=1;canvas.setAttribute("aria-label","Prévia da captura; arraste uma área para ocultá-la");
@@ -86,29 +85,26 @@
       resetApproval();report("Área ocultada. Confere a prévia de novo antes de enviar.");
     });
     canvas.addEventListener("pointercancel",()=>{dragStart=null;});
-    put(preview,el("h3","Prévia privada"),el("p","Arrasta sobre informações sensíveis para ocultá-las com uma máscara preta. Para desfazer, capture novamente.","small muted"),canvas);
+    put(preview,el("h3","2. Revise a captura"),el("p","Arrasta sobre informações sensíveis para ocultá-las com uma máscara preta. Para desfazer, capture novamente.","small muted"),canvas);
     routeSelect=el("select");routeSelect.setAttribute("aria-label","Provedor para interpretar a imagem");
     routeSelect.addEventListener("change",describeRoute);
     routeInfo=el("div",null,"vision-route");
     question=el("textarea");question.rows=3;question.maxLength=4000;question.placeholder="O que você vê nesta janela? Resuma apenas os elementos visíveis.";
     question.value="Descreva o que está realmente visível nesta captura.";
     question.addEventListener("input",resetApproval);
-    const review=check("Revisei a imagem e autorizo esta interpretação única.");approved=review.input;
+    const review=check("Revisei a captura e autorizo esta análise única.");approved=review.input;
     const external=check("Autorizo enviar esta imagem revisada ao destino indicado, que pode armazená-la e cobrar pela chamada.");cloudApproved=external.input;cloudRow=external.row;
     approved.addEventListener("change",sync);cloudApproved.addEventListener("change",sync);
     analyzeBtn=button("Analisar captura revisada",analyze,"primary");
-    cancelBtn=button("Cancelar / apagar captura",cancelAndWipe,"secondary");
+    cancelBtn=button("Descartar captura",cancelAndWipe,"secondary");
     result=el("section",null,"panel vision-result");result.hidden=true;
-    put(body,
-      el("p","Uma única imagem escolhida por ti. Nada é gravado continuamente, salvo em arquivo ou encaminhado automaticamente.","muted"),
-      banner,put(el("div",null,"buttonset"),captureBtn,captureLabel),preview,
-      put(el("label",null,"field"),el("span","Destino da interpretação"),routeSelect),
-      routeInfo,button("Atualizar provedores",loadRoutes,"secondary compact"),
-      put(el("label",null,"field"),el("span","Pergunta sobre a imagem"),question),
-      review.row,cloudRow,put(el("div",null,"buttonset"),analyzeBtn,cancelBtn),result);
-    put(inner,head,body);dialog.append(inner);document.body.append(dialog);
-    dialog.addEventListener("cancel",event=>{event.preventDefault();void cancelAndWipe();dialog.close();});
-    dialog.addEventListener("close",()=>{void cancelAndWipe();});
+    const config=button("Configurar IA",()=>{stop();if(typeof navigate==="function")navigate("providers");},"primary");
+    routeMissing=put(el("div",null,"neural-tool-card vision-route-missing"),el("p","Configura primeiro uma IA compatível com imagens.","muted"),config);routeMissing.hidden=true;
+    captureSection=put(el("div",null,"neural-tool-card vision-capture"),el("h3","1. Escolhe o que mostrar"),el("p","O seletor do Windows/navegador permite escolher um monitor, uma janela ou aba disponível. A Paty captura somente a opção que tu confirmaste, sem gravar continuamente.","muted"),captureBtn,captureLabel);captureSection.hidden=true;
+    reviewSteps=put(el("div",null,"vision-review-fields"),put(el("label",null,"field"),el("span","Pergunta sobre a imagem"),question),review.row,cloudRow,put(el("div",null,"buttonset vision-actions"),analyzeBtn,cancelBtn));reviewSteps.hidden=true;
+    put(body,put(el("section",null,"neural-tool-card"),el("span","VISÃO · SOMENTE LEITURA","eyebrow"),el("h3","Mostra uma imagem para a Paty"),el("p","Visão interpreta uma única captura. Não controla o computador nem executa tarefas.","muted")),
+      banner,
+      put(el("section",null,"neural-tool-card"),put(el("label",null,"field"),el("span","IA escolhida"),routeSelect),routeInfo,button("Atualizar destinos",loadRoutes,"secondary compact")),routeMissing,captureSection,preview,reviewSteps,result);
     sync();
   }
   function point(event){
@@ -137,9 +133,9 @@
   async function fitSnapshot(epoch){
     // No live stream remains. If necessary resize this same frame in RAM.
     for(let attempt=0;attempt<8;attempt++){
-      if(epoch!==generation||!dialog.open)return false;
+      if(epoch!==generation||!isOpen())return false;
       const blob=await png();
-      if(epoch!==generation||!dialog.open)return false;
+      if(epoch!==generation||!isOpen())return false;
       if(blob.size<=limits.max_bytes)return true;
       const smaller=el("canvas");
       smaller.width=Math.max(1,Math.floor(canvas.width*.78));smaller.height=Math.max(1,Math.floor(canvas.height*.78));
@@ -151,30 +147,30 @@
     throw Error("A captura excede o limite de 1 MB. Escolha uma janela menor.");
   }
   async function capture(){
-    if(capturing||running||!dialog.open||!routesReady||!route())return;
+    if(capturing||running||!isOpen()||!routesReady||!route())return;
     if(!navigator.mediaDevices?.getDisplayMedia){report("Este navegador não oferece seleção segura de tela/janela. Use Edge ou Chrome atualizado no computador.",true);return;}
     generation++;const epoch=generation;wipe();capturing=true;sync();report("Escolha uma janela, tela ou aba no seletor do navegador. Apenas uma imagem será capturada.");
     let media=null,video=null;
     try{
       // Must be invoked directly from a user click. No audio and no bypass.
       media=await navigator.mediaDevices.getDisplayMedia({video:{frameRate:{ideal:1,max:5}},audio:false});
-      if(epoch!==generation||!dialog.open)return;
+      if(epoch!==generation||!isOpen())return;
       stream=media;video=el("video");video.muted=true;video.playsInline=true;video.srcObject=media;
       // Start playback, wait for one actual frame, then capture a bounded PNG.
       await video.play();await frame(video);
-      if(epoch!==generation||!dialog.open)return;
+      if(epoch!==generation||!isOpen())return;
       const surface=media.getVideoTracks()[0]?.getSettings()?.displaySurface;
       captureFrame(video);
       // Stop all tracks immediately after the one draw; compression and
       // review use only the held frame, not the current desktop.
       stopTracks(media);video.srcObject=null;
       const fitted=await fitSnapshot(epoch);
-      if(!fitted||epoch!==generation||!dialog.open)return;
+      if(!fitted||epoch!==generation||!isOpen())return;
       selectedImage=true;preview.hidden=false;
       captureLabel.textContent=(surface==="monitor"?"Tela":surface==="window"?"Janela":surface==="browser"?"Aba":"Superfície escolhida")+" · "+canvas.width+" × "+canvas.height+" · gravação encerrada";
       report("Captura pronta. Revise e oculte as áreas sensíveis antes de aprovar.");
     }catch(e){
-      if(epoch===generation&&dialog.open){wipe();report("Nenhuma captura disponível. "+(e.name==="NotAllowedError"?"A seleção foi cancelada ou não autorizada.":e.message||"Confira a permissão do navegador."),true);}
+      if(epoch===generation&&isOpen()){wipe();report("Nenhuma captura disponível. "+(e.name==="NotAllowedError"?"A seleção foi cancelada ou não autorizada.":e.message||"Confira a permissão do navegador."),true);}
     }finally{
       stopTracks(media);if(video)video.srcObject=null;
       if(epoch===generation){capturing=false;sync();}
@@ -194,22 +190,22 @@
       if(!blob||blob.size>limits.max_bytes)throw Error("A imagem revisada excede o limite. Recapture antes de autorizar.");
       const bytes=new Uint8Array(await blob.arrayBuffer());
       const hash=new Uint8Array(await crypto.subtle.digest("SHA-256",bytes));
-      if(epoch!==generation||!dialog.open)return;
+      if(epoch!==generation||!isOpen())return;
       const digest=[...hash].map(b=>b.toString(16).padStart(2,"0")).join("");
       // Prepare only receives the digest and question, never screenshot bytes.
       const setup=await api("/api/vision/prepare","POST",{provider_id:p.id,route_token:p.route_token,question:question.value,
         image_sha256:digest,approve_capture:approved.checked,approve_cloud:!p.local&&cloudApproved.checked});
       privateNonce=setup.nonce;
-      if(epoch!==generation||!dialog.open){await api("/api/vision/cancel","POST",{nonce:privateNonce}).catch(()=>{});return;}
+      if(epoch!==generation||!isOpen()){await api("/api/vision/cancel","POST",{nonce:privateNonce}).catch(()=>{});return;}
       nonce=privateNonce;controller=new AbortController();
       report("Interpretando uma imagem no modelo escolhido. Nenhuma ação será executada.");
       const answer=await api("/api/vision/analyze","POST",{nonce:privateNonce,image:toBase64(bytes)},controller.signal);
-      if(epoch!==generation||!dialog.open)return;
+      if(epoch!==generation||!isOpen())return;
       result.replaceChildren(el("h3","Interpretação da captura"),el("small",answer.model+" · "+(answer.local?"Ollama local":"Provedor externo"),"muted"),
         el("p",answer.answer,"vision-answer"),el("small","Resultado de IA; verifique a imagem e não trate a resposta como execução de uma tarefa.","muted"));
       result.hidden=false;report("Interpretação recebida. A imagem não foi adicionada à conversa ou à memória.");
     }catch(e){
-      if(epoch===generation&&dialog.open)report(e.message||"A interpretação não foi concluída.",true);
+      if(epoch===generation&&isOpen())report(e.message||"A interpretação não foi concluída.",true);
     }finally{
       if(privateNonce&&epoch===generation&&nonce===privateNonce)nonce=null;
       if(epoch===generation){controller=null;running=false;resetApproval();sync();}
@@ -221,22 +217,26 @@
     stopTracks(stream);if(ctl)ctl.abort();
     running=false;capturing=false;wipe();
     // Clear local data immediately; cooperative server cancellation follows.
-    if(dialog.open)report("Captura descartada. Uma chamada já enviada ao provedor poderá ter sido processada.");
+    if(isOpen())report("Captura descartada. Se já autorizaste o envio, uma chamada em andamento poderá ter sido processada.");
     if(current){
       const cancelController=new AbortController(),timeout=setTimeout(()=>cancelController.abort(),3500);
       try{await api("/api/vision/cancel","POST",{nonce:current},cancelController.signal);}catch(e){}finally{clearTimeout(timeout);}
     }
   }
   async function open(){
-    create();if(!dialog.open){generation++;dialog.showModal();wipe();question.value="Descreva o que está realmente visível nesta captura.";}
+    create();if(!window.PatyOverlay){if(typeof toast==="function")toast("O painel de visão não está disponível nesta versão.",true);return}
+    if(!isOpen()){
+      generation++;routesReady=false;
+      window.PatyOverlay.open({id:"vision",title:"Modo visão",body:dialog,onClose:()=>{void cancelAndWipe();}});
+      wipe();question.value="Descreva o que está realmente visível nesta captura.";
+    }
     if(!navigator.mediaDevices?.getDisplayMedia)report("Seleção de tela indisponível neste navegador. Use Edge ou Chrome atualizado.",true);
     await loadRoutes();sync();
   }
-  function status(){return {active:Boolean(dialog?.open&&(capturing||selectedImage||running)),capturing:Boolean(dialog?.open&&capturing),reviewing:Boolean(dialog?.open&&selectedImage&&!running),analyzing:Boolean(dialog?.open&&running)};}
+  function status(){return {active:Boolean(isOpen()&&(capturing||selectedImage||running)),capturing:Boolean(isOpen()&&capturing),reviewing:Boolean(isOpen()&&selectedImage&&!running),analyzing:Boolean(isOpen()&&running)};}
   function stop(){
     if(!dialog)return;
-    void cancelAndWipe();
-    if(dialog.open)dialog.close();
+    if(isOpen())window.PatyOverlay.close("vision");else void cancelAndWipe();
   }
   window.PatyVision={open,status,stop};
   window.addEventListener?.("pagehide",stop);

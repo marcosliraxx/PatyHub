@@ -25,6 +25,7 @@ window.PatyCompanion=(()=>{
   }
   function headline(s=snapshot()){return '<p class="presence-headline" data-presence-headline role="status" aria-live="polite">'+stateLabels[s.state]+'</p>';}
   function sync(){
+    const nativeMenu=document.getElementById("nativeWindowMenu");if(nativeMenu)nativeMenu.hidden=!nativeAvailable();
     const s=snapshot();
     for(const node of document.querySelectorAll("[data-paty-orb]"))if(node.dataset.state!==s.state)node.dataset.state=s.state;
     for(const node of document.querySelectorAll("[data-presence-headline]"))if(node.textContent!==stateLabels[s.state])node.textContent=stateLabels[s.state];
@@ -161,8 +162,9 @@ window.stage=(()=>{
    for(const [canvas,entry] of live)if(!canvas.isConnected)cleanup(canvas,entry);
    for(let canvas of document.querySelectorAll(".presence-particles")){
      if(!canvas.getClientRects().length||!canvas.clientWidth||!canvas.clientHeight)continue;
+     if(document.querySelector("#modal.update-screen[open]")&&!canvas.closest("#modal"))continue;
      let parent=canvas.parentElement,shell=document.getElementById("shell");
-     let look=shell?.dataset.patyLook==="humanoid"&&!humanUnavailable?"humanoid":"orb",state=parent.dataset.state||"idle";
+     let look=parent.dataset.patyLookOverride==="orb"?"orb":shell?.dataset.patyLook==="humanoid"&&!humanUnavailable?"humanoid":"orb",state=parent.dataset.visualState||parent.dataset.state||"idle";
      let entry=live.get(canvas);
      if(entry&&(entry.look!==look||entry.failed)){const failed=entry.failed;canvas=recreate(canvas,entry);entry=null;if(failed){humanUnavailable=true;look="orb";}}
      if(!entry){entry=initialize(canvas,look,stamp);}

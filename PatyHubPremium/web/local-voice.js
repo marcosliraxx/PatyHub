@@ -5,7 +5,7 @@
  */
 (() => {
   const MAX_SECONDS=30,TARGET_RATE=16000,SESSION_MS=10*60*1000,MAX_TURNS=20;
-  let op=null,conversation=null,pendingConsent=null,needsResource=false,notice="",observer=null;
+  let op=null,conversation=null,pendingConsent=null,needsResource=false,notice="",observer=null,preflight=null,preflightEpoch=0;
   const el=id=>document.getElementById(id);
   const selected=()=>page==="chat"?chatKey():null;
   const blocked=()=>Boolean(voiceSession||realtimeSession||chatRecognition||chatSpeaking);
@@ -36,28 +36,16 @@
   function mount(){
     const actions=document.querySelector(".chat-compose-actions .buttonset"), composer=document.querySelector(".chat-composer");
     if(!actions||!composer||selected()===null)return;
-    if(!el("localVoiceRecord")){
-      const record=button("localVoiceRecord","Voz local","record");
-      const cancel=button("localVoiceCancel","Cancelar","cancel");cancel.hidden=true;
-      const speak=button("localVoiceSpeak","Ouvir voz neural","speak");
-      const talk=button("localVoiceTalk","Conversa local","talk");
-      const resource=button("localVoiceResource","Preparar voz local","resource");resource.hidden=true;
-      const send=el("chatSend");
-      actions.insertBefore(record,send?.parentNode===actions?send:null);
-      actions.insertBefore(cancel,send?.parentNode===actions?send:null);
-      actions.insertBefore(speak,send?.parentNode===actions?send:null);
-      actions.insertBefore(talk,send?.parentNode===actions?send:null);
-      actions.insertBefore(resource,send?.parentNode===actions?send:null);
+    // The main composer owns the one mic and send button. Only an active
+    // local job adds a stop affordance; setup never occupies the input grid.
+    for(const id of ["localVoiceRecord","localVoiceTalk","localVoiceSpeak","localVoiceResource"])el(id)?.remove();
+    if(!el("localVoiceCancel")){
+      const cancel=button("localVoiceCancel","Encerrar voz","cancel");cancel.hidden=true;
+      const send=el("chatSend");actions.insertBefore(cancel,send?.parentNode===actions?send:null);
     }
     if(!el("localVoiceStatus")){
       const s=document.createElement("div");s.id="localVoiceStatus";s.className="small muted";s.setAttribute("role","status");
       s.setAttribute("aria-live","polite");composer.insertBefore(s,el("chatInput")||null);
-    }
-    if(!el("localVoiceConsent")){
-      const c=document.createElement("div");c.id="localVoiceConsent";c.className="small muted";c.hidden=true;
-      c.append(document.createTextNode("A conversa local alterna gravação, transcrição e voz neural em português. Somente o texto reconhecido será enviado às IAs autorizadas, sem executar ações no computador. Até 10 minutos; encerre a qualquer momento."));
-      c.append(button("localVoiceConfirm","Iniciar conversa local","confirm-talk"),button("localVoiceDecline","Cancelar","decline-talk"));
-      composer.insertBefore(c,el("chatInput")||null);
     }
     sync();
   }
@@ -65,25 +53,9 @@
   function sync(){
     if((op&&(selected()!==op.key||document.hidden))||(conversation&&!alive(conversation))){cancel(true);return}
     if((op||conversation)&&blocked()){cancel(true);setStatus("Outra sessão de voz foi iniciada. A voz local foi encerrada.");return}
-    if(pendingConsent&&(pendingConsent!==selected()||document.hidden))pendingConsent=null;
-    const record=el("localVoiceRecord"),stop=el("localVoiceCancel"),speak=el("localVoiceSpeak"),status=el("localVoiceStatus"),talk=el("localVoiceTalk"),resource=el("localVoiceResource"),consent=el("localVoiceConsent");
-    const state=op?.state||conversation?.state;
-    if(consent)consent.hidden=!pendingConsent;
-    if(talk){label(talk,conversation?"Encerrar conversa local":"Conversa local");talk.disabled=Boolean(op&&!conversation);talk.setAttribute("aria-pressed",conversation?"true":"false")}
-    if(resource)resource.hidden=!needsResource;
-    if(record){
-      label(record,state==="recording"?"Parar e transcrever":state==="transcribing"?"Transcrevendo localmente…":state==="checking"?"Abrindo microfone…":"Voz local");
-      record.disabled=Boolean(conversation||(state&&state!=="recording")||(!state&&(!available()||blocked()||chatPreparing||chatJobs.has(chatKey()))));
-      record.classList.toggle("recording",state==="recording");
-      record.setAttribute("aria-pressed",state==="recording"?"true":"false");
-      record.title="Gravar até 30 segundos; o áudio fica neste computador.";
-    }
+    if(pendingConsent&&(pendingConsent!==selected()||document.hidden)){pendingConsent=null;closePreflight();}
+    const stop=el("localVoiceCancel"),status=el("localVoiceStatus");
     if(stop)stop.hidden=!(op||conversation);
-    if(speak){
-      label(speak,["speaking","synthesizing"].includes(state)?"Parar voz":"Ouvir voz neural");
-      speak.disabled=Boolean(conversation||(state&&!["speaking","synthesizing"].includes(state))||(!state&&(!reply()||blocked()||!localVoice())));
-      speak.title="Reproduzir a resposta com Kokoro, voz Dora (pt-BR), neste computador.";
-    }
     if(status){
       label(status,notice);status.hidden=!notice;
     }
@@ -106,6 +78,45 @@
     if(typeof syncChatComposer==="function")syncChatComposer();
     sync();companionSync();
   }
+  function closePreflight(){
+    preflightEpoch++;preflight=null;
+    if(window.PatyOverlay?.isOpen?.("voice"))window.PatyOverlay.close("voice");
+  }
+  const make=(tag,txt,cls)=>{const n=document.createElement(tag);if(txt)n.textContent=txt;if(cls)n.className=cls;return n};
+  function prepResources(){
+    pendingConsent=null;closePreflight();needsResource=false;notice="";
+    navigate("resources");
+  }
+  async function voicePreflight(mode="conversation"){
+    if(!window.PatyOverlay){setStatus("A preparação de voz não está disponível nesta versão. Abra Recursos.");needsResource=true;return}
+    closePreflight();
+    const token=++preflightEpoch,box=make("section",null,"voice-preflight neural-tool-body");box.id="localVoiceConsent";
+    pendingConsent=selected();preflight={mode,ready:false,token};
+    const paint=(state,error="")=>{
+      if(token!==preflightEpoch||!window.PatyOverlay?.isOpen?.("voice"))return;
+      box.replaceChildren();
+      const intro=make("div",null,"neural-tool-card voice-intro");
+      intro.append(make("span","VOZ NEURAL LOCAL","eyebrow"),make("h3",mode==="conversation"?"Conversa com a Paty":mode==="dictation"?"Ditado local":"Voz da Paty"),make("p",mode==="conversation"?"Ouve a tua fala, transcreve neste computador e responde com a voz natural Dora em português.":mode==="dictation"?"Transcreve a tua fala neste computador. Confere o texto antes de enviar.":"Escuta uma amostra da voz Dora, gerada pelo Kokoro neste computador.","muted"));box.append(intro);
+      if(!state&&!error){box.append(make("p","Verificando recursos de voz…","neural-tool-status"));return}
+      if(error){box.append(make("p",error,"neural-tool-status warn"));const retry=make("button","Tentar novamente","secondary");retry.type="button";retry.onclick=()=>voicePreflight(mode);box.append(retry);return}
+      const list=make("div",null,"voice-preflight-checks");
+      const items=mode==="conversation"?[["Transcrição offline · Whisper",state.ready],["Voz neural · Dora (Kokoro)",state.speech_ready]]:mode==="dictation"?[["Transcrição offline · Whisper",state.ready]]:[["Voz neural · Dora (Kokoro)",state.speech_ready]];
+      for(const [label,ready] of items){const row=make("div",null,"neural-tool-card voice-check-row");row.append(make("span",label),make("strong",ready?"Pronto":"Precisa preparar",ready?"voice-check-ready":"voice-check-missing"));list.append(row)}box.append(list);
+      const canStart=mode==="conversation"?state.ready===true&&state.speech_ready===true:mode==="dictation"?state.ready===true:state.speech_ready===true;
+      if(!canStart){
+        preflight.ready=false;
+        box.append(make("p","Instala uma única vez os recursos que faltam. A Paty só usará o microfone depois que estiver tudo pronto e tu autorizar.","neural-tool-status warn"));
+        const prepare=make("button","Preparar recursos de voz","primary");prepare.id="localVoicePrepare";prepare.type="button";prepare.onclick=prepResources;box.append(prepare);return;
+      }
+      preflight.ready=true;
+      if(mode==="conversation"){
+        box.append(make("p","A gravação fica neste computador. Somente o texto transcrito é enviado às IAs que tu autorizaste. A sessão dura até 10 minutos, e o microfone fica desligado enquanto a Paty responde.","muted voice-privacy"));
+        const yes=button("localVoiceConfirm","Iniciar conversa por voz","confirm-talk");yes.className="primary";box.append(yes);
+      }else{const yes=make("button",mode==="dictation"?"Gravar agora":"Ouvir amostra","primary");yes.type="button";yes.onclick=()=>{pendingConsent=null;closePreflight();if(mode==="dictation")record();else speakText("Olá! Eu sou a Paty. Estou pronta para conversar com você.")};box.append(yes)}
+    };
+    window.PatyOverlay.open({id:"voice",title:mode==="conversation"?"Conversar por voz":mode==="dictation"?"Ditado local":"Voz neural",body:box,onClose:()=>{if(preflight?.token===token){preflight=null;pendingConsent=null;preflightEpoch++}}});paint(null);
+    try{const state=await api("/api/local-voice/status");paint(state)}catch(e){paint(null,e.message||"Não foi possível verificar os recursos de voz.")}
+  }
   function startConversation(){
     if(conversation){stopConversation();return}
     if(op){setStatus("Encerre o turno local atual primeiro.");return}
@@ -115,12 +126,12 @@
     if(!localVoice()){setStatus("Saída de áudio local indisponível.");return}
     if(typeof window.PatyLocalVoiceTransport?.send!=="function"){setStatus("Conversa local indisponível nesta versão.");return}
     if(chatDraft().trim()){setStatus("Envie ou limpe o texto atual antes de iniciar a conversa local.");return}
-    pendingConsent=selected();setStatus("Confirme uma conversa local de até 10 minutos.");
+    notice="";sync();void voicePreflight("conversation");
   }
   function confirmConversation(){
-    if(!pendingConsent||pendingConsent!==selected()||op||conversation)return;
-    if(blocked()||!available()||!localVoice()||chatDraft().trim()){pendingConsent=null;setStatus("Conversa local indisponível. Confira o microfone, a voz e o campo de texto.");return}
-    pendingConsent=null;needsResource=false;
+    if(!pendingConsent||pendingConsent!==selected()||op||conversation||!preflight?.ready||preflight.mode!=="conversation")return;
+    if(blocked()||!available()||!localVoice()||chatDraft().trim()){pendingConsent=null;closePreflight();setStatus("Conversa local indisponível. Confira o microfone, a voz e o campo de texto.");return}
+    pendingConsent=null;needsResource=false;closePreflight();
     let playback;try{playback=warmPlayback()}catch(e){setStatus(e.message);return}
     const s={playback,key:selected(),deadline:Date.now()+SESSION_MS,turns:0,state:"checking",abort:new AbortController(),job:null};
     conversation=s;
@@ -145,7 +156,7 @@
   }
   function cancel(silent=false){
     if(conversation){stopConversation();return}
-    pendingConsent=null;
+    pendingConsent=null;closePreflight();
     cancelTurn(silent);sync();
   }
   function cancelTurn(silent=false){
@@ -221,8 +232,8 @@
     try{
       const state=await api("/api/local-voice/status");
       if(op!==v)return;
-      if(!state.ready){needsResource=true;finishOp(v,state.message||"Prepare o recurso Transcrição offline.");return}
-      if(session&&!state.speech_ready){needsResource=true;finishOp(v,"Prepare a Voz neural brasileira (Dora) em Recursos.");return}
+      if(!state.ready){needsResource=true;finishOp(v,state.message||"Prepare o recurso Transcrição offline.");void voicePreflight(session?"conversation":"dictation");return}
+      if(session&&!state.speech_ready){needsResource=true;finishOp(v,"Prepare a Voz neural brasileira (Dora) em Recursos.");void voicePreflight("conversation");return}
       setStatus("Aguardando autorização do microfone do sistema…");
       const stream=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true,noiseSuppression:true,autoGainControl:true},video:false});
       if(op!==v){for(const t of stream.getTracks())t.stop();return}
@@ -340,7 +351,7 @@
     op=v;needsResource=false;setStatus("Conferindo a voz neural local…");
     try{
       const state=await api("/api/local-voice/status");if(op!==v)return;
-      if(!state.speech_ready){needsResource=true;finishOp(v,"Prepare a Voz neural brasileira (Dora) em Recursos.");return}
+      if(!state.speech_ready){needsResource=true;finishOp(v,"Prepare a Voz neural brasileira (Dora) em Recursos.");void voicePreflight("preview");return}
       v.timer=setTimeout(()=>{if(op===v){cancel(true);setStatus("Voz neural encerrada por tempo limite.")}},240000);
       await playSpeech(v,text);
       if(op===v){clearTimeout(v.timer);finishOp(v,"")}
@@ -360,8 +371,8 @@
       else if(b.dataset.localVoice==="speak")speakLast();
       else if(b.dataset.localVoice==="talk")startConversation();
       else if(b.dataset.localVoice==="confirm-talk")confirmConversation();
-      else if(b.dataset.localVoice==="decline-talk"){pendingConsent=null;setStatus("Conversa local cancelada.")}
-      else if(b.dataset.localVoice==="resource"){cancel(true);navigate("resources")}
+      else if(b.dataset.localVoice==="decline-talk"){pendingConsent=null;closePreflight();setStatus("")}
+      else if(b.dataset.localVoice==="resource"){cancel(true);prepResources()}
       return;
     }
     if((op||conversation)&&["chat-send","chat-dictate","chat-voice","realtime-toggle","chat-speak"].includes(b.dataset.action)){
@@ -378,7 +389,7 @@
   if(host&&window.MutationObserver){
     observer=new window.MutationObserver(()=>{
       if((op&&selected()!==op.key)||(conversation&&!alive(conversation)))cancel(true);
-      if(selected()!==null&&!el("localVoiceRecord"))mount();
+      if(selected()!==null&&!el("localVoiceCancel"))mount();
     });observer.observe(host,{childList:true,subtree:true});
   }
   mount();

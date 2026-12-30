@@ -1,15 +1,34 @@
-#patyVisionDialog{width:min(820px,calc(100vw - 28px));max-height:calc(100dvh - 26px);color:var(--text);background:var(--panel)}
-#patyVisionDialog .modal-inner{max-height:calc(100dvh - 26px)}
-#patyVisionDialog .vision-body{display:grid;gap:13px;min-width:0}
-#patyVisionDialog [hidden]{display:none!important}
-#patyVisionDialog .vision-preview,#patyVisionDialog .vision-route{display:grid;gap:8px;border:1px solid var(--line);border-radius:var(--radius);padding:12px;min-width:0;background:var(--panel)}
-#patyVisionDialog .vision-preview canvas{display:block;width:auto;height:auto;max-width:100%;max-height:42vh;margin-inline:auto;cursor:crosshair;touch-action:none;outline:1px solid var(--line);background:#fff}
-#patyVisionDialog .vision-route{overflow-wrap:anywhere;background:var(--panel2)}
-#patyVisionDialog .vision-destination{font:12px/1.4 monospace;overflow-wrap:anywhere;color:var(--muted)}
-#patyVisionDialog .vision-check{display:flex;align-items:flex-start;gap:9px;font-size:13px;line-height:1.45}
-#patyVisionDialog .vision-check input{flex:0 0 15px;margin-top:3px;accent-color:var(--accent)}
-#patyVisionDialog .vision-result{display:grid;gap:9px;min-width:0}
-#patyVisionDialog .vision-answer{white-space:pre-wrap;overflow-wrap:anywhere}
-#patyVisionDialog .buttonset{flex-wrap:wrap}
-#patyVisionDialog .field{min-width:0}
-#patyVisionDialog textarea,#patyVisionDialog select{width:100%;min-width:0;max-width:100%}
+/* Shared neural overlay: functional steps, bounded scrolling and native-dark controls. */
+#patyVisionDialog,.voice-preflight{display:grid;gap:14px;min-width:0;color:var(--neural-text,#c6eef2);font-size:14px;line-height:1.5;color-scheme:dark;overflow-wrap:anywhere}
+#patyVisionDialog [hidden],.voice-preflight [hidden],#localVoiceStatus[hidden],#localVoiceConsent[hidden]{display:none!important}
+#patyVisionDialog h3,.voice-preflight h3{font-size:15px;line-height:1.3;margin:0;color:var(--neural-text,#d5f0f4)}
+#patyVisionDialog p,.voice-preflight p{font-size:13px;line-height:1.5;margin:0;color:var(--neural-muted,#9ab6bc)}
+#patyVisionDialog .neural-tool-card,.voice-preflight .neural-tool-card,#patyVisionDialog .vision-preview,#patyVisionDialog .vision-result{display:grid;gap:10px;min-width:0;border:1px solid var(--neural-line,#214b56);border-radius:12px;background:var(--neural-surface,#102a34);padding:14px;box-shadow:none}
+#patyVisionDialog .eyebrow,.voice-preflight .eyebrow{font-size:10px;letter-spacing:.10em;color:var(--neural-accent,#65d9df)}
+#patyVisionDialog .vision-preview canvas{display:block;width:auto;height:auto;max-width:100%;max-height:min(36vh,380px);margin-inline:auto;cursor:crosshair;touch-action:none;outline:1px solid var(--neural-line,#214b56);background:#15252e}
+#patyVisionDialog .vision-route{display:grid;gap:5px;min-width:0;overflow-wrap:anywhere;padding:10px 0;border:0;background:transparent}
+#patyVisionDialog .vision-route strong{font-size:13px;font-weight:600}
+#patyVisionDialog .vision-destination{font:11px/1.4 monospace;overflow-wrap:anywhere;color:var(--neural-muted,#95b6bc)}
+#patyVisionDialog .vision-review-fields{display:grid;gap:12px;min-width:0}
+#patyVisionDialog .vision-check{display:flex;align-items:flex-start;gap:10px;font-size:13px;line-height:1.45;min-width:0;border:1px solid var(--neural-line,#214b56);padding:11px;border-radius:9px;background:var(--neural-surface,#102a34)}
+#patyVisionDialog .vision-check input{appearance:auto;flex:0 0 16px;width:16px;height:16px;margin:2px 0 0;accent-color:var(--neural-accent,#4bd3dc)}
+#patyVisionDialog .vision-result small{color:var(--neural-muted,#99b9bd)}
+#patyVisionDialog .vision-answer{white-space:pre-wrap;overflow-wrap:anywhere;color:var(--neural-text,#d5eef2)}
+#patyVisionDialog .buttonset{display:flex;gap:8px;flex-wrap:wrap}
+#patyVisionDialog .field{display:grid;gap:6px;min-width:0}
+#patyVisionDialog .field span{font-size:12px;color:var(--neural-muted,#9ab6bc)}
+#patyVisionDialog textarea,#patyVisionDialog select{appearance:auto;width:100%;min-width:0;max-width:100%;border:1px solid var(--neural-line,#315963);border-radius:8px;background:#0c2029;color:var(--neural-text,#e4f7f8);font:inherit;padding:9px 10px;outline-offset:3px;line-height:1.45}
+#patyVisionDialog textarea{min-height:80px;max-height:150px;resize:vertical}
+#patyVisionDialog select option{background:#0c2029;color:#d5eef2}
+#patyVisionDialog button,.voice-preflight button{font:inherit;font-weight:600;line-height:1.25;min-width:0;white-space:normal;overflow-wrap:normal;border-radius:9px;padding:11px 13px;cursor:pointer;border:1px solid #315963;background:#142e37;color:#c6eef2;box-shadow:none}
+#patyVisionDialog button.primary,.voice-preflight button.primary{background:#1f6973;border-color:#3eadb4;color:#f2ffff}
+#patyVisionDialog button:disabled,.voice-preflight button:disabled{opacity:.45;cursor:not-allowed}
+#patyVisionDialog button:not(:disabled):hover,.voice-preflight button:not(:disabled):hover{border-color:#71dbe0}
+#patyVisionDialog .neural-tool-status,.voice-preflight .neural-tool-status{border:1px solid #315d67;background:#142f39;border-radius:9px;padding:10px 12px;color:#b4e6e9}
+#patyVisionDialog .neural-tool-status.warn,.voice-preflight .neural-tool-status.warn{border-color:#735b3b;background:#292820;color:#f4d198}
+.voice-preflight .voice-check-row{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;font-size:13px}
+.voice-preflight .voice-check-ready,.voice-preflight .voice-check-missing{font-weight:600;font-size:11px;border-radius:6px;padding:4px 8px;white-space:nowrap}
+.voice-preflight .voice-check-ready{background:#153c38;color:#8ee6c6}.voice-preflight .voice-check-missing{background:#392d21;color:#f6ce98}
+.voice-preflight .voice-preflight-checks{display:grid;gap:8px}
+.voice-preflight .voice-privacy{padding:0 2px}
+#patyVisionDialog,#patyVisionDialog textarea,.voice-preflight{scrollbar-color:#315d67 #0c2029;scrollbar-width:thin}

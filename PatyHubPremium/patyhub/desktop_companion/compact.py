@@ -41,8 +41,8 @@ def widget_appearance(value):
 def widget_bounds(work,dpi):
     """A compact but labeled shortcut inside the monitor work area.
 
-    The close control belongs *inside* the window, not beyond its top/right
-    edges when Windows applies DPI scaling.
+    The animation and caption belong inside the selected monitor's actual
+    work area, not beyond a mixed-DPI virtual desktop edge.
     """
     x,y,w,h=(int(v) for v in work)
     if w<1 or h<1:raise ValueError("invalid monitor")
@@ -51,6 +51,185 @@ def widget_bounds(work,dpi):
     width=max(1,min(w-margin*2,round(120*scale)))
     height=max(1,min(h-margin*2,round(148*scale)))
     return x+w-width-margin,y+h-height-margin,width,height
+
+
+
+def widget_layout(width,height):
+    """One pixel-space surface: only animation and PATY caption.
+
+    A single coordinate system avoids WinForms child-control autoscaling.
+    Every returned rectangle is inside the actual layered-window client area.
+    """
+    w,h=int(width),int(height)
+    if w<32 or h<42:raise ValueError("insufficient widget area")
+    pad=max(2,min(w//8,h//10,round(min(w,h)*.055)))
+    footer=max(8,round(w*.21))
+    side=min(w-2*pad,h-3*pad-footer)
+    if side<8:raise ValueError("insufficient widget area")
+    return {"art":((w-side)//2,pad,side,side),
+            "caption":(pad,h-pad-footer,w-2*pad,footer)}
+
+
+def widget_hit(layout,x,y):
+    """Resolve left clicks only on the drawn animation/caption hitboxes."""
+    for name in ("art","caption"):
+        a,b,w,h=layout[name]
+        if a<=x<a+w and b<=y<b+h:return "open"
+    return None
+
+
+def _hwnd(form):
+    return int(form.Handle.ToInt64())
+
+
+def _monitor_widget_bounds(form):
+    # MonitorFromWindow and UpdateLayeredWindow operate on the same native
+    # screen coordinates. This avoids mixing DeviceDpi-scaled WinForms bounds
+    # with independently scaled controls on a mixed-DPI virtual desktop.
+    import ctypes
+    from ctypes import wintypes as w
+    class MonitorInfo(ctypes.Structure):
+        _fields_=[("cbSize",w.DWORD),("rcMonitor",w.RECT),("rcWork",w.RECT),("flags",w.DWORD)]
+    user=ctypes.WinDLL("user32",use_last_error=True)
+    user.MonitorFromWindow.argtypes=[w.HWND,w.DWORD]
+    user.MonitorFromWindow.restype=w.HANDLE
+    user.GetMonitorInfoW.argtypes=[w.HANDLE,ctypes.POINTER(MonitorInfo)]
+    user.GetMonitorInfoW.restype=w.BOOL
+    hwnd=_hwnd(form);info=MonitorInfo();info.cbSize=ctypes.sizeof(info)
+    monitor=user.MonitorFromWindow(hwnd,2) # MONITOR_DEFAULTTONEAREST
+    if not monitor or not user.GetMonitorInfoW(monitor,ctypes.byref(info)):
+        raise OSError("monitor work area unavailable")
+    dpi=int(getattr(form,"DeviceDpi",96) or 96)
+    try:
+        user.GetDpiForWindow.argtypes=[w.HWND]
+        user.GetDpiForWindow.restype=w.UINT
+        dpi=int(user.GetDpiForWindow(hwnd) or dpi)
+    except AttributeError:pass
+    r=info.rcWork
+    return widget_bounds((r.left,r.top,r.right-r.left,r.bottom-r.top),dpi)
+
+
+class _LayeredSurface:
+    """Native Windows per-pixel alpha, using one PArgb DIB and no color key.
+
+    UpdateLayeredWindow requires premultiplied BGRA; the GDI+ compositor
+    supplies Format32bppPArgb. No child HWND or GDI ClearType label touches
+    this surface. Windows passes mouse hits through alpha-zero pixels.
+    """
+    def __init__(self,hwnd):
+        import ctypes
+        from ctypes import wintypes as w
+        self.ct=ctypes;self.w=w;self.hwnd=hwnd
+        self.user=ctypes.WinDLL("user32",use_last_error=True)
+        self.gdi=ctypes.WinDLL("gdi32",use_last_error=True)
+        self.mem=None;self.dib=None;self.old=None;self.bits=None;self.size=None
+        class BitmapInfoHeader(ctypes.Structure):
+            _fields_=[("biSize",w.DWORD),("biWidth",w.LONG),("biHeight",w.LONG),
+                      ("biPlanes",w.WORD),("biBitCount",w.WORD),("biCompression",w.DWORD),
+                      ("biSizeImage",w.DWORD),("biXPelsPerMeter",w.LONG),("biYPelsPerMeter",w.LONG),
+                      ("biClrUsed",w.DWORD),("biClrImportant",w.DWORD)]
+        class BitmapInfo(ctypes.Structure):
+            _fields_=[("bmiHeader",BitmapInfoHeader),("bmiColors",w.DWORD)]
+        class BlendFunction(ctypes.Structure):
+            _fields_=[("BlendOp",ctypes.c_ubyte),("BlendFlags",ctypes.c_ubyte),
+                      ("SourceConstantAlpha",ctypes.c_ubyte),("AlphaFormat",ctypes.c_ubyte)]
+        self.BitmapInfo=BitmapInfo;self.BlendFunction=BlendFunction
+        h=w.HANDLE;ptr=ctypes.c_void_p
+        user=self.user;gdi=self.gdi
+        user.GetDC.argtypes=[w.HWND];user.GetDC.restype=h
+        user.ReleaseDC.argtypes=[w.HWND,h];user.ReleaseDC.restype=ctypes.c_int
+        user.UpdateLayeredWindow.argtypes=[w.HWND,h,ctypes.POINTER(w.POINT),ctypes.POINTER(w.SIZE),
+                                          h,ctypes.POINTER(w.POINT),w.DWORD,ctypes.POINTER(BlendFunction),w.DWORD]
+        user.UpdateLayeredWindow.restype=w.BOOL
+        gdi.CreateCompatibleDC.argtypes=[h];gdi.CreateCompatibleDC.restype=h
+        gdi.DeleteDC.argtypes=[h];gdi.DeleteDC.restype=w.BOOL
+        gdi.CreateDIBSection.argtypes=[h,ctypes.POINTER(BitmapInfo),w.UINT,
+                                      ctypes.POINTER(ptr),h,w.DWORD]
+        gdi.CreateDIBSection.restype=h
+        gdi.SelectObject.argtypes=[h,h];gdi.SelectObject.restype=h
+        gdi.DeleteObject.argtypes=[h];gdi.DeleteObject.restype=w.BOOL
+        # Layered style is set before display, without using Form.Opacity,
+        # TransparencyKey or SetLayeredWindowAttributes (incompatible with
+        # UpdateLayeredWindow until the style is reset).
+        get_style=getattr(user,"GetWindowLongPtrW",None)
+        set_style=getattr(user,"SetWindowLongPtrW",None)
+        if get_style is None or set_style is None:
+            get_style=user.GetWindowLongW;set_style=user.SetWindowLongW
+        longptr=ctypes.c_ssize_t
+        get_style.argtypes=[w.HWND,ctypes.c_int];get_style.restype=longptr
+        set_style.argtypes=[w.HWND,ctypes.c_int,longptr];set_style.restype=longptr
+        ctypes.set_last_error(0)
+        style=get_style(hwnd,-20)
+        if not style and ctypes.get_last_error():raise OSError("window style unavailable")
+        ctypes.set_last_error(0)
+        old=set_style(hwnd,-20,style|0x00080000) # WS_EX_LAYERED
+        if not old and ctypes.get_last_error():raise OSError("layered style unavailable")
+
+    def _free_buffer(self):
+        g=self.gdi
+        if self.mem and self.old:
+            try:g.SelectObject(self.mem,self.old)
+            except Exception:pass
+        if self.dib:
+            try:g.DeleteObject(self.dib)
+            except Exception:pass
+        if self.mem:
+            try:g.DeleteDC(self.mem)
+            except Exception:pass
+        self.mem=None;self.dib=None;self.old=None;self.bits=None;self.size=None
+
+    def _allocate(self,screen,width,height):
+        if self.size==(width,height):return
+        self._free_buffer()
+        self.mem=self.gdi.CreateCompatibleDC(screen)
+        if not self.mem:raise OSError("alpha canvas unavailable")
+        try:
+            info=self.BitmapInfo()
+            info.bmiHeader.biSize=self.ct.sizeof(info.bmiHeader)
+            info.bmiHeader.biWidth=width
+            info.bmiHeader.biHeight=-height # top-down, matches GDI+ scanlines
+            info.bmiHeader.biPlanes=1
+            info.bmiHeader.biBitCount=32
+            info.bmiHeader.biSizeImage=width*height*4
+            bits=self.ct.c_void_p()
+            self.dib=self.gdi.CreateDIBSection(screen,self.ct.byref(info),0,self.ct.byref(bits),None,0)
+            self.bits=bits.value
+            if not self.dib or not self.bits:raise OSError("alpha DIB unavailable")
+            self.old=self.gdi.SelectObject(self.mem,self.dib)
+            if not self.old or self.old==self.ct.c_void_p(-1).value:
+                self.old=None;raise OSError("alpha DIB selection unavailable")
+            self.size=(width,height)
+        except Exception:
+            self._free_buffer();raise
+
+    def present(self,bitmap,bounds):
+        from System.Drawing import Rectangle
+        from System.Drawing.Imaging import PixelFormat,ImageLockMode
+        ct=self.ct;w=self.w;user=self.user
+        x,y,width,height=(int(v) for v in bounds)
+        if not (32<=width<=480 and 42<=height<=592 and
+                bitmap.Width==width and bitmap.Height==height):
+            raise ValueError("invalid alpha canvas size")
+        screen=user.GetDC(None)
+        if not screen:raise OSError("screen DC unavailable")
+        try:
+            self._allocate(screen,width,height)
+            data=bitmap.LockBits(Rectangle(0,0,width,height),ImageLockMode.ReadOnly,PixelFormat.Format32bppPArgb)
+            try:
+                scan=int(data.Scan0.ToInt64());stride=int(data.Stride)
+                if not scan or abs(stride)<width*4:raise OSError("invalid alpha scanline")
+                for row in range(height):
+                    ct.memmove(self.bits+row*width*4,scan+row*stride,width*4)
+            finally:bitmap.UnlockBits(data)
+            dest=w.POINT(x,y);src=w.POINT(0,0);sz=w.SIZE(width,height)
+            blend=self.BlendFunction(0,0,255,1) # AC_SRC_OVER, AC_SRC_ALPHA
+            if not user.UpdateLayeredWindow(self.hwnd,screen,ct.byref(dest),ct.byref(sz),
+                                            self.mem,ct.byref(src),0,ct.byref(blend),2):
+                raise OSError("per-pixel layered update unavailable")
+        finally:user.ReleaseDC(None,screen)
+
+    def dispose(self):
+        self._free_buffer()
 
 
 def widget_hue_matrix(theme):
@@ -95,10 +274,13 @@ class CompanionWindow:
         self.tray_menu=None
         self.tray_icon=None
         self.tray_handlers=[]
+        self.tray_key_handler=None
+        self.tray_key_form=None
         self.tray_dock=None
         self.orb=None
         self.orb_timer=None
         self.orb_tip=None
+        self.orb_menu=None
         self.orb_regions=[]
         self.orb_handlers=[]
         self.orb_enabled=True
@@ -107,6 +289,9 @@ class CompanionWindow:
         self.orb_look="orb"
         self.orb_theme="teal"
         self.orb_assets={}
+        self.orb_surface=None
+        self.orb_bounds=None
+        self.orb_layout=None
         self.orb_attrs=None
         self.appearance_task=None
         self.appearance_started=0
@@ -196,13 +381,12 @@ class CompanionWindow:
                 return
         except Exception:
             pass
-        # Detachment failed: use the existing compact surface, with a dark
-        # native background and explicitly selected dark renderer. Do not hide.
+        # An opaque replacement is not the requested floating shortcut.
+        # Preserve the fully usable main window if alpha rendering fails.
         self.main_hidden=False
-        self.diagnostic("ORB_COMPACTO_RESERVA")
-        if not self._sync_renderer(form,"dock"):
-            self._apply(form,"full",True);return
-        self._apply(form,"dock",False,compact_fallback=True)
+        self.orb_enabled=False;self.keep_orb=False
+        self.diagnostic("ORB_ALPHA_RESERVA_JANELA")
+        self._apply(form,"full",True)
 
     def _hidden_lease_tick(self,form):
         # Chromium may throttle hidden-document timers. Request the same
@@ -243,6 +427,31 @@ class CompanionWindow:
             self._dispose_orb();self._dispose_tray()
             form.Close()
             return
+        if mode=="close":
+            # User-facing close uses normal FormClosing logic: preserve the
+            # independent transparent widget when enabled. Tray Exit still
+            # closes this desktop child for real, without stopping the server.
+            form.Close()
+            return
+        if mode=="minimize":
+            if not self.main_hidden:form.WindowState=FormWindowState.Minimized
+            return
+        if mode=="maximize":
+            # Restore a compact or independently hidden main form first,
+            # then toggle the OS window state (normal/maximized).
+            if self.mode!="full" or self.main_hidden:self._apply(form,"full",True)
+            self._finish_suspend()
+            if form.WindowState==FormWindowState.Maximized:
+                form.WindowState=FormWindowState.Normal
+            else:
+                # A borderless maximum should stay inside the actual
+                # monitor work area (not cover the Windows taskbar).
+                try:form.MaximizedBounds=Screen.FromControl(form).WorkingArea
+                except Exception:pass
+                form.WindowState=FormWindowState.Maximized
+            try:form.Show();form.Activate()
+            except Exception:pass
+            return
         if mode=="full":
             self._finish_suspend()
             was_hidden=self.main_hidden;self.main_hidden=False;self.lease_task=None
@@ -275,7 +484,7 @@ class CompanionWindow:
         form.WindowState=FormWindowState.Normal
         form.MinimumSize=Size(1,1)
         # pythonnet's enum members may use a reserved Python identifier.
-        form.FormBorderStyle=getattr(FormBorderStyle,"None") if mode=="dock" else FormBorderStyle.SizableToolWindow
+        form.FormBorderStyle=getattr(FormBorderStyle,"None")
         form.TopMost=True;form.ShowInTaskbar=mode!="dock"
         coords=corner_bounds((screen.X,screen.Y,screen.Width,screen.Height),dpi,mode)
         form.Bounds=Rectangle(*coords)
@@ -286,7 +495,7 @@ class CompanionWindow:
         self._update_orb(form)
 
     def select(self,mode,sync=False):
-        if mode not in ("dock","widget","full","exit"):return
+        if mode not in ("dock","widget","full","exit","minimize","maximize","close"):return
         self._ui(lambda form:self._apply(form,mode,sync))
 
     def recovery(self):
@@ -319,7 +528,9 @@ class CompanionWindow:
                 self.tray_icon=Icon(self.icon_path)
                 self.tray=NotifyIcon();self.tray.Icon=self.tray_icon;self.tray.Text="PatyHub Premium"
                 self.tray_menu=ContextMenuStrip()
-                for title,mode in (("Abrir Central","full"),("Ocultar orb flutuante","toggle-orb"),("Fechar janela da Paty","exit")):
+                for title,mode in (("Abrir Central","full"),("Minimizar janela","minimize"),
+                                   ("Maximizar/restaurar janela","maximize"),
+                                   ("Ocultar orb flutuante","toggle-orb"),("Fechar janela da Paty","exit")):
                     item=ToolStripMenuItem(title)
                     handler=lambda sender,event,m=mode:self.toggle_orb() if m=="toggle-orb" else self.select(m,sync=m!="exit")
                     self.tray_handlers.append(handler);item.Click += handler
@@ -328,6 +539,18 @@ class CompanionWindow:
                 restore=lambda sender,event:self.select("full",sync=True)
                 self.tray_handlers.append(restore);self.tray.DoubleClick += restore
                 self.tray.ContextMenuStrip=self.tray_menu;self.tray.Visible=True
+                # Escape may be delivered by WinForms while a compact form
+                # is focused. The normal conversation/modal receives its
+                # own WebView Escape; do not hijack it in full window mode.
+                try:
+                    from System.Windows.Forms import Keys
+                    form.KeyPreview=True
+                    def compact_escape(sender,event):
+                        if event.KeyCode==Keys.Escape and (self.mode!="full" or self.suspend_timer is not None):
+                            self.select("full",sync=True);event.Handled=True;event.SuppressKeyPress=True
+                    self.tray_key_handler=compact_escape;self.tray_key_form=form
+                    form.KeyDown+=compact_escape
+                except Exception:pass
             except Exception:self._dispose_tray()
         try:self._ui(install)
         except Exception:pass
@@ -352,6 +575,13 @@ class CompanionWindow:
         if self.main_hidden:self.select("full",sync=True)
         self._ui(self._update_orb)
 
+    def _orb_failed(self,form,code):
+        self.diagnostic(code)
+        self.orb_enabled=False;self.keep_orb=False
+        self._dispose_orb()
+        if self.main_hidden:self._apply(form,"full",True)
+        if self.tray_dock is not None:self.tray_dock.Text="Mostrar orb flutuante"
+
     def _update_orb(self,form):
         show=self.account_ready and self.orb_enabled and self.mode=="full" and not self.exiting and self.alive()
         if self.tray_dock is not None:
@@ -364,34 +594,30 @@ class CompanionWindow:
         if self.orb is None:
             try:self._create_orb(form)
             except Exception:
-                self.diagnostic("ORB_NATIVO_CRIACAO_FALHOU")
-                self._dispose_orb()
+                self._orb_failed(form,"ORB_NATIVO_ALPHA_CRIACAO_FALHOU")
                 return
         if self.orb is not None and not self.orb.Visible:
             try:
+                # Present a valid transparent surface while hidden, then
+                # immediately refresh after Show in case WinForms recreated
+                # the HWND. This avoids exposing a default rectangular form.
                 self._place_orb(form)
                 self.orb.Show()
-                self.diagnostic("ORB_NATIVO_VISIVEL")
+                if self.orb_surface is not None:self._render_orb()
+                self.diagnostic("ORB_NATIVO_ALPHA_VISIVEL")
             except Exception:
-                self.diagnostic("ORB_NATIVO_EXIBICAO_FALHOU")
-                self._dispose_orb()
-                if self.main_hidden:self._apply(form,"full",True)
+                self._orb_failed(form,"ORB_NATIVO_ALPHA_EXIBICAO_FALHOU")
                 return
-            # Restore the original foreground window after first display.
-            # The independent shortcut is not owned by the main form and
-            # consequently stays displayed when the owner is minimized.
             try:
                 from System.Windows.Forms import FormWindowState
                 if form.WindowState!=FormWindowState.Minimized:form.Activate()
             except Exception:pass
             self.orb_timer.Start()
 
-    def _place_orb(self,form):
-        from System.Windows.Forms import Screen
-        from System.Drawing import Rectangle
-        area=Screen.FromControl(form).WorkingArea
-        dpi=int(getattr(form,"DeviceDpi",96) or 96)
-        self.orb.Bounds=Rectangle(*widget_bounds((area.X,area.Y,area.Width,area.Height),dpi))
+    def _place_orb(self,form,render=True):
+        self.orb_bounds=_monitor_widget_bounds(form)
+        self.orb_layout=widget_layout(self.orb_bounds[2],self.orb_bounds[3])
+        if render:self._render_orb()
 
     def _appearance_tick(self,form):
         # Asynchronous receipt, with a bounded timeout; the UI thread and the
@@ -455,110 +681,134 @@ class CompanionWindow:
             try:attrs.Dispose()
             except Exception:pass
 
+    def _render_orb(self):
+        """Compose only the animation and clean PATY caption on one alpha canvas."""
+        from System.Drawing import (Bitmap,Graphics,Color,SolidBrush,Rectangle,RectangleF,
+                                    Font,FontStyle,GraphicsUnit,StringFormat,StringAlignment)
+        from System.Drawing.Drawing2D import SmoothingMode,InterpolationMode,CompositingMode
+        from System.Drawing.Imaging import PixelFormat
+        from System.Drawing.Text import TextRenderingHint
+        if self.orb is None or self.orb_bounds is None:raise OSError("alpha surface unavailable")
+        hwnd=_hwnd(self.orb)
+        if self.orb_surface is None or self.orb_surface.hwnd!=hwnd:
+            if self.orb_surface is not None:self.orb_surface.dispose()
+            self.orb_surface=_LayeredSurface(hwnd)
+        layout=self.orb_layout
+        w,h=self.orb_bounds[2:]
+        bitmap=Bitmap(w,h,PixelFormat.Format32bppPArgb)
+        try:
+            g=Graphics.FromImage(bitmap)
+            try:
+                g.CompositingMode=CompositingMode.SourceOver
+                g.Clear(Color.FromArgb(0,0,0,0))
+                g.SmoothingMode=SmoothingMode.AntiAlias
+                g.InterpolationMode=InterpolationMode.HighQualityBicubic
+                # Grayscale antialiasing works with an alpha buffer. Never
+                # ClearType on a transparent surface (it creates RGB fringes).
+                g.TextRenderingHint=TextRenderingHint.AntiAliasGridFit
+                ax,ay,aw,ah=layout["art"]
+                dest=Rectangle(ax,ay,aw,ah)
+                image=self.orb_assets.get(self.orb_look)
+                if image is None:image=self.orb_assets.get("orb")
+                if image is not None:
+                    frame=self.orb_frame%WIDGET_ATLAS_FRAMES
+                    sx=(frame%WIDGET_ATLAS_COLUMNS)*WIDGET_ATLAS_SIZE
+                    sy=(frame//WIDGET_ATLAS_COLUMNS)*WIDGET_ATLAS_SIZE
+                    if self.orb_attrs is None:
+                        g.DrawImage(image,dest,Rectangle(sx,sy,WIDGET_ATLAS_SIZE,WIDGET_ATLAS_SIZE),GraphicsUnit.Pixel)
+                    else:
+                        try:g.DrawImage(image,dest,sx,sy,WIDGET_ATLAS_SIZE,WIDGET_ATLAS_SIZE,GraphicsUnit.Pixel,self.orb_attrs)
+                        except Exception:g.DrawImage(image,dest,Rectangle(sx,sy,WIDGET_ATLAS_SIZE,WIDGET_ATLAS_SIZE),GraphicsUnit.Pixel)
+                else:
+                    # Safe procedural fallback if a release asset is missing.
+                    # All empty pixels remain alpha zero just as with the atlas.
+                    t=self.orb_frame*.1;center_x=ax+aw/2;center_y=ay+ah/2;radius=aw*.37
+                    rgb=WIDGET_PALETTE[self.orb_theme]
+                    for i in range(450):
+                        yy=1-2*(i+.5)/450;r=math.sqrt(max(0,1-yy*yy));a=i*2.3999632297+t*.33
+                        xx,z=r*math.cos(a),r*math.sin(a)
+                        k=1+.12*math.sin(xx*5+yy*4+z*2+t)+.08*math.cos(z*6-t*1.7)
+                        d=.72+.25*(z+1)/2
+                        px=center_x+xx*radius*k*d;py=center_y+yy*radius*k*d
+                        bright=.30+.65*(z+1)/2
+                        brush=SolidBrush(Color.FromArgb(*(max(1,int(c*bright)) for c in rgb)))
+                        try:g.FillEllipse(brush,float(px),float(py),float(max(1,aw*.014)),float(max(1,aw*.014)))
+                        finally:brush.Dispose()
+                # Same alpha surface for the caption; no X or visual close
+                # control. Hide remains in the tray/right-click menu.
+                tx,ty,tw,th=layout["caption"]
+                label=SolidBrush(Color.FromArgb(*WIDGET_PALETTE[self.orb_theme]))
+                font=Font("Segoe UI",float(max(7,th*.63)),FontStyle.Bold,GraphicsUnit.Pixel)
+                fmt=StringFormat()
+                try:
+                    fmt.Alignment=StringAlignment.Center;fmt.LineAlignment=StringAlignment.Center
+                    g.DrawString("PATY",font,label,RectangleF(float(tx),float(ty),float(tw),float(th)),fmt)
+                finally:fmt.Dispose();font.Dispose();label.Dispose()
+            finally:g.Dispose()
+            self.orb_surface.present(bitmap,self.orb_bounds)
+        finally:bitmap.Dispose()
+
     def _create_orb(self,form):
-        from System.Drawing import Color,Point,Size,SolidBrush,Rectangle,Font,FontStyle,GraphicsUnit,ContentAlignment
-        from System.Drawing.Drawing2D import SmoothingMode,InterpolationMode
-        from System.Windows.Forms import Form,Button,Label,Timer,ToolTip,FormBorderStyle,FormStartPosition,FlatStyle,Cursors,AutoScaleMode
-        key=Color.FromArgb(255,0,255)
-        dark=Color.FromArgb(9,24,42)
+        from System.Windows.Forms import (Form,Timer,ToolTip,FormBorderStyle,FormStartPosition,Cursors,
+                                          AutoScaleMode,MouseButtons,Keys,ContextMenuStrip,ToolStripMenuItem)
         orb=Form();self.orb=orb
         orb.Text="Atalho flutuante Paty"
+        orb.AccessibleName="PATY — abrir assistente"
+        orb.AccessibleDescription="Clique na animação para abrir. Menu de contexto ou Esc para ocultar."
         orb.FormBorderStyle=getattr(FormBorderStyle,"None")
         orb.StartPosition=FormStartPosition.Manual
         orb.AutoScaleMode=getattr(AutoScaleMode,"None")
         orb.ShowInTaskbar=False;orb.TopMost=True
-        orb.BackColor=key;orb.TransparencyKey=key
-        self._place_orb(form)
+        orb.Cursor=Cursors.Hand;orb.KeyPreview=True
+        # This is a single native layered alpha surface; no Button/Label
+        # child forms, color-key paint, rounded opaque square or WebView.
         self._load_widget_assets()
         self._widget_palette()
-        main=Button();main.Text="";main.AccessibleName="Abrir assistente Paty"
-        main.FlatStyle=FlatStyle.Flat;main.FlatAppearance.BorderSize=0
-        main.FlatAppearance.MouseOverBackColor=key;main.FlatAppearance.MouseDownBackColor=key
-        main.UseVisualStyleBackColor=False;main.TabStop=False
-        main.BackColor=key;main.Cursor=Cursors.Hand
-
-        name=Label();name.Text="PATY";name.AccessibleName="Abrir assistente Paty"
-        name.TextAlign=ContentAlignment.MiddleCenter;name.BackColor=key
-        name.ForeColor=Color.FromArgb(*WIDGET_PALETTE[self.orb_theme]);name.Cursor=Cursors.Hand
-        close=Button();close.AccessibleName="Ocultar atalho flutuante"
-        close.Text="×";close.ForeColor=Color.White;close.BackColor=dark
-        close.FlatStyle=FlatStyle.Flat;close.FlatAppearance.BorderSize=0;close.Cursor=Cursors.Hand
-        close.UseVisualStyleBackColor=False;close.TabStop=False
-        orb.Controls.Add(main);orb.Controls.Add(name);orb.Controls.Add(close)
-        close.BringToFront()
+        self._place_orb(form)
         tip=ToolTip();self.orb_tip=tip
-        tip.SetToolTip(main,"Abrir a assistente Paty");tip.SetToolTip(name,"Abrir a assistente Paty");tip.SetToolTip(close,"Ocultar atalho flutuante")
+        tip.SetToolTip(orb,"PATY: clique para abrir · botão direito para ocultar")
+        # The user requested no visible X. The contextual hide control only
+        # appears on an explicit right-click; the existing tray also offers it.
+        self.orb_menu=ContextMenuStrip()
+        for text,action in (("Abrir Paty","open"),("Ocultar atalho","hide")):
+            item=ToolStripMenuItem(text)
+            def menu_click(sender,event,mode=action):
+                if mode=="hide":self.hide_orb()
+                elif self.account_ready:self.select("full",sync=True)
+            item.Click+=menu_click;self.orb_handlers.append(menu_click)
+            self.orb_menu.Items.Add(item)
+        orb.ContextMenuStrip=self.orb_menu
 
-        def layout(*args):
-            w=max(1,int(orb.ClientSize.Width));h=max(1,int(orb.ClientSize.Height))
-            # Place controls entirely inside the *client* rectangle, before
-            # painting. Never assume the rectangle equals an unscaled frame.
-            n=max(1,min(w,h,round(min(w,h)*.20)))
-            footer=max(1,min(h,round(w*.23)))
-            side=max(1,min(w,max(1,h-n-footer)))
-            main.Bounds=Rectangle(max(0,(w-side)//2),n,side,side)
-            name.Bounds=Rectangle(0,max(0,h-footer),w,footer)
-            close.Bounds=Rectangle(max(0,w-n),0,n,n)
-            name.Font=Font("Segoe UI",float(max(7,footer*.64)),FontStyle.Bold,GraphicsUnit.Pixel)
-            close.Font=Font("Segoe UI",float(max(9,n*.71)),FontStyle.Bold,GraphicsUnit.Pixel)
-        layout()
-        orb.SizeChanged+=layout;self.orb_handlers.append(layout)
-
-        def paint(sender,event):
-            g=event.Graphics;g.Clear(key)
-            g.SmoothingMode=SmoothingMode.AntiAlias
-            g.InterpolationMode=InterpolationMode.NearestNeighbor
-            w=min(int(main.ClientSize.Width),int(main.ClientSize.Height))
-            if w<6:return
-            image=self.orb_assets.get(self.orb_look)
-            if image is None:image=self.orb_assets.get("orb")
-            if image is not None:
-                i=self.orb_frame%WIDGET_ATLAS_FRAMES
-                sx=(i%WIDGET_ATLAS_COLUMNS)*WIDGET_ATLAS_SIZE
-                sy=(i//WIDGET_ATLAS_COLUMNS)*WIDGET_ATLAS_SIZE
-                dest=Rectangle(0,0,w,w)
-                if self.orb_attrs is None:
-                    g.DrawImage(image,dest,Rectangle(sx,sy,WIDGET_ATLAS_SIZE,WIDGET_ATLAS_SIZE),GraphicsUnit.Pixel)
-                else:
-                    try:g.DrawImage(image,dest,sx,sy,WIDGET_ATLAS_SIZE,WIDGET_ATLAS_SIZE,GraphicsUnit.Pixel,self.orb_attrs)
-                    except Exception:g.DrawImage(image,dest,Rectangle(sx,sy,WIDGET_ATLAS_SIZE,WIDGET_ATLAS_SIZE),GraphicsUnit.Pixel)
-                return
-            # Safe lightweight fallback if a release asset is unavailable.
-            # A rotating organic cloud, not the former concentric-ring icon.
-            t=self.orb_frame*.1;center=w/2;radius=w*.37
-            rgb=WIDGET_PALETTE[self.orb_theme]
-            for i in range(450):
-                y=1-2*(i+.5)/450;r=math.sqrt(max(0,1-y*y));a=i*2.3999632297+t*.33
-                x,z=r*math.cos(a),r*math.sin(a)
-                k=1+.12*math.sin(x*5+y*4+z*2+t)+.08*math.cos(z*6-t*1.7)
-                d=.72+.25*(z+1)/2
-                px=center+x*radius*k*d;py=center+y*radius*k*d
-                bright=.30+.65*(z+1)/2
-                brush=SolidBrush(Color.FromArgb(*(max(1,int(c*bright)) for c in rgb)))
-                try:g.FillEllipse(brush,float(px),float(py),float(max(1,w*.014)),float(max(1,w*.014)))
-                finally:brush.Dispose()
-
-        def open_main(sender,event):
-            if self.account_ready:self.select("full",sync=True)
-        def hide(sender,event):self.hide_orb()
+        def mouse(sender,event):
+            if event.Button!=MouseButtons.Left:return
+            if not self.orb_layout:return
+            hit=widget_hit(self.orb_layout,int(event.X),int(event.Y))
+            if hit=="open" and self.account_ready:self.select("full",sync=True)
+        def key(sender,event):
+            if event.KeyCode==Keys.Escape:self.hide_orb();event.Handled=True
+            elif event.KeyCode==Keys.Enter and self.account_ready:self.select("full",sync=True);event.Handled=True
         def tick(sender,event):
             if not self.account_ready or not self.alive():
                 self._update_orb(form);return
             self._hidden_lease_tick(form)
-            if self._appearance_tick(form):
-                self._widget_palette()
-                name.ForeColor=Color.FromArgb(*WIDGET_PALETTE[self.orb_theme])
-            self.orb_frame=(self.orb_frame+1)%100000;main.Invalidate()
-
+            if self.orb is None or not self.orb.Visible:return
+            if self._appearance_tick(form):self._widget_palette()
+            self.orb_frame=(self.orb_frame+1)%100000
+            try:
+                # Refresh the native monitor rectangle (including changed
+                # taskbars and DPI) without assigning autoscaled form Bounds.
+                if self.orb_frame%10==0:self._place_orb(form,render=False)
+                self._render_orb()
+            except Exception:self._orb_failed(form,"ORB_NATIVO_ALPHA_FRAME_FALHOU")
         def closing(sender,event):
             if not self.exiting:
                 event.Cancel=True;self.hide_orb()
         timer=Timer();self.orb_timer=timer;timer.Interval=100
-        main.Paint+=paint;main.Click+=open_main;name.Click+=open_main;close.Click+=hide;timer.Tick+=tick;orb.FormClosing+=closing
-        self.orb_handlers.extend((paint,open_main,hide,tick,closing))
+        orb.MouseUp+=mouse;orb.KeyDown+=key;timer.Tick+=tick;orb.FormClosing+=closing
+        self.orb_handlers.extend((mouse,key,tick,closing))
 
     def _dispose_orb(self):
-        for name in ("orb_timer","orb_tip","orb"):
+        for name in ("orb_timer","orb_tip","orb_menu","orb"):
             obj=getattr(self,name,None)
             if obj is not None:
                 try:
@@ -571,6 +821,10 @@ class CompanionWindow:
             try:region.Dispose()
             except Exception:pass
         self.orb_regions.clear();self.orb_handlers.clear()
+        if self.orb_surface is not None:
+            try:self.orb_surface.dispose()
+            except Exception:pass
+        self.orb_surface=None;self.orb_bounds=None;self.orb_layout=None
         for image in self.orb_assets.values():
             try:image.Dispose()
             except Exception:pass
@@ -581,6 +835,10 @@ class CompanionWindow:
         self.orb_attrs=None;self.appearance_task=None;self.appearance_next=0
 
     def _dispose_tray(self):
+        if self.tray_key_handler is not None and self.tray_key_form is not None:
+            try:self.tray_key_form.KeyDown-=self.tray_key_handler
+            except Exception:pass
+        self.tray_key_handler=None;self.tray_key_form=None
         for name in ("tray","tray_menu","tray_icon"):
             item=getattr(self,name,None)
             try:

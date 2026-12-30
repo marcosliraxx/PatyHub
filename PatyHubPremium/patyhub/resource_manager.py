@@ -198,6 +198,21 @@ def _env(slot,*,offline=False):
     return env
 
 
+def _ollama_progress_fields(state):
+    """Ollama progress is per model layer or installer, not the entire job.
+
+    A starting phase may report 0 even before any byte total is available.
+    Only a measured stream receipt gets a percentage in the resource UI.
+    """
+    msg=state.get('message') or ''
+    value=state.get('progress')
+    scope=None
+    if isinstance(msg,str) and type(value) in (int,float) and 0<=value<=100:
+        if re.search(r'camada do modelo \d+%',msg,re.I):scope='camada do modelo'
+        elif re.search(r'Baixando instalador oficial:\s*\d+\s+MiB',msg,re.I):scope='instalador'
+    return {'progress':value if scope else None,'progress_scope':scope}
+
+
 class ResourceManager:
     def __init__(self,engine):
         self.engine=engine;self.directory=Path(engine.store.directory)
@@ -217,22 +232,62 @@ class ResourceManager:
             blocked=not _compatible() or (hw['disk_free_bytes'] is not None and hw['disk_free_bytes']<s['disk']) or (hw['ram_bytes'] is not None and hw['ram_bytes']<s['ram'])
             failed=not manifest and bool(_manifest(self.directory,id,allow_failed=True))
             state='ready' if manifest else ('verification_failed' if failed else 'unsupported' if not _compatible() else 'insufficient_resources' if blocked else 'not_prepared')
+            # An incomplete or corrupt pre-existing directory is not a new
+            # install. Never offer to delete or overwrite unknown profile data.
+            if state=='not_prepared':
+                try:
+                    if _slot(self.directory,id).exists():state='needs_attention'
+                except ResourceError:state='needs_attention'
             try:host_version=importlib.metadata.version({'faster-whisper':'faster-whisper','kokoro':'kokoro-onnx','vision':'Pillow'}[id])
             except (importlib.metadata.PackageNotFoundError,OSError,ValueError):host_version=None
             rows.append({'id':id,'title':s['title'],'state':state,'description':s['description'],'approx_mb':s['approx_mb'],
-                         'can_install':not blocked,'installed':bool(manifest),'min_disk_bytes':s['disk'],'min_ram_bytes':s['ram'],
+                         'can_install':not blocked and state!='needs_attention','installed':bool(manifest),'min_disk_bytes':s['disk'],'min_ram_bytes':s['ram'],
+                         'can_repair':bool(failed and not blocked),
                          'verified_at':manifest.get('verified_at') if manifest else None,'requires':s['requires'],'host_dependency_version':host_version,
                          'integration':{'faster-whisper':'local_voice','kokoro':'neural_speech','vision':'dependency_only'}[id]})
-        with self.lock:job=self._public()
-        return {'hardware':hw,'resources':rows,'job':job}
+        return {'hardware':hw,'resources':rows,**self.progress()}
 
     def _public(self):return {k:v for k,v in self.job.items() if k not in {'cancel','approve_install'}} if self.job else None
+
+    def progress(self):
+        """Cheap, read-only snapshot for footer polling (no hardware or network probes)."""
+        with self.lock:own=self._public()
+        if own:own['source']='resources'
+        external=None
+        try:
+            with self.engine.ollama.lock:
+                raw=self.engine.ollama.job
+                # Expose only the visible job fields; never the cancellation
+                # event or internal install approvals.
+                if isinstance(raw,dict):
+                    external={k:raw.get(k) for k in ('id','status','phase','progress','message','error')}
+                    external.update(resource_id='ollama',source='ollama')
+                    external.update(_ollama_progress_fields(raw))
+        except (AttributeError,TypeError):pass
+        # Resource Center's Ollama worker already mirrors its child. Avoid
+        # rendering two jobs for the same operation.
+        if own and own.get('status')=='running':job=own
+        elif external and external.get('status') in {'running','pending'}:job=external
+        else:job=own or external
+        # A Windows installer may continue after its timed-out/inactive job.
+        # Show this as an indeterminate wait, never offer a forced terminate.
+        installer_wait=False
+        try:
+            from . import ollama_inapp
+            proc=ollama_inapp._installer_process
+            installer_wait=proc is not None and proc.poll() is None
+        except (AttributeError,OSError):pass
+        return {'job':job,'ollama_job':external,'busy':bool(job and job.get('status') in {'running','pending'}) or installer_wait,'installer_wait':installer_wait}
 
     def start(self,data):
         if not account_allowed(self.engine):raise ResourceError(ACCESS_MESSAGE)
         if not isinstance(data,dict) or data.get('approve') is not True:raise ResourceError('Confirme explicitamente a preparação ou verificação do recurso local.')
         id=data.get('id')
         if id!='ollama' and (not isinstance(id,str) or id not in SPECS):raise ResourceError('Recurso desconhecido.')
+        action=data.get('action','prepare')
+        if action not in ('prepare','repair'):raise ResourceError('Ação de recurso desconhecida.')
+        if action=='repair' and (id not in SPECS or not _manifest(self.directory,id,allow_failed=True) or _manifest(self.directory,id)):
+            raise ResourceError('Reparo disponível somente para um recurso cuja verificação local falhou.')
         with self.lock:
             if self.closing or getattr(self.engine,'closing',False):raise ResourceError('A Central está encerrando.')
             if self.busy():raise ResourceError('Já existe uma preparação em andamento.')
@@ -240,7 +295,7 @@ class ResourceManager:
                 s=SPECS[id];hw=hardware(self.directory)
                 if not _compatible():raise ResourceError('Preparação disponível para Python 3.11–3.14 em x64; outro ambiente requer instalação manual compatível.')
                 if not _manifest(self.directory,id) and ((hw['disk_free_bytes'] is not None and hw['disk_free_bytes']<s['disk']) or (hw['ram_bytes'] is not None and hw['ram_bytes']<s['ram'])):raise ResourceError('Espaço em disco ou memória física insuficientes para o recurso.')
-            job={'id':uuid.uuid4().hex,'resource_id':id,'status':'running','phase':'checking','message':'Verificando recurso local.','progress':None,'error':None,'cancel':threading.Event(),'approve_install':data.get('approve_install') is True}
+            job={'id':uuid.uuid4().hex,'resource_id':id,'action':action,'status':'running','phase':'checking','message':'Verificando recurso local.','progress':None,'error':None,'cancel':threading.Event(),'approve_install':data.get('approve_install') is True}
             self.job=job
             threading.Thread(target=self._run,args=(job,),daemon=True,name='patyhub-resource').start()
             return {'job_id':job['id'],**self._public()}
@@ -287,7 +342,10 @@ class ResourceManager:
         self.cancel_all()
 
     def _update(self,job,**fields):
-        with self.lock:job.update(fields)
+        with self.lock:
+            if 'phase' in fields and fields['phase']!=job.get('phase') or fields.get('progress',1) is None:
+                for k in ('progress_scope','downloaded_bytes','total_bytes'):job.pop(k,None)
+            job.update(fields)
 
     def _check(self,job,deadline):
         if job['cancel'].is_set() or self.closing or not account_allowed(self.engine):raise ResourceError('Preparação cancelada.')
@@ -327,6 +385,11 @@ class ResourceManager:
         total=0;h=hashlib.sha256()
         with opener.open(Request(url,headers={'User-Agent':'PatyHub-Resources/1'}),timeout=20) as response:
             if response.status!=200 or response.geturl()!=url:raise ResourceError('Download de pacote não confirmado.')
+            try:expected=int(response.headers.get('Content-Length') or '0')
+            except (ValueError,TypeError):expected=0
+            known=0<expected<=limit
+            self._update(job,progress=0 if known else None,progress_scope='arquivo atual',downloaded_bytes=0,total_bytes=expected if known else None)
+            last=-1
             with dest.open('xb') as f:
                 while True:
                     self._check(job,deadline)
@@ -334,15 +397,19 @@ class ResourceManager:
                     if not block:break
                     total+=len(block)
                     if total>limit:raise ResourceError('Limite de download de pacotes excedido.')
+                    if known and total>expected:raise ResourceError('O tamanho recebido excede o tamanho anunciado do pacote.')
                     h.update(block);f.write(block)
-        if not total or h.hexdigest()!=digest:raise ResourceError('A integridade SHA-256 do pacote não confere.')
+                    pct=total*100//expected if known else None
+                    if known and pct!=last:
+                        last=pct;self._update(job,progress=pct,progress_scope='arquivo atual',downloaded_bytes=total,total_bytes=expected)
+        if not total or (known and expected!=total) or h.hexdigest()!=digest:raise ResourceError('A integridade SHA-256 ou o tamanho do pacote não confere.')
         return total
 
-    def _fetch_voice_asset(self,name,dest,job,deadline):
+    def _fetch_voice_asset(self,name,dest,job,deadline,completed=0):
         digest,size=KOKORO_FILES[name]
         opener=build_opener(ProxyHandler({}),_VoiceAssetRedirect())
         url=KOKORO_SOURCE+name
-        total=0;h=hashlib.sha256()
+        total=0;h=hashlib.sha256();expected=sum(n for _,n in KOKORO_FILES.values());last=-1
         with opener.open(Request(url,headers={'User-Agent':'PatyHub-Resources/1'}),timeout=30) as response:
             u=urlsplit(response.geturl())
             if response.status!=200 or (response.geturl()!=url and (u.scheme!='https' or u.hostname not in {'release-assets.githubusercontent.com','objects.githubusercontent.com'} or u.username or u.password or u.port not in (None,443))):
@@ -355,7 +422,11 @@ class ResourceManager:
                     total+=len(block)
                     if total>size:raise ResourceError('Tamanho publicado do modelo de voz excedido.')
                     h.update(block);f.write(block)
-                    self._update(job,progress=round(100*total/size))
+                    # Both published voice assets have exact sizes. Report the
+                    # entire model download, not a restart from zero per file.
+                    pct=(completed+total)*100//expected
+                    if pct!=last:
+                        last=pct;self._update(job,progress=pct,progress_scope='arquivos da voz',downloaded_bytes=completed+total,total_bytes=expected)
         if total!=size or h.hexdigest()!=digest:raise ResourceError('SHA-256 ou tamanho do modelo de voz não confere.')
 
     def _verify(self,id,slot,job,deadline):
@@ -398,6 +469,10 @@ class ResourceManager:
             tmp=slot/'verified-retest.tmp';_safe_chain(tmp,existing=False)
             tmp.write_text(json.dumps(previous),encoding='utf-8');os.replace(tmp,slot/'verified.json')
             return
+        if job.get('action')=='repair':
+            # Re-test only the known local install; a damaged/unknown slot
+            # must never trigger an unapproved reinstall or deletion.
+            raise ResourceError('Não foi possível validar os arquivos do recurso. Os dados foram preservados; nenhuma nova instalação foi iniciada.')
         # No delete/overwrite of unknown paths. A failed preparation can be
         # retried only if its own marker identifies a directory we created.
         if slot.exists():
@@ -445,9 +520,11 @@ class ResourceManager:
                 manifest.update(model_revision=MODEL_REVISION,model_sha256=hashes)
             if id=='kokoro':
                 model_dir=slot/'model';model_dir.mkdir()
-                for name in KOKORO_FILES:
-                    self._update(job,phase='model',message='Baixando e verificando voz neural brasileira: '+name,progress=0)
-                    self._fetch_voice_asset(name,model_dir/name,job,deadline)
+                completed=0;expected=sum(n for _,n in KOKORO_FILES.values())
+                for name,(_,size) in KOKORO_FILES.items():
+                    self._update(job,phase='model',message='Baixando e verificando voz neural brasileira: '+name,progress=completed*100//expected,progress_scope='arquivos da voz',downloaded_bytes=completed,total_bytes=expected)
+                    self._fetch_voice_asset(name,model_dir/name,job,deadline,completed)
+                    completed+=size
                 manifest['model_sha256']={name:digest for name,(digest,_) in KOKORO_FILES.items()}
             self._verify(id,slot,job,deadline);self._check(job,deadline)
             # Keep lock, model and verified venv; downloaded wheels/cache aren't needed.
@@ -468,7 +545,7 @@ class ResourceManager:
             if job['cancel'].is_set() or self.closing or not account_allowed(self.engine) or time.monotonic()>=deadline:
                 ollama.job_status(jid,cancel=True);raise ResourceError('Preparação cancelada; o instalador oficial pode continuar até um ponto seguro.')
             state=ollama.job_status(jid)
-            self._update(job,phase=state.get('phase','checking'),message=state.get('message','Verificando Ollama.'),progress=state.get('progress'))
+            self._update(job,phase=state.get('phase','checking'),message=state.get('message','Verificando Ollama.'),**_ollama_progress_fields(state))
             if state['status']=='success':return
             if state['status'] in {'failed','cancelled'}:raise ResourceError(state.get('error') or state.get('message') or 'Ollama não preparado.')
             job['cancel'].wait(.5)

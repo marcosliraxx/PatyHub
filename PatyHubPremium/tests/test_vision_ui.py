@@ -38,7 +38,8 @@ function byText(node,text){return all(node,x=>x.tag==='button'&&x.textContent===
 const navigator={mediaDevices:{async getDisplayMedia(opts){captureCalls++;assert.equal(opts.audio,false);streamLive=true;
  const track={stop(){if(streamLive){stopCalls++;streamLive=false;}},getSettings:()=>({displaySurface:'window'})};
  return {getTracks:()=>[track],getVideoTracks:()=>[track]};}}};
-const window={PatyCompanion:{sync(){active=Boolean(window.PatyVision?.status().active)}}};
+let overlay=null;
+const window={PatyCompanion:{sync(){active=Boolean(window.PatyVision?.status().active)}},PatyOverlay:{open(o){this.close();overlay=o;body.replaceChildren(o.body);return body},isOpen(id){return !!overlay&&(!id||overlay.id===id)},close(id){if(!overlay||id&&overlay.id!==id)return false;const prev=overlay;overlay=null;body.replaceChildren();prev.onClose?.();return true}}};
 let digest='';
 const api=async(path,method,data)=>{
  apiCalls.push({path,data});
@@ -52,8 +53,8 @@ const ctx={document,navigator,window,api,crypto:webcrypto,btoa,Blob,Uint8Array,A
 vm.createContext(ctx);vm.runInContext(src,ctx);
 (async()=>{
  await window.PatyVision.open();let d=body.children[0];
- assert.equal(d.tag,'dialog');assert.equal(window.PatyVision.status().active,false);
- const capture=byText(d,'Escolher janela ou tela'), analyze=byText(d,'Analisar captura revisada'), cancel=byText(d,'Cancelar / apagar captura');
+ assert.equal(d.tag,'section');assert.equal(d.id,'patyVisionDialog');assert.equal(window.PatyVision.status().active,false);
+ const capture=byText(d,'Escolher tela ou janela'), analyze=byText(d,'Analisar captura revisada'), cancel=byText(d,'Descartar captura');
  assert(analyze.disabled);
  await capture.listeners.click();
  assert.equal(captureCalls,1);assert.equal(videoFramesRead,1);assert.equal(stopCalls,1);assert.equal(active,true);
@@ -72,6 +73,7 @@ vm.createContext(ctx);vm.runInContext(src,ctx);
  await cancel.listeners.click();assert.equal(canvas.width,1);assert.equal(canvas.height,1);
  assert.equal(window.PatyVision.status().active,false);
  assert.equal(apiCalls.length,3);
+ await capture.listeners.click();assert.equal(captureCalls,2);assert.equal(stopCalls,2);window.PatyOverlay.close('vision');assert.equal(canvas.width,1);assert.equal(window.PatyVision.status().active,false);assert.equal(apiCalls.filter(x=>x.path==='/api/vision/analyze').length,1);
 })().catch(e=>{console.error(e);process.exitCode=1});
 """
         result=subprocess.run(["node","-e",code,str(WEB/"vision.js")],capture_output=True,text=True,timeout=10)

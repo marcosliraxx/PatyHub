@@ -540,3 +540,73 @@ body:has(#shell[data-companion-mode=focus]) #modal .secondary{background:#143a46
 #shell [data-render-look=humanoid] .presence-particles{mix-blend-mode:screen;mask-image:radial-gradient(ellipse at 50% 48%,black 46%,#000a 64%,transparent 84%);filter:hue-rotate(175deg) saturate(1.2) brightness(1.1)}
 #shell[data-companion-mode=focus] .chat-privacy.sr-only{position:absolute!important;width:1px!important;height:1px!important;margin:-1px!important;overflow:hidden!important;clip-path:inset(50%)!important}
 #shell[data-companion-mode=focus] .chat-welcome{padding:2px 0}
+/* v4.0.9: one compact interface and drawers with outside-click dismissal. */
+#shell .drawer-backdrop[hidden],#shell .paty-overlay[hidden],#shell #patyResourceProgress[hidden]{display:none!important}
+#shell .drawer-backdrop{position:absolute;inset:0;z-index:44;border:0;background:rgba(1,12,18,.35);border-radius:0;cursor:default;padding:0}
+#shell .auxiliary-backdrop{z-index:49}
+#shell[data-companion-mode=focus] .paty-overlay{z-index:50;width:min(520px,100%);min-width:0}
+#patyOverlayBody{padding:18px 20px;overflow:auto;min-height:0;flex:1;scrollbar-width:thin;scrollbar-color:#42797e #0b2531}
+#shell.aux-open #content{filter:brightness(.6)}
+#shell .account-menu #assistantSettings{display:flex!important;width:100%;justify-content:flex-start}
+#shell[data-companion-mode=focus] .footer{display:grid;grid-template-columns:minmax(42px,auto) minmax(0,1fr) minmax(48px,auto);align-items:center;gap:12px;height:30px;padding:4px 12px}
+#shell[data-companion-mode=focus] .footer .neural-clock{display:block!important;margin:0;justify-self:end;font:600 11px Consolas,monospace;letter-spacing:.08em;color:#a9d9d4}
+#shell[data-companion-mode=focus] #patyResourceProgress{justify-self:stretch;min-width:0}
+#shell .footer-end{display:none!important}
+#shell[data-companion-mode=focus] .chat-log, #shell[data-companion-mode=focus] .chat-composer textarea,#shell .assistant-drawer{scrollbar-color:#416b72 #0a1b25;scrollbar-width:thin;color-scheme:dark}
+#shell[data-companion-mode=focus] .chat-log::-webkit-scrollbar,#shell[data-companion-mode=focus] .chat-composer textarea::-webkit-scrollbar,#shell .assistant-drawer ::-webkit-scrollbar{width:6px;height:6px}
+#shell[data-companion-mode=focus] .chat-log::-webkit-scrollbar-track,#shell[data-companion-mode=focus] .chat-composer textarea::-webkit-scrollbar-track,#shell .assistant-drawer ::-webkit-scrollbar-track{background:#0a1b25}
+#shell[data-companion-mode=focus] .chat-log::-webkit-scrollbar-thumb,#shell[data-companion-mode=focus] .chat-composer textarea::-webkit-scrollbar-thumb,#shell .assistant-drawer ::-webkit-scrollbar-thumb{background:#456e76;border-radius:5px}
+#shell[data-companion-mode=focus] .chat-composer textarea{min-width:0;resize:none;overflow:auto}
+#shell[data-companion-mode=focus] .chat-composer>*:not(textarea):not(.chat-compose-actions){grid-column:1/-1;min-width:0}
+#shell[data-companion-mode=focus] .chat-composer [hidden]{display:none!important}
+#shell[data-companion-mode=focus] .chat-compose-actions .buttonset{flex-wrap:nowrap}
+#shell[data-companion-mode=focus] .chat-compose-actions :is(button,.iconbutton){display:inline-flex;align-items:center;justify-content:center;flex:none}
+@media(max-width:520px){#shell[data-companion-mode=focus] .footer{gap:5px;padding-inline:8px}#shell[data-companion-mode=focus] .chat-compose-actions .buttonset{gap:3px}}
+#shell[data-companion-mode=focus] .footer>span:first-child{grid-column:1}
+#shell[data-companion-mode=focus] #patyResourceProgress{grid-column:2}
+#shell[data-companion-mode=focus] .footer .neural-clock{grid-column:3}
+#shell[data-companion-mode=focus] .topbar-left .crumb{display:none}
+#shell[data-companion-mode=focus] .topbar{justify-content:flex-end}
+#shell[data-companion-mode=focus] .topbar-left{margin-right:auto}
+body:has(#shell[data-companion-mode=focus]) .toast-stack{right:14px;bottom:37px;gap:6px}
+body:has(#shell[data-companion-mode=focus]) .toast{background:#0e2935;color:#a9f2dc;border-color:#336772;box-shadow:0 4px 16px #0006;padding:9px 11px}
+body:has(#shell[data-companion-mode=focus]) .toast.error{background:#24292e;border-color:#8f5c62;color:#ffbec2}
+body:has(#shell[data-companion-mode=focus]) .toast .icon{color:#79ddc9}
+body:has(#shell[data-companion-mode=focus]) .toast.error .icon{color:#ff9c9e}
+body:has(#shell[data-companion-mode=focus]) .toast .close .icon{color:#b0d9d8}
+#shell[data-companion-mode=focus] .update-checking .icon{animation:paty-presence-orbit 1.5s linear infinite}
+/* Animated one-screen update, same neural visual and honest reported progress. */
+body:has(#shell[data-companion-mode=focus]) #modal.update-screen{width:min(430px,calc(100vw - 28px));background:radial-gradient(ellipse at 50% 28%,#0b343d,#071c27 70%);border:1px solid #3b746f;border-radius:16px;box-shadow:0 22px 85px #0009}
+#modal.update-screen .modal-head,#modal.update-screen .modal-footer{display:none!important}
+body:has(#shell[data-companion-mode=focus]) #modal.update-screen .modal-inner,body:has(#shell[data-companion-mode=focus]) #modal.update-screen .modal-body{background:transparent;padding:0}
+.update-stage{display:flex;flex-direction:column;align-items:center;gap:11px;text-align:center;padding:18px 32px 26px;color:#d6fff2}
+.update-orb{position:relative;display:grid;place-items:center;height:156px;width:156px;isolation:isolate}
+.update-orb .paty-presence{width:100%;height:100%;border:0;background:transparent!important;box-shadow:none!important}
+.update-orb .paty-presence.particles-rendered :is(.presence-ring,.presence-halo,.presence-core,.presence-beacon){display:none!important}
+.update-orb .presence-particles{width:173%;height:173%;inset:-36.5%}
+.update-brand{font:700 12px Consolas,monospace;letter-spacing:.3em;color:#8df5e0}
+.update-stage strong{font-size:20px;line-height:1.2;font-weight:650;color:#e8fff6}
+.update-stage p{margin:0;color:#a4c8c9;font-size:12px;min-height:32px}
+.update-progress{display:grid;grid-template-columns:1fr 38px;align-items:center;gap:8px;width:100%;color:#b9fff0;font:600 12px Consolas,monospace}
+.update-progress progress{width:100%;height:7px;border:0;background:#14353e;accent-color:#4ed9bf;border-radius:8px}
+.update-progress progress::-webkit-progress-bar{background:#14353e;border-radius:8px}
+.update-progress progress::-webkit-progress-value{background:#51e4cb;border-radius:8px;transition:width .3s}
+.update-progress progress:indeterminate{appearance:none;background:linear-gradient(90deg,#13353e 0,#13353e 28%,#48d9c3 46%,#13353e 65%,#13353e 100%);background-size:220% 100%;animation:paty-update-pulse 1.35s linear infinite}
+@keyframes paty-update-pulse{from{background-position:100% 0}to{background-position:-100% 0}}
+.update-stage[data-phase=error] strong{color:#ffb9b9}.update-stage[data-phase=done] strong{color:#85f1cc}
+.update-stage[data-phase=error] .update-progress{display:none}
+.update-stage button{margin-top:5px}
+#shell[data-companion-mode=focus] .assistant-drawer,#shell[data-companion-mode=focus] .drawer-backdrop{bottom:30px}
+#shell[data-companion-mode=focus] .topbar-left{flex:1;align-self:stretch}
+#patyWindowDrag{display:none}
+#shell[data-companion-mode=focus] #patyWindowDrag{display:block;width:100%;height:100%;min-height:38px;cursor:default;user-select:none}
+#nativeWindowMenu[hidden]{display:none!important}
+#nativeWindowMenu{border-top:1px solid #35616d;padding-top:4px;margin-top:4px}
+#nativeWindowMenu [data-window=close]{color:#f6a8a5!important}
+#modal.update-screen::backdrop{background:#020d14c2;backdrop-filter:blur(3px)}
+.update-progress progress{appearance:none;-webkit-appearance:none;display:block}
+.update-meter{position:relative;display:block;height:7px;min-width:0;overflow:hidden;background:#14353e;border-radius:6px;width:100%}
+.update-meter svg{position:absolute;inset:0;width:100%;height:100%;display:block}
+.update-meter-indeterminate{position:absolute;inset:0;display:none;background:linear-gradient(90deg,transparent,#50d9c3,transparent);background-size:60% 100%;background-repeat:no-repeat;animation:paty-update-pulse 1.3s linear infinite}
+.update-stage[data-measured="0"] .update-meter-indeterminate,.update-stage:not([data-measured]) .update-meter-indeterminate{display:block}
+.update-meter progress.sr-only{position:absolute!important;width:1px!important;height:1px!important;clip-path:inset(50%)!important;overflow:hidden!important}

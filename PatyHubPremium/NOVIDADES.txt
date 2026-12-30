@@ -1,3 +1,12 @@
+PATYHUB 4.0.9
+- Menu do usuário concentra configurações e ferramentas; links de conta, planos e computadores ficam no portal.
+- Campo único de conversa, sem atalhos repetidos; versão à esquerda e hora à direita no rodapé.
+- Voz e visão em painéis laterais escuros, fecháveis por clique fora ou Escape; captura continua sob autorização explícita.
+- Preparação de recursos com estado visível no rodapé, feedback de verificação e progresso real quando disponível.
+- Widget animado com transparência por pixel e sem X visível; ocultar pela bandeja ou menu de contexto.
+- Janela principal sem barra nativa; arraste no topo vazio e controles de janela no menu do usuário.
+- Atualização com uma única animação central, progresso verificado e recibo recente após reabertura.
+
 PATYHUB 4.0.8
 - Dois visuais animados, nuvem neural e humanoide holográfico, com cinco cores; ícone personalizado preservado.
 - Widget Windows transparente acompanha o visual, com PATY e X para ocultar; recuperação da janela antiga ao atualizar.

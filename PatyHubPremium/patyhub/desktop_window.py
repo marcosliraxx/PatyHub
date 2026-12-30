@@ -365,7 +365,7 @@ def _configure_navigation(backend,origin,companion_mode=None,recovery_mode=None)
         args.Handled=True
         url=str(args.Uri)
         if not bool(args.IsUserInitiated):return
-        if companion_mode and url in {origin+"/?paty_companion="+m for m in ("dock","widget","full","exit")}:
+        if companion_mode and url in {origin+"/?paty_companion="+m for m in ("dock","widget","full","exit","minimize","maximize","close")}:
             try:companion_mode(url.rsplit("=",1)[1])
             except Exception:_diagnostic("ORB_JANELA_INDISPONIVEL")
             return
@@ -382,13 +382,18 @@ def run_native(directory,record):
     # Initialize before creating a form, verify that MSHTML was not selected.
     logging.getLogger("pywebview").disabled=True
     webview.settings.update({"ALLOW_DOWNLOADS":True,"ALLOW_FILE_URLS":False,
-        "OPEN_EXTERNAL_LINKS_IN_BROWSER":True,"IGNORE_SSL_ERRORS":False,"REMOTE_DEBUGGING_PORT":None})
+        "OPEN_EXTERNAL_LINKS_IN_BROWSER":True,"IGNORE_SSL_ERRORS":False,"REMOTE_DEBUGGING_PORT":None,
+        # Pinned pywebview drag support; only the explicit, empty header
+        # element is movable. Never turn arbitrary clicks into window drags.
+        "DRAG_REGION_SELECTOR":".pywebview-drag-region",
+        "DRAG_REGION_DIRECT_TARGET_ONLY":True})
     gui=guilib.initialize("edgechromium")
     if gui.renderer!="edgechromium":
         raise RuntimeError("WebView2 required")
     from webview.platforms import edgechromium
     # Preserve local login and controls without exposing a JS API or starting
-    # another HTTP listener. Use a standalone window with normal Windows chrome.
+    # another HTTP listener. The native window is frameless; three fixed,
+    # explicit user-click routes drive the ordinary WinForms window state.
     from .branding import Branding
     branding=Branding(directory,Path(__file__).resolve().parents[1]/"web")
     identity=branding.current()
@@ -399,7 +404,8 @@ def run_native(directory,record):
         (Path(directory)/"desktop-window"/"title").write_text(title,encoding="utf-8")
     except Exception:pass
     window=webview.create_window(title,record["url"]+"/",width=1260,height=820,
-        min_size=(300,300),background_color="#f4f6f8",text_select=True,zoomable=True,js_api=None)
+        min_size=(300,300),background_color="#f4f6f8",text_select=True,zoomable=True,
+        frameless=True,easy_drag=False,resizable=True,js_api=None)
     if not window:
         raise RuntimeError("Desktop window unavailable")
     from .desktop_companion.compact import CompanionWindow

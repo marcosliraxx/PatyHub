@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="paty-version" content="4.0.8">
+  <meta name="paty-version" content="4.0.9">
   <meta name="paty-token" content="__PATY_TOKEN__">
   <meta name="color-scheme" content="light">
   <title>PatyHub Premium · Empresa Digital</title>
@@ -51,10 +51,9 @@
         <div class="topbar-left">
           <button class="iconbutton mobile-toggle" id="menuToggle" aria-label="Abrir menu" title="Menu"></button>
           <div class="crumb"><span>PatyHub</span><span class="crumb-sep">/</span><strong id="breadcrumb">Visão geral</strong></div>
+          <div id="patyWindowDrag" class="pywebview-drag-region" aria-hidden="true"></div>
         </div>
         <div class="topbar-actions">
-          <button type="button" class="iconbutton" id="assistantSettings" data-action="nav" data-page="control" title="Configurações e ferramentas" aria-label="Configurações e ferramentas"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/><circle cx="8" cy="6" r="2"/><circle cx="16" cy="12" r="2"/><circle cx="10" cy="18" r="2"/></svg></button>
-          <span id="patyClock" class="neural-clock" aria-label="Horário de Belém"></span>
           <span id="realtimeStatus" class="realtime-status" hidden></span>
           <button type="button" class="iconbutton" id="refreshButton" title="Atualizar sistema" aria-label="Atualizar sistema"></button>
           <button type="button" class="iconbutton" data-action="mission-new" id="quickMission" title="Nova missão" aria-label="Nova missão"></button>
@@ -64,11 +63,12 @@
             </button>
             <div class="account-menu" id="accountMenu" hidden>
               <div class="account-menu-heading"><strong id="accountChipName">Minha conta</strong><small id="accountChipStatus">Verificando conexão...</small></div>
-              <button type="button" data-action="remote-open" class="account-menu-link"><span data-account-icon="network"></span>Computadores</button>
-              <a class="account-menu-link" href="https://patyhub.digital.log.br/?view=billing" target="_blank" rel="noreferrer noopener"><span data-account-icon="missions"></span>Planos</a>
-              <a class="account-menu-link" href="https://patyhub.digital.log.br/?view=downloads" target="_blank" rel="noreferrer noopener"><span data-account-icon="download"></span>Downloads</a>
-              <a class="account-menu-link" href="https://patyhub.digital.log.br/?view=profile" target="_blank" rel="noreferrer noopener"><span data-account-icon="user"></span>Perfil</a>
-              <a class="account-menu-link" href="https://patyhub.digital.log.br/?view=support" target="_blank" rel="noreferrer noopener"><span data-account-icon="chat"></span>Atendimento</a>
+              <button type="button" class="account-menu-link" id="assistantSettings" data-action="nav" data-page="control"><span data-account-icon="settings"></span>Configurações e ferramentas</button>
+              <div id="nativeWindowMenu" hidden>
+                <button type="button" class="account-menu-link" data-action="native-window" data-window="minimize"><span data-account-icon="minimize"></span>Minimizar</button>
+                <button type="button" class="account-menu-link" data-action="native-window" data-window="maximize"><span data-account-icon="maximize"></span>Maximizar / restaurar</button>
+                <button type="button" class="account-menu-link" data-action="native-window" data-window="close"><span data-account-icon="close"></span>Fechar janela</button>
+              </div>
             </div>
           </div>
         </div>
@@ -76,11 +76,17 @@
       <main id="content" tabindex="-1" aria-live="off">
         <div class="loading"><span class="spinner"></span> Carregando tua empresa digital...</div>
       </main>
+      <button type="button" id="drawerBackdrop" class="drawer-backdrop" aria-label="Fechar painel lateral" hidden></button>
       <section id="assistantDrawer" class="assistant-drawer" aria-label="Painel lateral da Paty" hidden>
         <header class="drawer-head"><button class="iconbutton" type="button" data-action="nav" data-page="control" title="Todas as configurações" aria-label="Todas as configurações">☰</button><div><small>PATY · CONFIGURAÇÕES</small><strong id="drawerTitle">Configurações</strong></div><button type="button" class="iconbutton" data-action="nav" data-page="chat" title="Fechar painel" aria-label="Fechar painel">×</button></header>
         <div id="drawerContent" tabindex="-1"></div>
       </section>
-      <footer class="footer"><span>v4.0.8</span><span class="footer-end"><span class="connection-dot pending" id="health" role="status" title="Conectando à Central local"><span class="pulse" aria-hidden="true"></span><span id="connection" class="sr-only">Conectando à Central local</span></span></span></footer>
+      <button type="button" id="patyOverlayBackdrop" class="drawer-backdrop auxiliary-backdrop" aria-label="Fechar painel" hidden></button>
+      <section id="patyOverlay" class="assistant-drawer paty-overlay" aria-labelledby="patyOverlayTitle" role="dialog" aria-modal="true" hidden>
+        <header class="drawer-head"><div><small>PATY</small><strong id="patyOverlayTitle"></strong></div><button type="button" id="patyOverlayClose" class="iconbutton" title="Fechar painel" aria-label="Fechar painel">×</button></header>
+        <div id="patyOverlayBody" tabindex="-1"></div>
+      </section>
+      <footer class="footer"><span>v4.0.9</span><span id="patyResourceProgress" hidden></span><span id="patyClock" class="neural-clock" aria-label="Horário de Belém"></span><span class="footer-end" hidden><span class="connection-dot pending" id="health" role="status" title="Conectando à Central local"><span class="pulse" aria-hidden="true"></span><span id="connection" class="sr-only">Conectando à Central local</span></span></span></footer>
     </div>
   </div>
   <audio id="realtimeAudio" autoplay playsinline hidden></audio>

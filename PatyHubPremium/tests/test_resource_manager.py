@@ -2,6 +2,9 @@
 import tempfile
 from pathlib import Path
 import json
+import hashlib
+import io
+import threading
 import time
 import unittest
 from types import SimpleNamespace
@@ -75,6 +78,67 @@ class ResourceManagerTest(unittest.TestCase):
             with self.assertRaises(ResourceError):m.start({'id':'ollama','approve':True})
             m.cancel_all();m.engine.ollama.job_status.assert_called_with('prior',cancel=True)
             m.engine.ollama.job=None;self.assertFalse(m.busy())
+
+    def test_lightweight_progress_survives_drawer_and_ollama_stages(self):
+        with tempfile.TemporaryDirectory() as root:
+            mgr=self.manager(root)
+            mgr.engine.ollama.job={'id':'a','status':'running','phase':'downloading','message':'Baixando llama3.2:1b','progress':0,'cancel':threading.Event(),'approve_install':True}
+            progress=mgr.progress()
+            self.assertEqual(progress['job']['source'],'ollama')
+            self.assertTrue(progress['busy']);self.assertIsNone(progress['job']['progress'])
+            self.assertNotIn('approve_install',progress['job']);self.assertNotIn('cancel',progress['job'])
+            mgr.engine.ollama.job.update(message='Ollama: camada do modelo 51% (51/100 MiB)',progress=51)
+            progress=mgr.progress();self.assertEqual(progress['job']['progress'],51)
+            self.assertEqual(progress['job']['progress_scope'],'camada do modelo')
+            mgr.job={'id':'b','resource_id':'kokoro','status':'running','progress':None,'cancel':threading.Event(),'approve_install':False}
+            progress=mgr.progress();self.assertEqual(progress['job']['id'],'b')
+            mgr.engine.ollama.status.assert_not_called()
+
+    def test_package_percentage_measured_from_content_length(self):
+        class Response(io.BytesIO):
+            status=200
+            def geturl(self):return 'https://files.pythonhosted.org/packages/a/test.whl'
+        with tempfile.TemporaryDirectory() as root:
+            mgr=self.manager(root);data=b'a'*240000;digest=hashlib.sha256(data).hexdigest();job={'cancel':threading.Event()}
+            response=Response(data);response.headers={'Content-Length':str(len(data))}
+            opener=Mock();opener.open.return_value=response
+            with patch('patyhub.resource_manager.build_opener',return_value=opener):
+                mgr._fetch(response.geturl(),Path(root)/'test.whl',digest,job,time.monotonic()+10,len(data)+1)
+            self.assertEqual(job['progress'],100);self.assertEqual(job['total_bytes'],len(data));self.assertEqual(job['downloaded_bytes'],len(data));self.assertEqual(job['progress_scope'],'arquivo atual')
+            mgr._update(job,phase='installing',progress=None)
+            self.assertNotIn('progress_scope',job);self.assertNotIn('total_bytes',job)
+            response=Response(data);response.headers={};opener.open.return_value=response
+            with patch('patyhub.resource_manager.build_opener',return_value=opener):
+                mgr._fetch(response.geturl(),Path(root)/'no-length.whl',digest,job,time.monotonic()+10,len(data)+1)
+            self.assertIsNone(job['progress'])
+
+    def test_voice_download_percentage_cumulative(self):
+        class Response(io.BytesIO):
+            status=200
+            def geturl(self):return self.url
+        with tempfile.TemporaryDirectory() as root:
+            mgr=self.manager(root);a=b'a'*100;b=b'b'*20
+            files={'a.bin':(hashlib.sha256(a).hexdigest(),len(a)),'b.bin':(hashlib.sha256(b).hexdigest(),len(b))}
+            opener=Mock();first=Response(a);second=Response(b)
+            from patyhub.resource_manager import KOKORO_SOURCE
+            first.url=KOKORO_SOURCE+'a.bin';second.url=KOKORO_SOURCE+'b.bin';opener.open.side_effect=[first,second]
+            job={'cancel':threading.Event()}
+            with patch('patyhub.resource_manager.KOKORO_FILES',files),patch('patyhub.resource_manager.build_opener',return_value=opener):
+                mgr._fetch_voice_asset('a.bin',Path(root)/'a.bin',job,time.monotonic()+10)
+                self.assertEqual(job['progress'],83);self.assertEqual(job['total_bytes'],120)
+                mgr._fetch_voice_asset('b.bin',Path(root)/'b.bin',job,time.monotonic()+10,100)
+            self.assertEqual(job['progress'],100);self.assertEqual(job['downloaded_bytes'],120);self.assertEqual(job['progress_scope'],'arquivos da voz')
+
+    def test_repair_is_not_a_download_or_unknown_path_replacement(self):
+        with tempfile.TemporaryDirectory() as root:
+            mgr=self.manager(root)
+            with self.assertRaises(ResourceError):mgr.start({'id':'vision','action':'repair','approve':True})
+            with self.assertRaises(ResourceError):mgr.start({'id':'vision','action':'verify','approve':True})
+            job={'cancel':threading.Event(),'action':'repair'}
+            with patch.object(mgr,'_proc') as proc,patch.object(mgr,'_fetch') as fetch:
+                with self.assertRaisesRegex(ResourceError,'nenhuma nova instalação'):
+                    mgr._install('vision',job,time.monotonic()+10)
+                proc.assert_not_called();fetch.assert_not_called()
 
     def test_plan_integrity_and_origin(self):
         valid={'metadata':{'name':'Pillow','version':'12.2.0'},'download_info':{'url':'https://files.pythonhosted.org/packages/abc/pillow-12.2.0-cp312-cp312-win_amd64.whl','archive_info':{'hashes':{'sha256':'a'*64}}},'is_direct':False,'is_yanked':False}

@@ -444,7 +444,12 @@ class GitHubUpdater:
                     saved = {}
                 if self._status_memory and not saved:
                     saved = self._status_memory
+            try:
+                age=time.time()-(self.directory/STATE_FILE).stat().st_mtime
+                recent_completion=saved.get("phase")=="success" and 0<=age<=90
+            except (OSError,ValueError):recent_completion=False
             return {"version": read_version(self.root), "repository": REPOSITORY, "branch": BRANCH,
+                    "recent_completion":recent_completion,
                     "configured": True, "public_channel": True,
                     "available_on_windows": installed_root_ok(self.root, self.directory), "active": self.active,
                     "status": {k: saved[k] for k in ("phase", "message", "version", "commit", "progress") if k in saved}}

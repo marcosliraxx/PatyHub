@@ -1,88 +1,93 @@
 "use strict";
-/* One-click public release check, pinned verification and installation. */
+/* One truthful, animated update screen from check through verified install. */
 (function(){
-  let running=false;
+  let running=false,session=0,display=null,autoCheckDone=false;
   const path="/api/github-update";
-  function show(el,msg,cls=""){el.textContent=msg;el.className="wizard-state "+cls;el.hidden=false;}
-  function renderState(el,s){
-    if(!s||!s.phase)return;
-    const pct=Number.isFinite(s.progress)?Math.max(0,Math.min(100,s.progress)):0;
-    show(el,(s.message||"Atualização em curso")+" ("+pct+"%)",s.phase==="failed"?"warn":"");
+  const modal=document.getElementById("modal");
+  function buttonBusy(on){const b=document.getElementById("refreshButton");if(b){b.disabled=on;b.classList.toggle("update-checking",on);b.setAttribute("aria-busy",String(on));}}
+  function active(run){return running&&run===session&&display?.isConnected&&modal.open;}
+  function draw(title,detail="",pct=null,phase="working"){
+    if(!display?.isConnected)return;
+    document.getElementById("githubUpdateStatus").textContent=title;
+    document.getElementById("githubUpdateDetail").textContent=detail;
+    const bar=document.getElementById("githubProgressBar"),number=document.getElementById("githubProgressNumber"),fill=document.getElementById("githubProgressFill");
+    if(Number.isFinite(pct)){const p=Math.max(0,Math.min(100,Math.round(pct)));bar.value=p;fill.setAttribute("width",String(p));number.textContent=p+"%";display.dataset.measured="1";}else{bar.removeAttribute("value");fill.setAttribute("width","0");number.textContent="";display.dataset.measured="0";}
+    display.dataset.phase=phase;
+    const orb=display.querySelector("[data-paty-orb]");if(orb)orb.dataset.visualState=phase==="done"?"idle":phase==="error"?"idle":"thinking";
+    const close=document.getElementById("githubUpdateDismiss");close.hidden=phase==="working"||phase==="restarting";
+    modal.dataset.updateInstalling=phase==="restarting"?"1":(modal.dataset.updateInstalling||"0");
   }
-  function buttonBusy(on){
-    const button=document.getElementById("refreshButton");
-    if(button)button.disabled=on;
+  function finish(title,detail,ok=false){
+    draw(title,detail,ok?100:null,ok?"done":"error");modal.dataset.updateInstalling="0";
+    running=false;buttonBusy(false);
+    const current=session;if(ok)setTimeout(()=>{if(current===session&&display?.isConnected&&modal.open)modalClose();},1800);
+  }
+  function showScreen(){
+    modalOpen("Atualização do sistema",'<div class="update-stage" id="githubUpdateStage" data-phase="working"><div class="update-orb">'+(window.PatyCompanion?.orb?.("hero","thinking")||"")+'</div><span class="update-brand">PATY</span><strong id="githubUpdateStatus" role="status" aria-live="polite">Verificando versão…</strong><p id="githubUpdateDetail">Consultando o canal de atualizações</p><div class="update-progress"><div class="update-meter"><progress class="sr-only" id="githubProgressBar" max="100" aria-label="Progresso da atualização"></progress><svg viewBox="0 0 100 5" preserveAspectRatio="none" aria-hidden="true"><rect width="100" height="5" rx="1" fill="#14353e"/><rect id="githubProgressFill" width="0" height="5" rx="1" fill="#51e4cb"/></svg><span class="update-meter-indeterminate" aria-hidden="true"></span></div><span id="githubProgressNumber"></span></div><button type="button" id="githubUpdateDismiss" class="secondary" hidden>Fechar</button></div>',null,"Fechar","ATUALIZAÇÃO");
+    modal.classList.add("update-screen");modal.dataset.updateInstalling="0";
+    display=document.getElementById("githubUpdateStage");
+    const orb=display.querySelector("[data-paty-orb]");if(orb){orb.dataset.patyLookOverride="orb";orb.dataset.visualState="thinking";}
+    document.getElementById("githubUpdateDismiss").addEventListener("click",modalClose);
+    modalCleanup=()=>{session++;display=null;running=false;buttonBusy(false);modal.classList.remove("update-screen");delete modal.dataset.updateInstalling;};
+  }
+  async function poll(run,result){
+    if(!active(run))return;
+    try{
+      const v=await api(path+"/state");if(!active(run))return;
+      const st=v.status||{};
+      if(st.phase==="success"){finish("Sistema atualizado","Versão "+(st.version||result.target),true);return;}
+      if(st.phase==="failed"){finish("Atualização não concluída",st.message||"A versão anterior foi mantida.");return;}
+      const pct=Number.isFinite(st.progress)&&st.progress>0?st.progress:null;
+      draw(st.phase==="handoff"?"Atualizando…":st.phase==="download"?"Preparando atualização…":"Instalando…",st.message||("Versão "+result.target),pct,st.phase==="handoff"?"restarting":"working");
+      modal.dataset.updateInstalling="1";
+    }catch(e){
+      if(!active(run))return;
+      draw("Reabrindo a Paty…","Aguarde a reinicialização.",null,"restarting");
+      try{
+        const response=await fetch("/",{cache:"no-store"});
+        if(response.ok){
+          const doc=new DOMParser().parseFromString(await response.text(),"text/html");
+          if(doc.querySelector('meta[name="paty-login-page"],meta[name="paty-access-page"]')){location.reload();return;}
+          const token=doc.querySelector('meta[name="paty-token"]')?.content,version=doc.querySelector('meta[name="paty-version"]')?.content;
+          if(version===result.target&&token&&token!==document.querySelector('meta[name="paty-token"]')?.content){location.reload();return;}
+        }
+      }catch(_){}
+    }
+    if(active(run))setTimeout(()=>poll(run,result),1000);
   }
   async function openUpdate(){
     if(running)return;
-    running=true;buttonBusy(true);
-    let state, result, status;
+    showScreen();running=true;buttonBusy(true);const run=++session;
     try{
-      toast("Verificando atualizações do PatyHub...");
-      state=await api(path+"/state");
-      if(state.active){
-        result={target:state.status?.version||state.version,commit:state.status?.commit||""};
-      }else{
-        result=await api(path+"/check","POST",{});
+      const state=await api(path+"/state");if(!active(run))return;
+      let result;
+      if(state.active)result={target:state.status?.version||state.version,commit:state.status?.commit||""};
+      else{
+        result=await api(path+"/check","POST",{});if(!active(run))return;
         if(!result.available){
-          toast(result.message||"O PatyHub já está atualizado.");return;
-        }
-        if(!state.available_on_windows){
-          toast("Nova versão disponível: "+result.target+". A atualização automática exige a instalação oficial no Windows.",true);
+          if(/ainda não há/i.test(result.message||""))finish("Nenhuma versão publicada","Não foi possível confirmar a versão mais recente.");
+          else finish("Sistema atualizado","Versão "+(result.version||state.version),true);
           return;
         }
+        if(!state.available_on_windows){finish("Nova versão disponível","Atualize pelo instalador oficial do Windows: v"+result.target);return;}
+        draw("Preparando atualização…","Versão "+result.target);
+        // The header click authorizes this one pinned verified release.
+        await api(path+"/install","POST",{challenge:result.challenge,commit:result.commit,version:result.target});if(!active(run))return;
       }
-      // The header action explicitly asks to update, not merely to refresh the page.
-      // Show the specific release and progress, without asking for tokens, login or ZIP.
-      modalOpen("Atualizando o PatyHub",
-        '<div class="fieldgrid single"><p>Instalado: <strong>'+esc(state.version)+'</strong> · Nova versão: <strong>'+esc(result.target)+'</strong></p>'+
-        '<p class="small muted">A Central verifica os arquivos antes de instalar e preserva as tuas conversas, chaves e preferências. Aguarda a reabertura automática.</p>'+
-        '<div id="githubUpdateStatus" class="wizard-state" role="status" aria-live="polite">Preparando...</div>'+
-        '</div>',null,"Fechar","ATUALIZAÇÕES");
-      status=document.getElementById("githubUpdateStatus");
-      if(!state.active){
-        await api(path+"/install","POST",{challenge:result.challenge,commit:result.commit,version:result.target});
-      }
-      async function poll(){
-        if(!status.isConnected||!document.getElementById("modal")?.open){running=false;buttonBusy(false);return;}
-        try{
-          const v=await api(path+"/state");renderState(status,v.status);
-          if(v.status?.phase==="failed"||v.status?.phase==="success"){
-            running=false;buttonBusy(false);return;
-          }
-        }catch(e){
-          show(status,"Central reiniciando. Aguarda a abertura automática; se não abrir, inicia novamente pelo atalho do PatyHub.");
-          // The fixed address can return after restart with a fresh per-process
-          // session token. Verify the actual new app shell before refreshing.
-          try{
-            const response=await fetch("/",{cache:"no-store"});
-            if(response.ok){
-              const doc=new DOMParser().parseFromString(await response.text(),"text/html");
-              if(doc.querySelector('meta[name="paty-login-page"],meta[name="paty-access-page"]')){location.reload();return;}
-              const token=doc.querySelector('meta[name="paty-token"]')?.content;
-              const version=doc.querySelector('meta[name="paty-version"]')?.content;
-              if(version===result.target&&token&&token!==document.querySelector('meta[name="paty-token"]')?.content){
-                location.reload();return;
-              }
-            }
-          }catch(_){}
-        }
-        setTimeout(poll,1200);
-      }
-      poll();
-      return;
-    }catch(e){
-      if(status?.isConnected)show(status,e.message,"warn");
-      toast(e.message,true);
-    }finally{
-      // Installation progress owns the button until completed or modal closed.
-      if(!status||!status.isConnected||!document.getElementById("modal")?.open){
-        running=false;buttonBusy(false);
-      }else if(!state?.active){
-        // If install rejected, the error ends this attempt; if accepted, poll owns the button.
-        if(status.className.includes("warn")){running=false;buttonBusy(false);}
-      }
-    }
+      modal.dataset.updateInstalling="1";poll(run,result);
+    }catch(e){if(active(run))finish("Atualização não concluída",e.message||"Confira a conexão e tente novamente.");}
   }
   window.openGitHubUpdate=openUpdate;
+  // Bridge the short native process restart: the verified updater persists a
+  // recent success receipt; show the same animation when the app reopens.
+  window.addEventListener("DOMContentLoaded",async()=>{
+    if(autoCheckDone||running)return;autoCheckDone=true;
+    try{
+      const state=await api(path+"/state"),st=state.status||{};
+      if(running||modal.open||!state.recent_completion||st.phase!=="success"||st.version!==state.version)return;
+      const key="patyhub-update-receipt-"+st.version+"-"+(st.commit||"");
+      try{if(sessionStorage.getItem(key))return;sessionStorage.setItem(key,"1");}catch(_){}
+      showScreen();running=true;buttonBusy(true);++session;finish("Sistema atualizado","Versão "+state.version,true);
+    }catch(_){}
+  },{once:true});
 })();

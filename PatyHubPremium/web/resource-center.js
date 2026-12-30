@@ -1,53 +1,148 @@
 "use strict";
 (() => {
-  // Installation is always local and opt-in. Never infer permission from a chat.
-  let root=null, context=null,timer=null,loading=false,generation=0,latest=null,sending=false;
+  // Preparation is always opt-in. Closing a drawer only hides it; the jobs
+  // live in the local server and their status remains visible in the footer.
+  let root=null,context=null,timer=null,loading=false,checking=false,latest=null,current=null,sending=false,request=null,verifiedAt=null;
+  let terminalKey="",terminalUntil=0,footerSignature="",bodySignature="",connectionLost=false,progressSerial=0;
+  const observed=new Set();
   const h=x=>String(x??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
   const gib=n=>Number.isFinite(n)?(n/1073741824).toLocaleString("pt-BR",{maximumFractionDigits:1})+" GB":"Não identificado";
   const size=n=>Number.isFinite(n)&&n>0?n.toLocaleString("pt-BR")+" MB estimados":"Tamanho variável";
-  const states={ready:"Preparado",not_prepared:"Disponível",unsupported:"Não compatível",insufficient_resources:"Recursos insuficientes",offline:"Serviço offline",not_installed:"Não instalado",needs_model:"Falta o modelo",unavailable:"Indisponível",needs_configuration:"Falta configurar a conta",verification_failed:"Verificação falhou"};
+  const mb=n=>(n/1048576).toLocaleString("pt-BR",{maximumFractionDigits:1})+" MiB";
+  const states={ready:"Pronto",not_prepared:"Não instalado",unsupported:"Não compatível",insufficient_resources:"Recursos insuficientes",offline:"Serviço offline",not_installed:"Não instalado",needs_model:"Falta o modelo",unavailable:"Indisponível",needs_configuration:"Falta configurar",verification_failed:"Falha no teste",needs_attention:"Requer revisão"};
+  const titles={"ollama":"IA local","faster-whisper":"Microfone local","kokoro":"Voz neural","vision":"Visão local"};
   const icons={"ollama":"IA","faster-whisper":"MIC","kokoro":"VOZ","vision":"VISÃO"};
-  const phase={running:"Preparando",success:"Concluído",failed:"Falhou",cancelled:"Cancelado"};
-  function active(){return latest?.job?.status==="running";}
+  const phases={checking:"Verificando",creating:"Preparando ambiente",resolving:"Consultando dependências",downloading:"Baixando",installing:"Instalando",model:"Baixando modelo",testing:"Testando",verifying:"Testando",starting:"Iniciando",running:"Preparando"};
+  const outcomes={success:"Concluído",failed:"Falhou",cancelled:"Cancelado"};
+  const isRunning=job=>["running","pending"].includes(job?.status);
+  const busy=()=>sending||Boolean(current?.busy||isRunning(current?.job));
+  const measured=job=>typeof job?.progress==="number"&&Number.isFinite(job.progress)&&job.progress>=0&&job.progress<=100;
+  const progressScope=job=>job?.progress_scope||(job?.resource_id==="ollama"&&/camada/i.test(job?.message||"")?"camada do modelo":job?.resource_id==="ollama"&&/instalador/i.test(job?.message||"")?"instalador":null);
+  function progressDetail(job){
+    if(!measured(job))return "";
+    const scope=progressScope(job),pct=Math.floor(job.progress)+"%";
+    return (scope?scope+" · ":"")+pct+(Number.isFinite(job.downloaded_bytes)&&Number.isFinite(job.total_bytes)&&job.total_bytes>0?" · "+mb(job.downloaded_bytes)+" / "+mb(job.total_bytes):"");
+  }
+  function jobTitle(job){return titles[job?.resource_id]||"Recurso local";}
+  const jobKey=j=>(j?.source||"resources")+":"+j?.id;
+  function observe(j){if(!j?.id)return;observed.add(jobKey(j));if(observed.size>24)observed.delete(observed.values().next().value);}
+  function progressBar(job){return '<progress max="100"'+(measured(job)?' value="'+h(job.progress)+'"':'')+' aria-label="'+h(measured(job)?"Progresso: "+progressDetail(job):"Etapa em andamento, duração não mensurada")+'"></progress>';}
+  function jobMarkup(){
+    const job=current?.job;if(!job&&!current?.installer_wait)return "";
+    if(current?.installer_wait&&!isRunning(job))return '<section class="resource-job-box" role="status"><div><strong>IA local · instalação do Windows</strong><p>Aguarde o instalador terminar. Não inicie outra preparação.</p></div>'+progressBar(null)+'</section>';
+    const running=isRunning(job),label=running?(phases[job.phase]||"Preparando"):(outcomes[job.status]||job.status);
+    return '<section class="resource-job-box '+(job.status==="failed"?"resource-job-failed":"")+'"><div role="status"><strong>'+h(jobTitle(job))+' · '+h(label)+'</strong><p>'+h(job.message||label)+'</p>'+(job.error&&job.error!==job.message?'<p class="resource-error">'+h(job.error)+'</p>':'')+(running&&measured(job)?'<p class="resource-prog-detail">'+h(progressDetail(job))+'</p>':'')+'</div>'+(running?progressBar(job)+'<button type="button" class="secondary compact" data-resource-cancel="'+h(job.id)+'" data-resource-source="'+h(job.source||"resources")+'"'+(sending?' disabled':'')+'>Cancelar</button>':'')+'</section>';
+  }
   function card(r){
-    let ready=r.state==="ready",install=r.can_install===true&&!active()&&!sending;
-    let extra=r.id==="vision"?"Biblioteca opcional de imagens. A interpretação de tela pede confirmação separada e um modelo visual compatível.":r.id==="faster-whisper"?"Reconhece a fala em português no próprio computador.":r.id==="kokoro"?"Converte as respostas em voz neural brasileira feminina, sem leitor do navegador e sem serviços externos.":(Array.isArray(r.models)&&r.models.length?"Modelos detectados: "+r.models.map(m=>typeof m==="string"?m:m?.name||"modelo").slice(0,5).join(", "):"Usa o Ollama para manter a IA no computador.");
-    return '<article class="resource-card"><div class="resource-card-head"><span class="resource-icon">'+h(icons[r.id]||"MÓDULO")+'</span><span class="badge '+(ready?'good':r.can_install?'':'warn')+'">'+h(states[r.state]||r.state||"Verificando")+'</span></div><h2>'+h(r.title)+'</h2><p>'+h(r.description)+'</p><p class="resource-detail">'+h(extra)+'</p><div class="resource-meta">'+h(size(r.approx_mb))+' · '+h(gib(r.min_disk_bytes))+' livres</div><div class="resource-actions">'+(r.can_install?'<button type="button" class="primary compact" data-resource-start="'+h(r.id)+'"'+(install?'':' disabled')+'>'+(ready?'Verificar / reparar':'Preparar recurso')+'</button>':'')+(r.id==="ollama"?'<button type="button" class="secondary compact" data-resource-nav="providers">Provedores</button>':'')+(ready&&r.id!=="ollama"?'<button type="button" class="secondary compact" data-resource-nav="chat">Usar na conversa</button>':'')+'</div></article>';
+    const ready=r.state==="ready",disabled=busy()?" disabled":"",repair=r.state==="verification_failed"&&r.can_repair===true;
+    const extra=r.id==="vision"?"Prepara imagens no computador. Analisar uma janela ainda exige tua confirmação e uma IA compatível.":r.id==="faster-whisper"?"Transforma tua fala em texto, sem enviar áudio à internet.":r.id==="kokoro"?"Gera respostas faladas com voz brasileira feminina, sem leitor do navegador.":(Array.isArray(r.models)&&r.models.length?"Modelo disponível: "+r.models.map(m=>typeof m==="string"?m:m?.id||m?.name||"modelo").slice(0,5).join(", "):"Mantém a IA de conversa no teu computador.");
+    let action="";
+    if(ready)action='<span class="resource-ready-label">✓ Já preparado</span>';
+    else if(repair)action='<button type="button" class="primary compact" data-resource-start="'+h(r.id)+'" data-resource-mode="repair"'+disabled+'>Reparar</button><small>Repete o teste local. Não baixa nem remove arquivos.</small>';
+    else if(r.can_install===true&&r.state!=="needs_attention")action='<button type="button" class="primary compact" data-resource-start="'+h(r.id)+'" data-resource-mode="prepare"'+disabled+'>'+(["needs_configuration","offline"].includes(r.state)?"Preparar IA existente":"Preparar")+'</button><small>Pode baixar arquivos após confirmação.</small>';
+    else if(r.state==="needs_attention")action='<small>Há arquivos parciais ou inválidos. Nenhum arquivo será removido automaticamente.</small>';
+    if(r.id==="ollama"&&!ready)action+='<button type="button" class="secondary compact" data-resource-nav="providers">Provedores de IA</button>';
+    if(ready&&r.id!=="ollama")action+='<button type="button" class="secondary compact" data-resource-nav="chat">Voltar à conversa</button>';
+    return '<article class="resource-card"><div class="resource-card-head"><span class="resource-icon">'+h(icons[r.id]||"MÓDULO")+'</span><span class="resource-state '+(ready?'good':repair||r.state==="needs_attention"?'warn':'')+'">'+h(states[r.state]||r.state||"Verificando")+'</span></div><h2>'+h(r.id==="faster-whisper"?"Microfone local":r.title)+'</h2><p class="resource-detail">'+h(extra)+'</p>'+(ready?"":'<div class="resource-meta">'+h(size(r.approx_mb))+(Number.isFinite(r.min_disk_bytes)?' · Reserva: '+h(gib(r.min_disk_bytes)):'')+'</div>')+'<div class="resource-actions">'+action+'</div></article>';
+  }
+  function paintFooter(){
+    const footer=document.getElementById("patyResourceProgress");if(!footer)return;
+    const j=current?.job, running=isRunning(j),waiting=current?.installer_wait&&!running;
+    if(running)observe(j);
+    if(j&&!running&&outcomes[j.status]){
+      const key=jobKey(j)+":"+j.status;
+      if(key!==terminalKey){terminalKey=key;terminalUntil=observed.has(jobKey(j))?Date.now()+(j.status==="failed"?16000:9000):0;}
+    }
+    let html="";
+    if(running||waiting||(j&&Date.now()<terminalUntil&&outcomes[j.status])){
+      const label=waiting?"IA local · instalação do Windows":jobTitle(j)+" · "+(running?(phases[j.phase]||"Preparando"):outcomes[j.status]);
+      const full=connectionLost?"Conexão perdida; último estado conhecido. "+(j?.message||label):j?.message||label;
+      const pct=running?progressDetail(j):"";
+      html='<button type="button" class="resource-footer-button '+(j?.status==="failed"?"is-failed":"")+'" data-resource-footer-open title="'+h(full+(pct?" — "+pct:""))+'" aria-label="'+h(label+(pct?" — "+pct:"")+'. Abrir recursos')+'"><span class="resource-footer-text" role="status">'+h(connectionLost?"Último estado · "+label:label)+(pct?' <span class="resource-footer-pct">'+h((progressScope(j)?progressScope(j)+" · ":"")+Math.floor(j.progress)+"%")+'</span>':'')+'</span>'+(running||waiting?progressBar(j):'')+'</button>';
+    }
+    if(footerSignature!==html||(!footer.firstElementChild&&html)){footer.innerHTML=html;footerSignature=html;}
+    footer.hidden=!html;
   }
   function draw(){
-    if(!root||!latest)return;
-    let m=latest.hardware||{}, job=latest.job, focused=document.activeElement?.getAttribute("data-resource-start");
-    root.querySelector(".resource-hardware").innerHTML=['<div><small>Processador</small><strong>'+h(m.cpu||m.architecture||"Não identificado")+'</strong><span>'+h(m.cpu_count||"—")+' núcleos lógicos</span></div>','<div><small>Memória</small><strong>'+h(gib(m.ram_available_bytes))+' livres</strong><span>'+h(gib(m.ram_bytes))+' total</span></div>','<div><small>Armazenamento</small><strong>'+h(gib(m.disk_free_bytes))+' livres</strong><span>Para recursos locais</span></div>'].join("");
-    root.querySelector(".resource-grid").innerHTML=(latest.resources||[]).map(card).join("");
-    root.querySelector(".resource-job").innerHTML=job?'<section class="resource-job-box" role="status"><div><strong>'+h(phase[job.status]||job.status)+'</strong><p>'+h(job.message||job.phase||"")+'</p>'+(job.error?'<p class="resource-error">'+h(job.error)+'</p>':'')+'</div>'+(Number.isFinite(job.progress)?'<progress max="100" value="'+Math.min(100,Math.max(0,job.progress))+'"></progress>':job.status==="running"?'<progress max="100"></progress>':'')+(job.status==="running"?'<button type="button" class="secondary compact" data-resource-cancel="'+h(job.id)+'">Cancelar</button>':'')+'</section>':"";
-    if(focused){for(const el of root.querySelectorAll("[data-resource-start]"))if(el.dataset.resourceStart===focused&&!el.disabled){el.focus({preventScroll:true});break;}}
+    paintFooter();if(!root)return;
+    const jobSlot=root.querySelector(".resource-job"),jobHtml=jobMarkup();
+    if(jobSlot&&jobSlot.dataset.html!==jobHtml){jobSlot.innerHTML=jobHtml;jobSlot.dataset.html=jobHtml;}
+    const verify=root.querySelector("[data-resource-refresh]");if(verify){verify.disabled=checking;verify.textContent=checking?"Verificando…":"Verificar";}
+    if(!latest)return;
+    const m=latest.hardware||{},html=(latest.resources||[]).map(card).join(""),hardwareHtml=['<div><small>Processador</small><strong>'+h(m.cpu||m.architecture||"Não identificado")+'</strong><span>'+h(m.cpu_count||"—")+' núcleos</span></div>','<div><small>Memória</small><strong>'+h(gib(m.ram_available_bytes))+' livres</strong></div>','<div><small>Armazenamento</small><strong>'+h(gib(m.disk_free_bytes))+' livres</strong></div>'].join("");
+    const hw=root.querySelector(".resource-hardware");if(hw&&hw.dataset.html!==hardwareHtml){hw.innerHTML=hardwareHtml;hw.dataset.html=hardwareHtml;}
+    const grid=root.querySelector(".resource-grid");
+    if(grid&&bodySignature!==html){
+      const focused=document.activeElement?.getAttribute("data-resource-start");grid.innerHTML=html;bodySignature=html;
+      if(focused){for(const el of grid.querySelectorAll("[data-resource-start]"))if(el.dataset.resourceStart===focused&&!el.disabled){el.focus({preventScroll:true});break;}}
+    }
+    const summary=root.querySelector(".resource-check-result");if(summary&&verifiedAt){const count=(latest.resources||[]).filter(r=>r.state==="ready").length,total=(latest.resources||[]).length;
+      summary.textContent="Verificado às "+verifiedAt+" · "+count+"/"+total+" recursos prontos. Nenhum download foi iniciado pela verificação.";
+    }
   }
-  async function poll(){
-    if(!root||loading)return;
-    const g=generation;loading=true;
-    try{const state=await context.api("/api/resources/status");if(g!==generation||!root)return;latest=state;root.querySelector(".resource-error-slot").textContent="";draw();}
-    catch(e){if(g===generation&&root)root.querySelector(".resource-error-slot").textContent=e.message;}
+  async function checkResources(manual=false){
+    if(!context||checking)return;checking=true;const before=progressSerial;draw();
+    try{const state=await context.api("/api/resources/status");latest=state;if(before===progressSerial&&!sending)current=mergeProgress(state);connectionLost=false;verifiedAt=new Date().toLocaleTimeString("pt-BR",{hour:"2-digit",minute:"2-digit",second:"2-digit"});if(root)root.querySelector(".resource-error-slot").textContent="";if(manual)context.toast("Verificação concluída. Nenhum download foi iniciado.");}
+    catch(e){if(root)root.querySelector(".resource-error-slot").textContent=e.message;if(manual)context.toast(e.message,true);}
+    finally{checking=false;draw();}
+  }
+  function mergeProgress(state){
+    const prior=current?.job;
+    // A direct Ollama operation can finish after an earlier Resource Center
+    // operation. Keep the actual Ollama receipt instead of the stale prior job.
+    if(!isRunning(state?.job)&&prior?.source==="ollama"&&state?.ollama_job?.id===prior.id)return {...state,job:state.ollama_job};
+    return state;
+  }
+  async function pollProgress(){
+    if(!context||loading)return;loading=true;
+    try{
+      const prior=current?.job, serial=progressSerial;
+      const state=mergeProgress(await context.api("/api/resources/progress"));
+      if(serial!==progressSerial)return;
+      const ended=prior&&isRunning(prior)&&(!isRunning(state?.job)||prior.id!==state.job.id);
+      current=state;progressSerial++;connectionLost=false;
+      draw();if(ended){const j=current?.job;if(j&&j.id===prior.id&&outcomes[j.status])context.toast(jobTitle(j)+" · "+outcomes[j.status]+(j.status==="failed"?": "+(j.error||j.message||""):""),j.status==="failed");if(root)await checkResources();}
+    }catch(e){connectionLost=true;paintFooter();}
     finally{loading=false;}
   }
-  function confirmInstall(r){
-    const dlg=document.createElement("dialog");dlg.className="resource-confirm";dlg.innerHTML='<div class="resource-dialog-inner"><h2>Preparar '+h(r.title)+'?</h2><p>'+h(r.description)+'</p><p>O download usa a internet e espaço em disco. A preparação é feita neste computador, sem enviar arquivos pessoais.</p>'+(r.id==="ollama"?'<p>Se o Ollama estiver ausente, será baixado o instalador oficial. O download do modelo pode consumir mais de 1 GB.</p>':'<p>As dependências são instaladas separadamente. Nada será ativado sem tua decisão.</p>')+'<div class="resource-actions"><button type="button" class="secondary" data-no>Cancelar</button><button type="button" class="primary" data-yes>Confirmar e baixar</button></div></div>';
-    document.body.append(dlg);
-    const finish=()=>{dlg.close();dlg.remove();};
-    dlg.querySelector("[data-no]").onclick=finish;dlg.addEventListener("cancel",e=>{e.preventDefault();finish();});dlg.querySelector("[data-yes]").onclick=async()=>{finish();sending=true;draw();try{await context.api("/api/resources/start","POST",{id:r.id,approve:true,approve_install:r.id==="ollama"});context.toast("Preparação iniciada.");}catch(e){context.toast(e.message,true);}finally{sending=false;await poll();draw();}};dlg.showModal();
+  function clearRequest(){request=null;if(root){const slot=root.querySelector(".resource-confirm-slot");if(slot){slot.hidden=true;slot.innerHTML="";}}}
+  function confirmInstall(r,mode){
+    if(!root)return;request={r,mode};const slot=root.querySelector(".resource-confirm-slot");
+    const repair=mode==="repair";
+    slot.innerHTML='<section class="resource-confirm-inline" role="group" aria-label="'+h(repair?"Confirmar reparo":"Confirmar preparação")+'"><h2>'+h(repair?"Reparar ":"Preparar ")+h(r.title)+'?</h2><p>'+h(repair?"Repete a verificação de funcionamento do recurso existente. Não baixa, não apaga e não substitui arquivos.":"A preparação poderá baixar os componentes oficiais pela internet ("+size(r.approx_mb)+"). Tudo será instalado neste computador, sem transferir teus arquivos pessoais.")+'</p>'+(!repair&&r.id==="ollama"?'<p>O instalador oficial só será baixado se necessário; o modelo pode consumir mais de 1 GB.</p>':'')+'<div class="resource-actions"><button type="button" class="secondary compact" data-no>Voltar</button><button type="button" class="primary compact" data-yes>'+h(repair?"Confirmar reparo":"Confirmar preparação")+'</button></div></section>';
+    slot.hidden=false;slot.scrollIntoView?.({block:"nearest",behavior:"smooth"});slot.querySelector("[data-no]")?.focus({preventScroll:true});
+  }
+  function monitor(ctx){
+    if(ctx?.api)context=ctx;if(!context)return;
+    const footer=document.getElementById("patyResourceProgress");
+    if(footer&&!footer.dataset.resourceBound){footer.dataset.resourceBound="1";footer.addEventListener("click",e=>{if(e.target.closest("[data-resource-footer-open]"))context?.navigate?.("resources");});}
+    if(timer)return;
+    pollProgress();timer=setInterval(pollProgress,2200);
   }
   function mount(el,ctx){
-    if(root===el&&el.querySelector(".resources-page"))return;
-    deactivate();root=el;context=ctx;
-    el.innerHTML='<div class="resources-page"><header class="resource-header"><div><span class="eyebrow">PATYHUB · EXPANSÃO</span><h1>Central de Recursos</h1><p class="muted">Expande a Paty no teu ritmo. Instala somente o que precisa, sem perder a Central que já funciona.</p></div><button type="button" data-resource-refresh class="secondary compact">Verificar</button></header><section class="resource-hardware" aria-label="Compatibilidade do computador"><p>Verificando o computador…</p></section><p class="resource-error resource-error-slot" role="alert"></p><div class="resource-job" aria-live="polite"></div><section class="resource-grid" aria-label="Recursos instaláveis"><p>Carregando recursos…</p></section><section class="panel resource-builtins"><h2>Já disponíveis na Central</h2><p>Conversa online, memória, missões, ferramentas e modo operador autorizado não precisam de um novo download.</p><button type="button" class="secondary compact" data-resource-nav="chat">Abrir conversa</button></section></div>';
-    el.addEventListener("click", click);poll();timer=setInterval(poll,2500);
+    monitor(ctx);if(root===el&&el.querySelector(".resources-page"))return;
+    deactivate();root=el;bodySignature="";
+    el.innerHTML='<div class="resources-page"><header class="resource-header"><div><h1>Recursos locais</h1><p>Para conversar por voz, prepara o Microfone e a Voz neural.</p></div><button type="button" data-resource-refresh class="secondary compact">Verificar</button></header><p class="resource-check-hint">Verificar consulta os recursos instalados, sem baixar nada.</p><p class="resource-check-result" role="status"></p><section class="resource-hardware" aria-label="Compatibilidade do computador"><p>Consultando o computador…</p></section><p class="resource-error resource-error-slot" role="alert"></p><div class="resource-job"></div><div class="resource-confirm-slot" hidden></div><section class="resource-grid" aria-label="Recursos instaláveis"><p>Consultando recursos…</p></section></div>';
+    el.addEventListener("click",click);draw();checkResources();
   }
   async function click(e){
     const b=e.target.closest("button");if(!b||!root?.contains(b))return;
-    if(b.hasAttribute("data-resource-refresh")){await poll();return;}
+    if(b.hasAttribute("data-resource-refresh")){clearRequest();await checkResources(true);return;}
     if(b.dataset.resourceNav){context.navigate(b.dataset.resourceNav);return;}
-    if(b.dataset.resourceStart){const r=latest?.resources?.find(x=>x.id===b.dataset.resourceStart);if(r?.can_install&&!active()&&!sending)confirmInstall(r);return;}
-    if(b.dataset.resourceCancel){b.disabled=true;try{await context.api("/api/resources/cancel","POST",{job_id:b.dataset.resourceCancel});context.toast("Cancelamento solicitado.");}catch(e){context.toast(e.message,true);}finally{await poll();}}
+    if(b.dataset.resourceStart){const r=latest?.resources?.find(x=>x.id===b.dataset.resourceStart);if(r&&!busy()&&(r.can_install||r.can_repair))confirmInstall(r,b.dataset.resourceMode||"prepare");return;}
+    if(b.hasAttribute("data-no")){clearRequest();return;}
+    if(b.hasAttribute("data-yes")&&request&&!busy()){
+      const {r,mode}=request;clearRequest();sending=true;draw();
+      try{const job=await context.api("/api/resources/start","POST",{id:r.id,action:mode,approve:true,approve_install:mode==="prepare"&&r.id==="ollama"});if(job?.job_id||job?.id){current={job:{...job,id:job.id||job.job_id,resource_id:r.id,source:"resources"},busy:isRunning(job)};progressSerial++;observe(current.job);}context.toast(mode==="repair"?"Reparo iniciado. Acompanha no rodapé.":"Preparação iniciada. Acompanha no rodapé.");if(!isRunning(job)&&root)await checkResources();}
+      catch(e){context.toast(e.message,true);if(root)root.querySelector(".resource-error-slot").textContent=e.message;}
+      finally{sending=false;draw();await pollProgress();}return;
+    }
+    if(b.dataset.resourceCancel&&!sending){sending=true;draw();try{const source=b.dataset.resourceSource;await context.api(source==="ollama"?"/api/ollama/cancel":"/api/resources/cancel","POST",{job_id:b.dataset.resourceCancel});context.toast("Cancelamento solicitado.");}catch(e){context.toast(e.message,true);}finally{sending=false;await pollProgress();draw();}}
   }
-  function deactivate(){generation++;clearInterval(timer);timer=null;root?.removeEventListener("click",click);root=null;latest=null;}
-  window.PatyResources={mount,deactivate};
+  function deactivate(){clearRequest();root?.removeEventListener("click",click);root=null;bodySignature="";}
+  window.PatyResources={mount,deactivate,monitor};
+  // The host's deferred app.js exposes these authenticated functions; if the
+  // host also initializes monitor() explicitly, it is idempotent.
+  if(typeof api==="function"&&typeof toast==="function"&&typeof navigate==="function")monitor({api,toast,navigate});
+  window.addEventListener?.("pagehide",()=>{clearInterval(timer);timer=null;});
 })();

@@ -1,1 +1,47 @@
-.resources-page{max-width:1320px;margin:0 auto;padding:0 0 24px}.resource-header{display:flex;align-items:flex-start;justify-content:space-between;gap:18px;margin-bottom:20px}.resource-header h1{margin:7px 0 8px}.resource-header p{margin:0}.resource-hardware{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-bottom:14px}.resource-hardware>div,.resource-card,.resource-job-box{border:1px solid #cbd9e0;background:var(--panel,#fff);border-radius:9px;padding:18px}.resource-hardware small,.resource-hardware span{display:block;color:#617584;font-size:.78rem}.resource-hardware strong{display:block;margin:7px 0;overflow-wrap:anywhere;font-size:1rem}.resource-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}.resource-card{display:flex;flex-direction:column;min-height:230px}.resource-card-head{display:flex;align-items:center;justify-content:space-between}.resource-icon{background:#e6f3f5;color:#066878;padding:8px;border-radius:7px;font-size:.77rem;font-weight:800;letter-spacing:.08em}.resource-card h2{font-size:1.05rem;margin:15px 0 4px}.resource-card p{line-height:1.45;font-size:.86rem;margin:6px 0;color:#314e60}.resource-card .resource-detail{font-size:.77rem;color:#647987;margin-bottom:14px}.resource-meta{font-size:.75rem;color:#637582;margin-top:auto;padding:10px 0}.resource-actions{display:flex;gap:8px;flex-wrap:wrap}.resource-job-box{display:flex;align-items:center;gap:14px;margin:8px 0 16px;flex-wrap:wrap}.resource-job-box>div{flex:1;min-width:180px}.resource-job-box p{margin:3px 0;font-size:.85rem}.resource-job-box progress{width:170px;accent-color:#087c8c}.resource-error{color:#a22925;font-size:.85rem}.resource-builtins{margin-top:16px;padding:18px}.resource-builtins h2{font-size:1rem;margin:0}.resource-builtins p{font-size:.85rem;color:#536d7b}.resource-confirm{width:min(460px,calc(100vw - 28px));border:1px solid #d1dce3;border-radius:10px;color:#13374a;padding:0;background:white}.resource-confirm::backdrop{background:rgba(9,30,42,.55)}.resource-dialog-inner{padding:23px}.resource-dialog-inner p{font-size:.91rem;line-height:1.5}.resource-dialog-inner .resource-actions{justify-content:flex-end;margin-top:18px}@media(max-width:920px){.resource-hardware,.resource-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:640px){.resource-hardware,.resource-grid{grid-template-columns:1fr}.resource-header{flex-direction:column}}
+/* Local resources stay in the same right-hand panel, with compact cards and
+   truthful stage progress. No bright browser-default controls. */
+.resources-page{color:#dcefeb;max-width:960px;margin:0 auto;padding:0 0 16px;min-width:0;--resource-accent:#63dfcf;--resource-soft:#98b9ba;--resource-line:#2f5861;--resource-panel:#0e2732}
+.resource-header{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin:0 0 4px}
+.resource-header h1{font-size:1.08rem;margin:0 0 4px;color:#e5f7f1}.resource-header p,.resource-check-hint,.resource-check-result{margin:0;font-size:.78rem;color:var(--resource-soft);line-height:1.45}
+.resource-check-result{color:#81dec9;min-height:1em;margin:6px 0 9px}.resource-check-result:empty{display:none}
+.resource-header [data-resource-refresh]{align-self:center;flex:0 0 auto}
+.resource-hardware{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:12px 0;min-width:0}
+.resource-hardware>div,.resource-card,.resource-job-box,.resource-confirm-inline{border:1px solid var(--resource-line);background:var(--resource-panel);border-radius:9px;padding:11px 13px;min-width:0;box-sizing:border-box}
+.resource-hardware small,.resource-hardware span{display:block;color:var(--resource-soft);font-size:.72rem;line-height:1.35}
+.resource-hardware strong{display:block;margin:4px 0;overflow-wrap:anywhere;font-size:.86rem;line-height:1.35}
+.resource-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;min-width:0}
+.resource-card{display:flex;flex-direction:column;gap:4px;min-height:0;padding:12px;overflow-wrap:anywhere}
+.resource-card-head{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0}
+.resource-icon{background:#17443f;color:#8ff2dd;padding:5px 7px;border:1px solid #33776e;border-radius:6px;font-size:.65rem;font-weight:800;letter-spacing:.08em;flex:none}
+.resource-state{font-size:.70rem;color:#adcecc;text-align:right;line-height:1.25;overflow-wrap:anywhere}.resource-state.good{color:#80e3c5}.resource-state.warn{color:#f5c787}
+.resource-card h2{font-size:.91rem;line-height:1.35;margin:5px 0 0}
+.resource-card p{font-size:.79rem;line-height:1.48;margin:0 0 4px;color:var(--resource-soft)}
+.resource-meta{font-size:.69rem;color:#91b6b8;margin-top:auto;padding:4px 0}
+.resource-actions{display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin-top:auto;min-width:0}.resource-actions small{display:block;flex-basis:100%;font-size:.69rem;color:var(--resource-soft);line-height:1.4}.resource-actions button{max-width:100%;white-space:normal!important;text-align:center;min-height:32px;font-size:.75rem}
+.resource-ready-label{font-size:.74rem;color:#7fd9b9;font-weight:650}
+.resource-job-box{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:10px 0;background:#102e38;border-color:#3e7c80;padding:10px 13px}.resource-job-box>div{flex:1 1 180px;min-width:0}.resource-job-box strong{font-size:.85rem}.resource-job-box p{margin:3px 0;font-size:.75rem;line-height:1.45;overflow-wrap:anywhere}.resource-prog-detail{color:#a9e2d5}
+.resource-job-box progress{flex:1 1 110px;width:150px;height:6px;max-width:100%;min-width:58px}.resource-job-box button{min-height:30px;flex:0 0 auto}.resource-job-failed{border-color:#a15f58}
+.resource-error{font-size:.78rem;color:#ffb3ae!important;margin:6px 0;overflow-wrap:anywhere}.resource-error:empty{display:none}
+.resource-confirm-slot[hidden]{display:none!important}.resource-confirm-inline{margin:8px 0 12px;border:1px solid #518a83;background:#123640}.resource-confirm-inline h2{font-size:.94rem;margin:0 0 6px}.resource-confirm-inline p{font-size:.80rem;line-height:1.5;margin:4px 0;color:#b9d9d8}.resource-confirm-inline .resource-actions{justify-content:flex-end;margin-top:12px}
+/* Footer: no persistent placeholder when idle; status opens the Resource panel.
+   Percentages are shown only for a measured scope, never for a whole install. */
+#patyResourceProgress[hidden]{display:none!important}#patyResourceProgress{display:flex;align-items:center;justify-content:center;flex:1 1 auto;min-width:0;max-width:100%;padding:0 7px}
+#patyResourceProgress .resource-footer-button{display:flex;align-items:center;justify-content:center;gap:7px;min-width:0;max-width:100%;padding:2px 6px;border:0;border-radius:4px;background:transparent;color:#a9d6d3;font:inherit;font-size:10px;line-height:1.35;cursor:pointer;white-space:nowrap}
+#patyResourceProgress .resource-footer-button:hover,#patyResourceProgress .resource-footer-button:focus-visible{color:#e3fff7;background:#163640;outline:1px solid #438680}
+#patyResourceProgress .resource-footer-button.is-failed{color:#f3b0a9}
+#patyResourceProgress .resource-footer-text{display:block;min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#patyResourceProgress .resource-footer-pct{color:#83e4cd;font-weight:650}
+#patyResourceProgress progress{display:block;width:clamp(35px,9vw,100px);height:4px;flex:0 0 auto;min-width:30px}
+.resource-job-box progress,#patyResourceProgress progress{appearance:none;-webkit-appearance:none;border:0;border-radius:6px;overflow:hidden;background:#24434c;accent-color:#64e1cc}
+.resource-job-box progress::-webkit-progress-bar,#patyResourceProgress progress::-webkit-progress-bar{background:#24434c;border-radius:6px}
+.resource-job-box progress::-webkit-progress-value,#patyResourceProgress progress::-webkit-progress-value{background:#64e1cc;border-radius:6px}
+.resource-job-box progress::-moz-progress-bar,#patyResourceProgress progress::-moz-progress-bar{background:#64e1cc;border-radius:6px}
+.resource-job-box progress:indeterminate,#patyResourceProgress progress:indeterminate{background:linear-gradient(90deg,#24434c 0%,#24434c 32%,#65e0cb 48%,#24434c 64%,#24434c 100%);background-size:250% 100%;animation:resource-busy 1.7s ease-in-out infinite}
+.resource-job-box progress:indeterminate::-webkit-progress-bar,#patyResourceProgress progress:indeterminate::-webkit-progress-bar{background:transparent}
+@keyframes resource-busy{0%{background-position:100% 0}100%{background-position:0 0}}
+@media(prefers-reduced-motion:reduce){.resource-job-box progress:indeterminate,#patyResourceProgress progress:indeterminate{animation:none;background-position:50% 0}}
+@media(max-width:720px){.resource-hardware{grid-template-columns:repeat(2,minmax(0,1fr))}.resource-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:480px){.resource-hardware,.resource-grid{grid-template-columns:1fr}.resource-header{gap:8px}#patyResourceProgress{padding:0 2px}#patyResourceProgress progress{width:35px}.resource-actions button{min-height:32px}}
+#shell[data-companion-mode=focus] .assistant-drawer .resources-page .resource-hardware{grid-template-columns:repeat(3,minmax(0,1fr))}
+@media(max-width:600px){#shell[data-companion-mode=focus] .assistant-drawer .resources-page :is(.resource-hardware,.resource-grid){grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:410px){#shell[data-companion-mode=focus] .assistant-drawer .resources-page :is(.resource-hardware,.resource-grid){grid-template-columns:1fr}}
