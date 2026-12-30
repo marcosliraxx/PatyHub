@@ -7,7 +7,7 @@ from playwright.sync_api import sync_playwright,expect
 here=Path(__file__).resolve().parents[1]; source=here/'storage';php=os.getenv('PHP_BIN','php');cid='c'*32;other='d'*32
 with tempfile.TemporaryDirectory(prefix='paty-mobile-chat-') as td:
  root=Path(td);(root/'public').mkdir();(root/'storage').mkdir();shutil.copytree(here/'public/mobile',root/'public/mobile')
- for name in ['client-history.php','customer-helpers.php','device-update-view.php']:shutil.copy(source/name,root/'storage'/name)
+ for name in ['client-history.php','customer-helpers.php','device-update-view.php','mobile-shell.php']:shutil.copy(source/name,root/'storage'/name)
  shutil.copy(here.parent/'PatyHubPremium/web/brand-default.png',root/'public/brand.png');(root/'public/index.php').write_text("<?php if(isset($_GET['brand'])){header('Content-Type: image/png');readfile(__DIR__.'/brand.png');exit;}http_response_code(404);")
  statefile=root/'state.json';statefile.write_text(json.dumps({'offline':False,'history':True,'messages':30,'posts':[],'allow_update':True}))
  (root/'storage/portal.php').write_text('''<?php

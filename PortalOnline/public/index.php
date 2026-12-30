@@ -6,7 +6,7 @@ require dirname(__DIR__).'/storage/portal.php';
 require dirname(__DIR__).'/storage/account-devices.php';
 require dirname(__DIR__).'/storage/device-auth.php';
 require dirname(__DIR__).'/storage/avatar.php';
-require dirname(__DIR__).'/storage/branding.php';
+require dirname(__DIR__).'/storage/branding.php';require_once dirname(__DIR__).'/storage/mobile-shell.php';
 portal_headers();
 if(isset($_GET['branding']))brand_meta();
 if(isset($_GET['manifest']))brand_manifest();
@@ -23,6 +23,28 @@ if(!in_array($view,$allowed,true))$view='home';
 $error='';$u=null;
 try{
   $u=user();
+  // Only presentation changes: native authorization, API and owner admin stay in their original routes.
+  $nativePending=is_string($_SESSION['native_device_request']??null)&&preg_match('/^[a-f0-9]{32}$/D',$_SESSION['native_device_request']);
+  if(!$nativePending&&($_GET['desktop']??null)==='1')$_SESSION['presentation']='desktop';
+  $mobileUi=!$nativePending&&mobile_request();
+  if(($_SERVER['REQUEST_METHOD']??'')==='POST'&&!$nativePending){
+    $loginAction=$_POST['action']??null;
+    if(in_array($loginAction,['login','register'],true)){
+      $desktopExplicit=($_GET['desktop']??null)==='1'||($_SESSION['presentation']??null)==='desktop';
+      if($mobileUi||$desktopExplicit)header_register_callback(static function()use($mobileUi,$desktopExplicit){foreach(headers_list() as $h)if(strcasecmp($h,'Location: /?view=account')===0){header('Location: '.($desktopExplicit?'/?view=account&desktop=1':'/mobile/?open=1'),true,303);break;}});
+    }
+  }
+  if(($_SERVER['REQUEST_METHOD']??'GET')==='GET'&&$mobileUi){
+    if(!$u&&in_array($view,['login','register'],true)){header('Location: /mobile/'.($view==='register'?'?register=1':''),true,303);exit;}
+    if($u&&($u['role']??null)==='client'&&in_array($view,['account','operation','billing','downloads','devices','profile','support','mobile'],true)){
+      $candidate=filter_var($_GET['device']??'',FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);$target=$candidate?(int)$candidate:0;
+      if($view==='operation'&&($_GET['mode']??null)==='mission')$dest=mobile_route('tasks',$target);
+      elseif($view==='operation'&&$target){$dest=mobile_conversation($target);$chat=$_GET['chat']??'';if(is_string($chat)&&($chat==='new'||preg_match('/^[a-f0-9]{32}$/D',$chat)))$dest.='&chat='.rawurlencode($chat);}
+      elseif(in_array($view,['account','mobile','operation'],true))$dest=mobile_conversation($target);
+      else $dest=mobile_route(in_array($view,['downloads','devices'],true)?'computers':$view,$target);
+      header('Location: '.$dest,true,303);exit;
+    }
+  }
   if(($_SERVER['REQUEST_METHOD']??'')==='POST'){$action=is_string($_POST['action']??null)?$_POST['action']:'';if(in_array($action,['avatar_upload','avatar_remove'],true))avatar_action($action);if(in_array($action,['brand_name','brand_logo','brand_reset'],true))brand_save($action);process($action);}
   if($view==='mobile'){must_user();go($u['role']==='owner'?'admin':'operation');}
   if(in_array($view,['account','billing','downloads','devices','operation','profile','support'],true))$u=must_user();

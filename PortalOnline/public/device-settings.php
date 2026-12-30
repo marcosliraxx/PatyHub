@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
-require dirname(__DIR__).'/storage/portal.php';require dirname(__DIR__).'/storage/account-devices.php';require_once dirname(__DIR__).'/storage/settings-sync.php';require dirname(__DIR__).'/storage/settings-upload.php';portal_headers();
-function settings_http_json(array $data,int $status=200):never{http_response_code($status);header('Content-Type: application/json; charset=utf-8');echo json_encode($data,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR);exit;}
+require dirname(__DIR__).'/storage/portal.php';require dirname(__DIR__).'/storage/account-devices.php';require_once dirname(__DIR__).'/storage/settings-sync.php';require_once dirname(__DIR__).'/storage/mobile-shell.php';require dirname(__DIR__).'/storage/settings-upload.php';portal_headers();
+function settings_http_json(array $data,int $status=200):never{http_response_code($status);header('Content-Type: application/json; charset=utf-8');echo json_encode($data,JSON_UNESCAPED_UNICODE|JSON_INVALID_UTF8_SUBSTITUTE);exit;}
 function settings_page_url(int $id):string{return '/device-settings.php?device='.$id;}
 $method=$_SERVER['REQUEST_METHOD']??'GET';if(!in_array($method,['GET','HEAD','POST'],true)){http_response_code(405);exit;}
 try{

@@ -5,7 +5,7 @@ declare(strict_types=1);
 require dirname(__DIR__,2).'/storage/portal.php';
 require dirname(__DIR__,2).'/storage/account-devices.php';
 require_once dirname(__DIR__,2).'/storage/customer-helpers.php';
-require_once dirname(__DIR__,2).'/storage/device-update-view.php';
+require_once dirname(__DIR__,2).'/storage/device-update-view.php';require_once dirname(__DIR__,2).'/storage/mobile-shell.php';
 portal_headers();
 function mobile_chat_url(int $device,string $chat='',string $request='',?int $before=null):string{
     return '/mobile/chat.php?device='.$device.($chat!==''?'&chat='.rawurlencode($chat):'').($request!==''?'&request='.rawurlencode($request):'').($before!==null?'&before='.$before:'');

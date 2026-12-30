@@ -4,7 +4,7 @@ const form=document.getElementById('chat-form'),text=document.getElementById('me
 let busy=false,polling=false,blocked=false,networkRetry=false,epoch=0,timer=0;const anchor=()=>document.getElementById('chat-scroll');
 const scrollEnd=()=>{const node=anchor();node.scrollTop=node.scrollHeight;};
 const autoSize=()=>{text.style.height='0px';text.style.height=Math.min(110,Math.max(36,text.scrollHeight))+'px';};
-const resize=()=>{const h=window.visualViewport?.height||window.innerHeight;app.style.setProperty('--chat-height',Math.round(h)+'px');};window.visualViewport?.addEventListener('resize',resize);window.addEventListener('resize',resize);resize();autoSize();scrollEnd();
+let initialHeight=window.visualViewport?.height||window.innerHeight;const resize=()=>{const h=window.visualViewport?.height||window.innerHeight;initialHeight=Math.max(initialHeight,h);app.style.setProperty('--chat-height',Math.round(h)+'px');app.classList.toggle('keyboard-open',document.activeElement===text&&initialHeight-h>100);};text.addEventListener('focus',resize);text.addEventListener('blur',resize);window.visualViewport?.addEventListener('resize',resize);window.addEventListener('resize',resize);resize();autoSize();scrollEnd();
 const url=()=>new URL(app.dataset.canonical,location.origin);const notice=s=>{const n=app.querySelector('[data-part="notice"]');if(n)n.textContent=s;};
 function canonicalize(){const u=url();if(u.origin===location.origin&&u.pathname==='/mobile/chat.php'&&u.href!==location.href)history.replaceState(null,'',u.pathname+u.search);}
 if(app.dataset.openUpdates==='1'&&dialog.showModal)dialog.showModal();canonicalize();
