@@ -81,7 +81,10 @@ def _local_messages(profile, history, text, *, voice=False, voice_style="natural
     current_bytes=len(text.encode("utf-8"))
     # Keep short turns fast; expand only when the current input or history needs it.
     prior_bytes=sum(len(m.get("text","").encode("utf-8")) for m in history[-8:] if isinstance(m.get("text"),str))
-    target=min(LOCAL_TOTAL_BYTES,max(3600,len(system.encode("utf-8"))+current_bytes+min(12000,prior_bytes)))
+    # Ordinary dialogue benefits from a warm, compact context. Expand for
+    # substantial questions; preserve full stored history independently.
+    history_budget=3600 if current_bytes<=280 else 8000 if current_bytes<=1600 else 12000
+    target=min(LOCAL_TOTAL_BYTES,max(3600,len(system.encode("utf-8"))+current_bytes+min(history_budget,prior_bytes)))
     budget=target-len(system.encode("utf-8"))-current_bytes
     pairs=[]
     pending=None
@@ -95,7 +98,14 @@ def _local_messages(profile, history, text, *, voice=False, voice_style="natural
     recent=[]
     for user,assistant in reversed(pairs):
         cost=len(user.encode("utf-8"))+len(assistant.encode("utf-8"))
-        if cost>budget:break
+        if cost>budget:
+            # A long preceding answer must not erase all context from a
+            # brief follow-up. Include the recent tail with an explicit marker.
+            ubytes=len(user.encode("utf-8"))
+            if not recent and budget>ubytes+200:
+                tail=assistant.encode("utf-8")[-(budget-ubytes-100):].decode("utf-8","ignore")
+                recent[0:0]=[{"role":"user","content":user},{"role":"assistant","content":"[Trecho final da resposta anterior] "+tail}]
+            break
         budget-=cost
         recent[0:0]=[{"role":"user","content":user},{"role":"assistant","content":assistant}]
     return [{"role":"system","content":system},*recent,{"role":"user","content":text}]

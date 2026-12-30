@@ -197,7 +197,7 @@ function acc_device(array $p): array {
         $history=($pol['history']??false)===true;
         if($history!==!empty($d['allow_history']))q('UPDATE ph_devices SET allow_history=? WHERE id=?',[$history?1:0,$id]);
         if(!$history){if(!empty($d['allow_history']))history_clear($id);}
-        elseif(isset($s['chat_sync']))history_apply($id,$g,$s['chat_sync']);
+        elseif(isset($s['chat_sync'])){try{history_apply($id,$g,$s['chat_sync']);}catch(DomainException){$historyOk=false;}}
         if(is_array($s['jobs']??null))foreach(array_slice($s['jobs'],0,30) as $j){
             if(!is_array($j)||!acc_id($j['request_id']??null))continue;
             q("UPDATE ph_device_jobs SET delivery='accepted',job_status=?,progress=?,result=?,error=? WHERE id=? AND device_id=? AND generation=? AND delivery IN ('sent','accepted','expired')",[acc_str($j['status']??'',60),acc_str($j['progress']??'',1200),acc_str($j['result']??'',12000),acc_str($j['error']??'',2000),$j['request_id'],$id,$g]);
@@ -209,7 +209,7 @@ function acc_device(array $p): array {
         if($j&&($pol[$j['kind']]??false)!==true){q("UPDATE ph_device_jobs SET delivery='rejected',message='Permissão local não disponível.' WHERE id=? AND device_id=?",[$j['id'],$id]);$j=false;}
         if($j&&$j['kind']==='chat'&&$history){$j['chat_id']=(string)(q('SELECT chat_id FROM ph_device_jobs WHERE id=? AND device_id=? AND generation=?',[$j['id'],$id,$g])->fetchColumn()??'');}
         if($j){q("UPDATE ph_device_jobs SET delivery='sent',sent=? WHERE id=? AND device_id=?",[time(),$j['id'],$id]);$j['generation']=$g;}
-        return ['ok'=>true,'licensed'=>true,'command'=>$j?:null,'account'=>$account];
+        return ['ok'=>true,'licensed'=>true,'command'=>$j?:null,'account'=>$account]+(($historyOk??true)?[]:['history_ok'=>false]);
     });
 }
 function acc_reply(array $out,int $status=200): never {http_response_code($status);header('Content-Type: application/json; charset=utf-8');echo json_encode($out,JSON_UNESCAPED_UNICODE|JSON_INVALID_UTF8_SUBSTITUTE);exit;}

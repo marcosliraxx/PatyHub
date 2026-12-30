@@ -71,7 +71,7 @@ class AssistantReadyTest(unittest.TestCase):
      self.assertEqual(post["messages"][0]["role"],"system")
      self.assertNotIn("think",post)
      self.assertEqual(post["options"]["num_ctx"],4096)
-     self.assertEqual(post["options"]["num_predict"],2048)
+     self.assertEqual(post["options"]["num_predict"],768)
      req("/api/chat/prepare",{"id":cid,"text":"Oi","brain":"online"},code=400)
      valid=False;req("/api/chat/instant",{"id":cid,"text":"que horas são?"},code=403)
     finally:s.shutdown();s.server_close();e.shutdown()

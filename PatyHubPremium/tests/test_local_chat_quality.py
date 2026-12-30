@@ -87,7 +87,7 @@ class LocalChatQualityTests(unittest.TestCase):
         self.assertEqual(result["message"]["text"],"Olá! Como posso ajudar?")
         self.assertNotIn("Raciocínio oculto",result["message"]["text"])
         post=self.posts()[-1];self.assertEqual(post["messages"][-1],{"role":"user","content":"oi"})
-        self.assertEqual(post["options"]["num_ctx"],4096);self.assertEqual(post["options"]["num_predict"],2048)
+        self.assertEqual(post["options"]["num_ctx"],4096);self.assertEqual(post["options"]["num_predict"],768)
         self.assertFalse(post["think"]);self.assertTrue(all(auth is None for _,auth,_ in self.calls))
         # Actual user/assistant history roles, not JSON encoded into one message.
         self.send(cid,"Qual o seu nome?")

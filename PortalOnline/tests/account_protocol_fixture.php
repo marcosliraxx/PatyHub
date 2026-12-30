@@ -276,7 +276,7 @@ $old=$h;$old['policy']['history']=false;device($ta,$ga,'poll',['snapshot'=>$old]
 device($ta,$ga,'poll',['snapshot'=>$h]);check(count($db->chats)===1&&count($db->messages)===1&&strlen(array_values($db->messages)[0]['text'])===256000,'history preserves long Unicode and private catalog');
 device($ta,$ga,'poll',['snapshot'=>$h]);check(count($db->messages)===1,'page replay idempotent');
 $hb=$h;$hb['chat_sync']['catalog']=[$c2];$hb['chat_sync']['page']['chat_id']=$cid2;device($tb,$gb,'poll',['snapshot'=>$hb]);check(count($db->chats)===2&&count($db->messages)===2,'device catalogs isolated');
-rejects(fn()=>device($ta,$ga,'poll',['snapshot'=>['policy'=>['history'=>true],'chat_sync'=>['catalog'=>[],'catalog_complete'=>false,'page'=>['chat_id'=>$cid2,'offset'=>0,'messages'=>[$m]]]]]),'foreign chat page denied');
+$before=count($db->messages);$denied=device($ta,$ga,'poll',['snapshot'=>['policy'=>['history'=>true,'chat'=>true],'chat_sync'=>['catalog'=>[],'catalog_complete'=>false,'page'=>['chat_id'=>$cid2,'offset'=>0,'messages'=>[$m]]]]]);check(($denied['history_ok']??null)===false&&count($db->messages)===$before,'foreign chat page denied without dropping the connection');
 $rhist=str_repeat('9',32);$_POST=['device'=>(string)$ida,'request_id'=>$rhist,'kind'=>'chat','objective'=>'Continue conversa','chat_id'=>$cid2];rejects(fn()=>acc_web_action('device_submit',$a),'foreign chat id cannot be submitted');
 $_POST['chat_id']=$cid;try{acc_web_action('device_submit',$a);}catch(Redirected){};$cmd=device($ta,$ga,'poll',['snapshot'=>$h])['command'];check($cmd['chat_id']===$cid&&$cmd['kind']==='chat','existing local chat id delivered with exact authorized target');
 device($ta,$ga,'ack',['ack'=>['id'=>$rhist,'accepted'=>true,'chat_id'=>$cid]]);

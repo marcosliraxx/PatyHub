@@ -24,7 +24,7 @@ try{
     if($access)$devices=q('SELECT id,name,active,revoked,paused,last_seen,allow_chat,client_version FROM ph_devices WHERE user_id=? AND revoked=0 ORDER BY id DESC',[(int)$u['id']])->fetchAll();
     if($access&&($_GET['open']??null)==='1'){
         $ready=array_values(array_filter($devices,static fn($d)=>acc_online($d)&&empty($d['paused'])&&!empty($d['allow_chat'])));
-        if(count($ready)===1){header('Location: /?view=operation&device='.(int)$ready[0]['id'],true,303);exit;}
+        if(count($ready)===1){header('Location: /mobile/chat.php?device='.(int)$ready[0]['id'],true,303);exit;}
     }
 }catch(Throwable){$error=true;http_response_code(503);}
 require __DIR__.'/view.php';

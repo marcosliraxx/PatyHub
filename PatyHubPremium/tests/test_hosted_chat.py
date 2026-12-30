@@ -91,6 +91,15 @@ class HostedChatTests(unittest.TestCase):
             snapshot=self.mobile._snapshot(rec)
             self.assertEqual(snapshot["jobs"][0]["result"],"Oi, tudo bem!")
             self.assertEqual(snapshot["jobs"][0]["status"],"completed")
+    def test_running_reply_exposes_preview_without_claiming_completion(self):
+        rec=self.authorize()
+        with patch.object(self.engine.chat,"prepare",return_value={"local_only":True,"consent_key":"receipt","providers":[{"id":"local","url":"http://127.0.0.1:11434/v1","model":"qwen3.5:2b","adapter":"openai"}]}),patch.object(self.engine.chat,"send",return_value="localjob"),patch.object(self.engine.chat,"status",return_value={"status":"running","partial":"Primeira frase."}):
+            self.assertTrue(self.mobile._process(rec,self.command(text="Olá!"))["accepted"])
+            snap=self.mobile._snapshot(rec)
+            self.assertEqual(snap["jobs"][0]["status"],"running")
+            self.assertEqual(snap["jobs"][0]["result"],"Primeira frase.")
+            self.assertEqual(rec["remote_chats"]["a"*32]["result"],"")
+            self.assertEqual(self.mobile._poll_interval(),1.0)
     def test_guard_no_online_fallback(self):
         rec=self.authorize()
         with patch.object(self.engine.chat,"prepare",return_value={"local_only":False}),patch.object(self.engine.chat,"send") as send:

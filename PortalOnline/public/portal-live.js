@@ -29,6 +29,19 @@
   function nextPanel(next, name) { return next.querySelector('[data-live-panel="' + name + '"]'); }
   function currentPanel(name) { return document.querySelector('[data-live-panel="' + name + '"]'); }
   function updatePanel(next, name) { replacePanel(currentPanel(name), nextPanel(next,name)); }
+  // Without ?chat= the server opens the most recently updated conversation, so
+  // a message written on the computer would switch the chat under the reader.
+  function pinConversation() {
+    const timeline = currentPanel("history");
+    if (timeline?.dataset.historyEnabled !== "1") return;
+    const url = new URL(location.href);
+    if (url.searchParams.has("chat") || url.searchParams.has("request")) return;
+    const id = timeline.dataset.activeChat || (currentPanel("composer")?.dataset.dirty === "1" ? "new" : "");
+    if (!id) return;
+    url.searchParams.set("chat", id);
+    window.history.replaceState(window.history.state, "", url.pathname + url.search + url.hash);
+  }
+  pinConversation();
   async function refresh() {
     if (busy || stale || document.hidden) return;
     busy = true;
@@ -84,6 +97,7 @@
         }
         replacePanel(panel,replacement);
       }
+      pinConversation();
       document.dispatchEvent(new window.Event("portal:live-updated"));
       setStatus(unavailableDraft ? "Acesso indisponível ou modo não autorizado. Teu rascunho foi mantido." : "Atualizado às " + new Date().toLocaleTimeString("pt-BR",{timeZone:"America/Belem"}));
     } catch {

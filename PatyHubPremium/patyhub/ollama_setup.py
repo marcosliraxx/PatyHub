@@ -26,7 +26,7 @@ LOCAL_CONTEXT = 2048
 LOCAL_MAX_REPLY = 2048
 LOCAL_MAX_TEXT = 64000
 LOCAL_MAX_CONTEXT_BYTES = 32000
-LOCAL_KEEP_ALIVE = "90s"
+LOCAL_KEEP_ALIVE = "5m"
 LOCAL_SETTINGS_KIND = "assistant_local_model"
 LOCAL_SETTINGS_ID = "chat-choice"
 
@@ -204,9 +204,12 @@ def _native_chat_segment(model, messages, cancel, deadline, *, test=False, gate=
     total=sum(len(m["content"].encode("utf-8")) for m in messages)
     # Small turns retain a small context cache; larger prompts expand the
     # context. Text generation may stop naturally before the output ceiling.
-    ctx=2048 if test else (4096 if total<=4000 else 8192 if total<=12000 else 16384 if total<=24000 else 32768)
-    tokens=24 if test else LOCAL_MAX_REPLY
-    body={"model":model,"messages":messages,"stream":True,"keep_alive":"3m" if voice else LOCAL_KEEP_ALIVE,
+    ctx=2048 if test else (4096 if total<=5200 else 8192 if total<=12000 else 16384 if total<=24000 else 32768)
+    # Use enough tokens to finish ordinary turns; native_chat automatically
+    # continues a length-limited segment rather than discarding the answer.
+    special=bool(re.search(r"(?i)\b(?:detalhe|detalhad[oa]|complet[oa]|explique|passo a passo|relat[oó]rio|documento|projeto|continue)\b",messages[-1]["content"]))
+    tokens=24 if test else (LOCAL_MAX_REPLY if special or size>1500 else 1024 if size>280 else 768)
+    body={"model":model,"messages":messages,"stream":True,"keep_alive":LOCAL_KEEP_ALIVE,
           "options":{"num_ctx":ctx,"num_predict":tokens,"temperature":0.2,"top_p":0.85,"repeat_penalty":1.1}}
     if model==PREFERRED_MODEL:
         # Only the exact known thinking-capable model receives this field.

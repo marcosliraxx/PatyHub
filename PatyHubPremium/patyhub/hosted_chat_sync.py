@@ -10,6 +10,7 @@ import re
 
 UID=re.compile(r"[a-f0-9]{32}\Z")
 CATALOG_LIMIT=200
+DELETED_LIMIT=200
 PAGE_LIMIT=60
 PAGE_BYTES=450_000
 
@@ -50,7 +51,8 @@ class ChatMirror:
         docs.sort(key=lambda x:str(x.get("updated_at") or ""),reverse=True)
         by_id={c["id"]:c for c in docs}
         all_ids=set(by_id)
-        deleted=sorted(self.seen-all_ids)
+        gone=sorted(self.seen-all_ids)
+        deleted=gone[:DELETED_LIMIT]
         entries=[];msg_map={}
         for c in docs:
             msgs=_messages(c);msg_map[c["id"]]=msgs
@@ -92,7 +94,7 @@ class ChatMirror:
             ack_positions=(cid,set(range(offset,end)))
             if not any(row["id"]==cid for row in catalog):
                 catalog=[*catalog,next(row for row in entries if row["id"]==cid)]
-        self.pending=(generation,all_ids,ack_positions,
+        self.pending=(generation,all_ids|set(gone[DELETED_LIMIT:]),ack_positions,
                       (start+max(1,CATALOG_LIMIT-1)) if not complete else 0)
         result={"catalog":catalog,"catalog_complete":complete,"deleted":deleted}
         if page:result["page"]=page

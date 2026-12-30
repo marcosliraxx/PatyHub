@@ -1,3 +1,10 @@
+PATYHUB 4.0.16
+- Contexto adaptativo para turnos comuns e inferência local mantida quente por até cinco minutos, sem limitar silenciosamente respostas longas.
+- Histórico em lotes com confirmação explícita de aceitação; exclusões em lotes e manutenção do vínculo mesmo se um lote for recusado.
+- Polling remoto mais ágil, especialmente durante a resposta; prévia de texto da IA local durante a geração, sem confundir trecho parcial com resposta final.
+- Chat mobile dedicado no portal: balões, emojis, histórico, seleção de conversa e composição fixa. Sincronização e autorizações preservadas.
+- Velocidade da geração depende do modelo e do hardware; não é alterado automaticamente o provedor escolhido.
+
 PATYHUB 4.0.15
 - Sincronização opcional de conversas locais e portal por conta/computador, com histórico textual, continuação e exclusão sincronizada.
 - Conversa local com contexto ampliado e respostas de até 2.048 tokens por trecho; continuação automática quando o modelo atinge o teto, preservando respostas parciais em caso de limite físico, cancelamento ou falha.

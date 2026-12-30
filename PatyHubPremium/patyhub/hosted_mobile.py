@@ -21,7 +21,7 @@ NATIVE_TOKEN = DEFAULT_ORIGIN + "/index.php?device_token=1"
 NATIVE_VERIFICATION = DEFAULT_ORIGIN + "/?view=native_authorize&request="
 NATIVE_CLIENT = "patyhub-windows"
 NATIVE_GRANT = "urn:ietf:params:oauth:grant-type:device_code"
-NATIVE_UA = "PatyHubPremium/4.0.15 (native device authorization)"
+NATIVE_UA = "PatyHubPremium/4.0.16 (native device authorization)"
 
 
 def account_mode(rec):
@@ -621,10 +621,13 @@ class HostedMobile:
         records=rec.get("remote_chats",{});result=[];changed=False
         for rid,entry in list(records.items())[-30:]:
             if not isinstance(entry,dict) or not RID.fullmatch(rid):continue
+            preview=""
             if entry.get("status")=="running" and entry.get("job_id"):
                 try:
                     status=self.engine.chat.status(entry["chat_id"],entry["job_id"])
-                    if status["status"]!="running":
+                    if status["status"]=="running":
+                        if isinstance(status.get("partial"),str):preview=status["partial"][:3000]
+                    else:
                         text=(status.get("message") or {}).get("text","")
                         entry.update(status="completed" if status["status"]=="success" else status["status"],
                                      result=str(text)[:3000],error=str(status.get("error") or "")[:500],job_id="")
@@ -635,8 +638,8 @@ class HostedMobile:
                 # Durable receipt reserved before dispatch; never replay after a crash.
                 entry.update(status="interrupted",error="Envio interrompido. Envie novamente se necessário.");changed=True
             result.append({"request_id":rid,"kind":"chat","chat_id":entry.get("chat_id",""),"status":entry.get("status","failed"),
-                           "progress":"Respondendo na IA local…" if entry.get("status")=="running" else "",
-                           "result":str(entry.get("result",""))[:3000],"error":str(entry.get("error",""))[:500]})
+                           "progress":("Respondendo na IA local…" if preview else "Preparando a resposta na IA local…") if entry.get("status")=="running" else "",
+                           "result":preview if entry.get("status")=="running" else str(entry.get("result",""))[:3000],"error":str(entry.get("error",""))[:500]})
         if changed:self._write(rec)
         return result
 
@@ -681,8 +684,10 @@ class HostedMobile:
                 entry.update(status="running",job_id=jid)
             self._write(rec)
             return {"id":rid,"accepted":True,"message":"Conversa registrada na Central.","chat_id":cid}
-        except Exception:
-            entry.update(status="failed",error="A IA local não respondeu. Confira a Central neste computador.")
+        except Exception as exc:
+            from .chat import ChatError
+            reason=str(exc)[:500] if isinstance(exc,ChatError) else "A IA local não respondeu. Confira a Central neste computador."
+            entry.update(status="failed",error=reason)
             self._write(rec)
             return {"id":rid,"accepted":True,"message":"Conversa registrada; a IA local não está pronta.","chat_id":entry.get("chat_id","")}
 
@@ -764,7 +769,7 @@ class HostedMobile:
                 if not current.get("enabled") or current.get("generation")!=rec["generation"] or self.stop.is_set():return
                 self._account_from_response(rec,answer)
                 self.connected=True;self.last=time.monotonic();self.message="Computador conectado à Conta PatyHub." if account_mode(rec) else "Servidor próprio conectado."
-                if answer.get("ok") is True and self._history_allowed(rec):self.chat_mirror.ack(rec["generation"])
+                if answer.get("ok") is True and answer.get("history_ok") is not False and self._history_allowed(rec):self.chat_mirror.ack(rec["generation"])
                 command=answer.get("command")
                 if self._required() and not self.access_verified():return
                 if command:
@@ -775,9 +780,20 @@ class HostedMobile:
             except Exception:
                 self.connected=False;self.identity_confirmed=False;self.licensed=False;self.message="Conta PatyHub indisponível. Confira a conta e a fila local antes de reenviar tarefas." if account_mode(rec) else "Servidor próprio indisponível. Confira a fila local antes de reenviar tarefas."
 
+    def _poll_interval(self):
+        # Only shorten polling when the authenticated relay is explicitly
+        # allowed to handle conversations. Offline/server failures back off.
+        with self.lock:
+            rec=self._record()
+            if self.connected and self._chat_allowed(rec):
+                active=any(isinstance(e,dict) and e.get("status") in {"starting","running"}
+                           for e in rec.get("remote_chats",{}).values())
+                return 1.0 if active else 2.0
+            return 3.0
+
     def _loop(self):
         while not self.stop.is_set():
-            self.tick();self.wake.wait(3);self.wake.clear()
+            self.tick();self.wake.wait(self._poll_interval());self.wake.clear()
 
     def close(self):
         self.stop.set();self.wake.set()
