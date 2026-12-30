@@ -1,3 +1,5 @@
+3.2.1 — Painel móvel com servidor próprio HTTPS no cPanel, ativação local, pareamento revogável e tarefas autorizadas na fila. Tailscale permanece opcional. Instalação do servidor separada; exige teste real no iPhone e Windows.
+
 PATYHUB PREMIUM 3.2.0 — Reconhecimento visual do Google
 - O teste Windows confirmou a aba normal, mas não reconheceu o campo antigo. Agora a busca considera caixas de edição e de combinação, ValuePattern/TextPattern e nomes atuais, isolando falhas de leitura por controle.
 - A identificação da aba depende do endereço com marcador exato, não do idioma do nome do controle. Se a busca da página não puder ser identificada, usa o campo de endereço/pesquisa somente com documento Google ativo confirmado e foco preservado.

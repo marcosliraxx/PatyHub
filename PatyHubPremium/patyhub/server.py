@@ -142,6 +142,9 @@ class Handler(BaseHTTPRequestHandler):
             if path=="/api/v3":
                 from .workbench import summary
                 self._json(200,summary(self.server.engine));return
+            if path=="/api/hosted-mobile/settings":
+                hosted=getattr(self.server.engine,"hosted_mobile",None)
+                self._json(200,{"ok":True,**(hosted.settings() if hosted else {"enabled":False,"available":False})});return
             if path=="/api/remote/settings":
                 remote=getattr(self.server.engine,"remote_dashboard",None)
                 self._json(200,remote.settings() if remote else {"enabled":False,"available":False});return
@@ -266,6 +269,10 @@ class Handler(BaseHTTPRequestHandler):
             elif path=="/api/v3":
                 from .workbench import handle
                 value.update(handle(e,d))
+            elif path=="/api/hosted-mobile/settings":
+                hosted=getattr(e,"hosted_mobile",None)
+                if not hosted:raise EngineError("Acesso próprio indisponível.")
+                value.update(hosted.configure(d))
             elif path=="/api/remote/settings":
                 remote=getattr(e,"remote_dashboard",None)
                 if not remote:raise EngineError("O painel móvel não está disponível.")

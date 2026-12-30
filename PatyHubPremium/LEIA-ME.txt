@@ -62,7 +62,7 @@ Requisito                    | Situação e evidência
  gate e pareamento. Não retransmite desktop/terminal inteiro, não transfere
  mouse/teclado do usuário, nem assegura latência de 400 ms. Não digite senha
  na janela do operador; a pausa cobre somente o fluxo implementado.
- Acesso móvel: Tailscale nos dois dispositivos, HTTPS habilitado, pareamento
+ Acesso móvel: servidor próprio HTTPS configurado no computador, ou Tailscale nos dois dispositivos, HTTPS habilitado, pareamento
  e PC ligado. Verificar a rede real com a permissão do proprietário.
 
 ETAPA 2 — INTELIGÊNCIA PARALELA, 24/7, MEMÓRIA E ESTÚDIO

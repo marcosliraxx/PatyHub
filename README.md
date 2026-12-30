@@ -1,4 +1,4 @@
-# PatyHub Premium 3.2.0 — Central unificada
+# PatyHub Premium 3.2.1 — Central unificada
 
 Projeto Windows em homologação, derivado da versão 3.0 do Codex. Este canal público preserva o canal anterior ArcMod.
 
@@ -10,7 +10,7 @@ Conversas, missões, agentes, provedores, memória, metas, monitoramento, pesqui
 - Extraia o ZIP inteiro e execute somente INSTALAR.vbs. O instalador reutiliza Python e dependências, mantém backup dos dados locais e prepara Ollama por padrão (conforme solicitado pelo proprietário).
 - Feche a Central anterior antes da instalação. O computador permanece com a mesma conta Windows para acesso às credenciais protegidas.
 - Para futuras atualizações, basta clicar no botão Atualizar do cabeçalho. O código é público, não é necessário token. O canal desta edição é homologacao-3.
-- Acompanhamento móvel privado exige Tailscale nos dois aparelhos, HTTPS habilitado e código de pareamento. A Central precisa ficar em execução.
+- Acompanhamento móvel: servidor próprio HTTPS no cPanel, pareamento local de uso único e fila com permissões existentes. Tailscale continua disponível como opção. A Central precisa ficar em execução.
 - As funcionalidades locais e a arquitetura corporativa planejada estão detalhadas em PatyHubPremium/COMPARATIVO_PROJETO.txt e PatyHubPremium/LEIA-ME.txt. Integrações que exigem infraestrutura ou credenciais não são ativadas automaticamente.
 
 ## Validação

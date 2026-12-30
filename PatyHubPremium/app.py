@@ -17,7 +17,7 @@ import urllib.request
 import webbrowser
 
 ROOT=Path(__file__).resolve().parent
-VERSION="3.2.0"
+VERSION="3.2.1"
 DEFAULT_PORT=8766
 def log(code, exc=None):
     # Deliberately no exception message, paths, URLs, API keys, prompts or tracebacks.
@@ -190,7 +190,7 @@ def main():
     if args.stop:return stop_existing(directory,InstanceLock,StoreError)
     if os.name=="nt":
         os.environ.setdefault("PLAYWRIGHT_BROWSERS_PATH",str(default_dir()/"browsers"))
-    temp=None; lock=None; server=None; engine=None; thread=None; remote=None; phase="DADOS";nonce=None
+    temp=None; lock=None; server=None; engine=None; thread=None; remote=None; hosted=None; phase="DADOS";nonce=None
     try:
         if args.check and not args.data_dir:
             temp=tempfile.TemporaryDirectory(prefix="PatyHub Check ")
@@ -237,6 +237,9 @@ def main():
             from patyhub.remote_dashboard import RemoteDashboard
             remote=RemoteDashboard(engine,ROOT/"web")
             engine.remote_dashboard=remote
+            from patyhub.hosted_mobile import HostedMobile
+            hosted=HostedMobile(engine)
+            engine.hosted_mobile=hosted
         thread=threading.Thread(target=server.serve_forever,daemon=True)
         thread.start()
         phase="RESPOSTA_LOCAL"
@@ -317,6 +320,7 @@ def main():
                 server.shutdown()
                 thread.join(timeout=2)
             server.server_close()
+        if hosted:hosted.close()
         if remote:remote.close()
         if engine:
             if hasattr(engine,"goals"):

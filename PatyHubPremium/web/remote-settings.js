@@ -2,14 +2,53 @@
 (() => {
   const id="patyRemoteSettingsButton";
   window.PatyRemoteSettings={
-    open:openRemote,
+    open:openHosted,
     panel:()=>'<div class="panel panel-gap"><h2>Acesso pelo celular</h2><p class="small muted">Acompanhe missões, resultados e envie novas tarefas por uma conexão privada, mesmo fora de casa. Controle revogável, sem expor a Central na Internet.</p><br><button class="secondary" type="button" id="'+id+'">Configurar painel móvel</button></div>'
   };
   document.addEventListener("click",e=>{
     if(e.target.closest("#"+id)){
-      e.preventDefault();openRemote();
+      e.preventDefault();openHosted();
     }
   });
+  async function openHosted(){
+    modalOpen("Acesso pelo celular",
+      '<div class="fieldgrid single"><p>Use teu próprio servidor HTTPS para enviar tarefas e acompanhar resultados de qualquer lugar. O computador precisa estar ligado e com a Central aberta.</p>'+
+      '<label for="patyHostedOrigin">Servidor próprio</label><input id="patyHostedOrigin" type="url" value="https://patyhub.digital.log.br" autocomplete="off">'+
+      '<label for="patyHostedSetup">Chave privada de instalação (somente na primeira conexão)</label><input id="patyHostedSetup" type="password" autocomplete="off">'+
+      '<div id="patyHostedBody" role="status">Conferindo configuração...</div>'+
+      '<p class="small muted">O servidor recebe as tarefas enviadas pelo celular e seus resultados. As permissões locais continuam valendo. Não envia a tela, senhas, conversas anteriores ou arquivos pessoais.</p>'+
+      '<button type="button" class="secondary" id="patyLegacyMobile">Outra opção: conexão Tailscale</button></div>',null,"","SERVIDOR PRÓPRIO");
+    const target=document.getElementById("patyHostedBody"), origin=document.getElementById("patyHostedOrigin"), key=document.getElementById("patyHostedSetup");
+    if(!target)return;
+    document.getElementById("patyLegacyMobile").onclick=()=>openRemote();
+    let busy=false;
+    function render(d){
+      if(!target.isConnected)return;target.replaceChildren();
+      const el=(tag,text,cls)=>{const n=document.createElement(tag);if(text)n.textContent=text;if(cls)n.className=cls;return n};
+      target.append(el("p",d.message||"Não configurado",d.connected?"small muted":"small"));
+      if(d.origin)origin.value=d.origin;
+      if(d.enabled){const link=el("a","Abrir painel móvel no servidor","small");link.href=d.origin;link.target="_blank";link.rel="noreferrer noopener";target.append(link)}
+      if(d.pairing_code){target.append(el("p","Código para digitar no celular (10 minutos; uso único):","small"));const c=el("input");c.value=d.pairing_code;c.readOnly=true;c.setAttribute("aria-label","Código de pareamento");target.append(c)}
+      const group=el("div",null,"buttonset");target.append(group);
+      const add=(label,action,confirmation,cls="secondary")=>{
+        const b=el("button",label,cls+" compact");b.type="button";group.append(b);
+        const run=async()=>{
+          if(busy)return;busy=true;b.disabled=true;
+          try{const payload={action};if(action==="enable"){payload.origin=origin.value;payload.setup_key=key.value;payload.confirmed=true}
+            const state=await timedPost("/api/hosted-mobile/settings",payload,30000);key.value="";render(state)}
+          catch(err){target.append(el("div",err.message,"form-error"));b.disabled=false}
+          finally{busy=false}
+        };
+        b.onclick=()=>{if(!confirmation){run();return}target.querySelector(".remote-confirm")?.remove();
+          const box=el("div",null,"remote-confirm");box.append(el("p",confirmation,"small"));
+          const yes=el("button","Confirmar","primary compact"),no=el("button","Voltar","secondary compact");yes.type=no.type="button";
+          yes.onclick=()=>{box.remove();run()};no.onclick=()=>box.remove();box.append(yes,no);target.append(box)};
+      };
+      add("Conferir","refresh");if(!d.enabled)add("Conectar servidor","enable","Autorizar o envio de tarefas e resultados ao servidor HTTPS indicado, sujeito às permissões locais?","primary");
+      else{add("Gerar código","pair",null,"primary");add("Revogar celular","revoke","Encerrar a sessão e descartar tarefas ainda não entregues?");add("Desativar","disable","Desativar agora o acesso pelo servidor próprio?","dangerbutton")}
+    }
+    try{render(await api("/api/hosted-mobile/settings"))}catch(err){target.textContent=err.message}
+  }
   async function openRemote(){
     modalOpen("Acesso pelo celular",
       '<div class="fieldgrid single"><p>O painel usa Tailscale Serve privado com HTTPS. Instale o Tailscale no computador e no celular e entre nos dois com a mesma conta. Depois, configure e pareie uma vez.</p>'+
