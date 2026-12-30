@@ -2,7 +2,7 @@
  * Media tracks stop before review; no image leaves the browser until approved. */
 (() => {
   "use strict";
-  let dialog, canvas, preview, banner, routeSelect, routeInfo, question, approved, cloudApproved, cloudRow, reviewSteps, routeMissing, captureSection;
+  let dialog, canvas, preview, banner, routeSelect, routeInfo, question, approved, cloudApproved, cloudRow, reviewSteps, routeMissing, captureSection, reviewApproval, routeCard, refreshRoutes;
   let captureBtn, analyzeBtn, cancelBtn, result, captureLabel;
   let routes=[],routesReady=false,limits={max_bytes:1000000,max_edge:1600,max_pixels:2000000};
   let selectedImage=false, stream=null, capturing=false, running=false, nonce=null, generation=0, controller=null;
@@ -19,25 +19,26 @@
     selectedImage=false;dragStart=null;resetApproval();result.replaceChildren();result.hidden=true;
   }
   function route(){return routes.find(p=>p.id===routeSelect.value);}
+  function compatible(p){return !!p&&(!p.local||p.capability==="verified_vision")}
   function resetApproval(){approved.checked=false;cloudApproved.checked=false;sync();}
   function sync(){
-    const p=route();cloudRow.hidden=!p||p.local;
+    const p=route();cloudRow.hidden=!p||p.local;reviewApproval.hidden=!p||p.local;
+    routeCard.hidden=routesReady&&routes.length===1&&compatible(p)&&p.local;refreshRoutes.hidden=routesReady&&compatible(p);
     const locked=running||capturing;
     routeSelect.disabled=locked;question.disabled=locked;approved.disabled=locked||!selectedImage;
     cloudApproved.disabled=locked||!selectedImage;
-    captureBtn.disabled=locked||!routesReady||!p||!navigator.mediaDevices?.getDisplayMedia;
-    captureSection.hidden=!routesReady||!p;routeMissing.hidden=!routesReady||Boolean(p);reviewSteps.hidden=!selectedImage;
-    analyzeBtn.disabled=locked||!selectedImage||!p||!question.value.trim()||!approved.checked||(!p.local&&!cloudApproved.checked);
+    captureBtn.disabled=locked||!routesReady||!compatible(p)||!navigator.mediaDevices?.getDisplayMedia;
+    captureSection.hidden=!routesReady||!compatible(p);routeMissing.hidden=!routesReady||compatible(p);reviewSteps.hidden=!selectedImage;
+    analyzeBtn.disabled=locked||!selectedImage||!compatible(p)||!question.value.trim()||(!p.local&&(!approved.checked||!cloudApproved.checked));
     cancelBtn.disabled=!locked&&!selectedImage;
     window.PatyCompanion?.sync?.();
   }
   function describeRoute(){
     const p=route();routeInfo.replaceChildren();
     if(p){
-      routeInfo.append(el("strong",p.local?"Ollama local · confirmar capacidade do modelo":"Destino não verificado como local"));
-      routeInfo.append(el("p",p.name+" · "+p.model,"small muted"));
-      routeInfo.append(el("p",p.destination,"vision-destination"));
-      routeInfo.append(el("p",p.local?"Verificaremos se o modelo baixado anuncia visão antes de fornecer a imagem.":"A captura será encaminhada ao destino selecionado. O suporte a imagens não está confirmado e a API pode consumir créditos.","small muted"));
+      routeInfo.append(el("strong",p.local?(compatible(p)?"Ollama local · visão confirmada":"Ollama local · visão não confirmada"):"Destino não verificado como local"));
+      if(!p.local)routeInfo.append(el("p",p.destination,"vision-destination"));
+      routeInfo.append(el("p",p.local?(compatible(p)?"Modelo visual pronto.":p.capability_reason||"Escolha uma IA visual disponível."):"Esta imagem será enviada ao destino indicado, mediante autorização.","small muted"));
     }else routeInfo.append(el("p","Configure um provedor de IA na Central; escolher um modelo de texto não garante visão.","small muted"));
     resetApproval();
   }
@@ -58,7 +59,7 @@
       }
       if(routes.some(p=>p.id===previous))routeSelect.value=previous;
       // There is no default cloud approval, even when a remote route is selected.
-      describeRoute();if(!routes.length)report("Ainda não há um destino de IA configurado para interpretar imagens. Configure um provedor antes.",true);else if(!navigator.mediaDevices?.getDisplayMedia)report("Seleção de tela indisponível neste navegador. Use Edge ou Chrome atualizado.",true);else report("");
+      describeRoute();if(!routes.length)report("Ainda não há um destino de IA configurado para interpretar imagens.",true);else if(!navigator.mediaDevices?.getDisplayMedia)report("Seleção de tela indisponível neste navegador. Use Edge ou Chrome atualizado.",true);else report("");
     }catch(e){if(epoch===generation&&isOpen()){routes=[];routesReady=false;routeSelect.replaceChildren(el("option","Provedores indisponíveis"));describeRoute();report(e.message,true);}}
   }
   function create(){
@@ -92,19 +93,18 @@
     question=el("textarea");question.rows=3;question.maxLength=4000;question.placeholder="O que você vê nesta janela? Resuma apenas os elementos visíveis.";
     question.value="Descreva o que está realmente visível nesta captura.";
     question.addEventListener("input",resetApproval);
-    const review=check("Revisei a captura e autorizo esta análise única.");approved=review.input;
+    const review=check("Revisei a captura e autorizo esta análise única.");approved=review.input;reviewApproval=review.row;
     const external=check("Autorizo enviar esta imagem revisada ao destino indicado, que pode armazená-la e cobrar pela chamada.");cloudApproved=external.input;cloudRow=external.row;
     approved.addEventListener("change",sync);cloudApproved.addEventListener("change",sync);
     analyzeBtn=button("Analisar captura revisada",analyze,"primary");
     cancelBtn=button("Descartar captura",cancelAndWipe,"secondary");
     result=el("section",null,"panel vision-result");result.hidden=true;
-    const config=button("Configurar IA",()=>{stop();if(typeof navigate==="function")navigate("providers");},"primary");
-    routeMissing=put(el("div",null,"neural-tool-card vision-route-missing"),el("p","Configura primeiro uma IA compatível com imagens.","muted"),config);routeMissing.hidden=true;
-    captureSection=put(el("div",null,"neural-tool-card vision-capture"),el("h3","1. Escolhe o que mostrar"),el("p","O seletor do Windows/navegador permite escolher um monitor, uma janela ou aba disponível. A Paty captura somente a opção que tu confirmaste, sem gravar continuamente.","muted"),captureBtn,captureLabel);captureSection.hidden=true;
+    routeMissing=put(el("div",null,"neural-tool-card vision-route-missing"),el("p","Escolha uma IA visual já configurada acima. A biblioteca de imagens é opcional e não transforma um modelo de texto em modelo visual.","muted"));routeMissing.hidden=true;
+    captureSection=put(el("div",null,"neural-tool-card vision-capture"),el("p","Escolha uma tela, janela ou aba. Só uma imagem será capturada.","muted"),captureBtn,captureLabel);captureSection.hidden=true;
     reviewSteps=put(el("div",null,"vision-review-fields"),put(el("label",null,"field"),el("span","Pergunta sobre a imagem"),question),review.row,cloudRow,put(el("div",null,"buttonset vision-actions"),analyzeBtn,cancelBtn));reviewSteps.hidden=true;
-    put(body,put(el("section",null,"neural-tool-card"),el("span","VISÃO · SOMENTE LEITURA","eyebrow"),el("h3","Mostra uma imagem para a Paty"),el("p","Visão interpreta uma única captura. Não controla o computador nem executa tarefas.","muted")),
-      banner,
-      put(el("section",null,"neural-tool-card"),put(el("label",null,"field"),el("span","IA escolhida"),routeSelect),routeInfo,button("Atualizar destinos",loadRoutes,"secondary compact")),routeMissing,captureSection,preview,reviewSteps,result);
+    refreshRoutes=button("Atualizar destinos",loadRoutes,"secondary compact");
+    routeCard=put(el("section",null,"neural-tool-card"),put(el("label",null,"field"),el("span","IA escolhida"),routeSelect),routeInfo,refreshRoutes);
+    put(body,banner,routeCard,routeMissing,captureSection,preview,reviewSteps,result);
     sync();
   }
   function point(event){
@@ -147,7 +147,7 @@
     throw Error("A captura excede o limite de 1 MB. Escolha uma janela menor.");
   }
   async function capture(){
-    if(capturing||running||!isOpen()||!routesReady||!route())return;
+    if(capturing||running||!isOpen()||!routesReady||!compatible(route()))return;
     if(!navigator.mediaDevices?.getDisplayMedia){report("Este navegador não oferece seleção segura de tela/janela. Use Edge ou Chrome atualizado no computador.",true);return;}
     generation++;const epoch=generation;wipe();capturing=true;sync();report("Escolha uma janela, tela ou aba no seletor do navegador. Apenas uma imagem será capturada.");
     let media=null,video=null;
@@ -194,7 +194,7 @@
       const digest=[...hash].map(b=>b.toString(16).padStart(2,"0")).join("");
       // Prepare only receives the digest and question, never screenshot bytes.
       const setup=await api("/api/vision/prepare","POST",{provider_id:p.id,route_token:p.route_token,question:question.value,
-        image_sha256:digest,approve_capture:approved.checked,approve_cloud:!p.local&&cloudApproved.checked});
+        image_sha256:digest,approve_capture:p.local||approved.checked,approve_cloud:!p.local&&cloudApproved.checked});
       privateNonce=setup.nonce;
       if(epoch!==generation||!isOpen()){await api("/api/vision/cancel","POST",{nonce:privateNonce}).catch(()=>{});return;}
       nonce=privateNonce;controller=new AbortController();
@@ -227,7 +227,7 @@
     create();if(!window.PatyOverlay){if(typeof toast==="function")toast("O painel de visão não está disponível nesta versão.",true);return}
     if(!isOpen()){
       generation++;routesReady=false;
-      window.PatyOverlay.open({id:"vision",title:"Modo visão",body:dialog,onClose:()=>{void cancelAndWipe();}});
+      window.PatyOverlay.open({id:"vision",title:"Compartilhar tela",body:dialog,onClose:()=>{void cancelAndWipe();}});
       wipe();question.value="Descreva o que está realmente visível nesta captura.";
     }
     if(!navigator.mediaDevices?.getDisplayMedia)report("Seleção de tela indisponível neste navegador. Use Edge ou Chrome atualizado.",true);

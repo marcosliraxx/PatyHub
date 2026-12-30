@@ -27,11 +27,16 @@ const click=async(sel)=>{const b=document.querySelector(sel);assert(b,sel);b.dis
  await delay();await delay();assert(root.textContent.includes('Fixture CPU'));assert(root.textContent.includes('Voz local'));assert(footer.hidden,'old failed job stays hidden');assert(!calls.some(x=>x[0].endsWith('/start')));
  await click('[data-resource-refresh]');assert(root.textContent.includes('Nenhum download foi iniciado pela verificação.'));assert(toasts.some(t=>t.includes('Verificação concluída')));assert(!calls.some(x=>x[0].endsWith('/start')));
  assert(!root.querySelector('[data-resource-start="vision"]'),'ready has no ambiguous repair/download action');assert(!root.querySelector('[data-resource-start="broken"]'));
- await click('[data-resource-start="faster-whisper"]');assert(!calls.some(x=>x[0].endsWith('/start')));assert(document.querySelector('.resource-confirm-inline'));await click('[data-no]');assert(!document.querySelector('.resource-confirm-inline'));assert(!calls.some(x=>x[0].endsWith('/start')));
- await click('[data-resource-start="faster-whisper"]');await click('[data-yes]');assert(calls.some(x=>x[0].endsWith('/start')&&x[2].approve===true&&x[2].approve_install===false&&x[2].action==='prepare'));assert(root.querySelector('progress'));assert(!footer.hidden);assert(footer.querySelector('progress').getAttribute('value')==='50');assert(footer.textContent.includes('arquivo atual'));
+ assert(root.querySelector('[data-resource-start="faster-whisper"]').textContent.includes("Baixar · ~800 MB"));assert(root.querySelectorAll(".resource-info-button").length===4);assert(root.querySelector("[aria-describedby]").getAttribute("aria-describedby"));
+ await click('[data-resource-start="faster-whisper"]');assert(!document.querySelector(".resource-confirm-inline"));assert(calls.some(x=>x[0].endsWith('/start')&&x[2].approve===true&&x[2].approve_install===false&&x[2].action==='prepare'));assert(root.querySelector('progress'));assert(!footer.hidden);assert(footer.querySelector('progress').getAttribute('value')==='50');assert(footer.textContent.includes('arquivo atual'));
  window.PatyResources.deactivate();root.innerHTML='outro painel';job={...job,phase:'installing',progress:null,progress_scope:null,message:'Instalando'};await tick();await delay();assert(!footer.hidden);assert(!footer.querySelector('progress').hasAttribute('value'));assert(!footer.textContent.includes('%'));assert(!calls.some(x=>x[0].endsWith('/cancel')),'closing does not cancel');
  await click('[data-resource-footer-open]');assert(nav.includes('resources'));window.PatyResources.mount(root,context);await delay();await click('[data-resource-cancel]');assert(calls.some(x=>x[0].endsWith('/cancel')&&x[2].job_id==='j'));assert(root.textContent.includes('Cancelado'));assert(footer.textContent.includes('Cancelado'));
- await click('[data-resource-start="kokoro"]');assert(root.textContent.includes('Não baixa, não apaga'));await click('[data-yes]');assert(calls.some(x=>x[0].endsWith('/start')&&x[2].id==='kokoro'&&x[2].action==='repair'&&x[2].approve_install===false));
+ await click('[data-resource-start="kokoro"]');assert(calls.some(x=>x[0].endsWith('/start')&&x[2].id==='kokoro'&&x[2].action==='repair'&&x[2].approve_install===false));
+ job={...job,status:'success'};await tick();await delay();
+ const ready=await window.PatyResources.download('vision');assert(ready.already_ready);assert(!calls.some(x=>x[0].endsWith('/start')&&x[2].id==='vision'));
+ const direct=await window.PatyResources.download('faster-whisper');assert(direct.id==='j'&&direct.resource_id==='faster-whisper');
+ const row=await window.PatyResources.status('faster-whisper');assert(row.approx_mb===800&&row.job.id==='j'&&row.busy);
+ assert((await window.PatyResources.getProgress()).job.resource_id==='faster-whisper');
  window.PatyResources.deactivate();console.log('OK');
 })().catch(e=>{console.error(e);process.exitCode=1;});
 """

@@ -25,8 +25,8 @@ def payload(job="a"*32):
 class FakeProcess:
     def __init__(self,args,**kw):
         self.args=args;self.kw=kw;self.returncode=0;self.stopped=False
-        self.file=Path(args[-1]);self.audio=self.file.read_bytes()
-    def communicate(self,timeout=None):return b'{"text":"Ola, mundo!"}',None
+        self.file=Path(args[-2]);self.audio=self.file.read_bytes();self.output=Path(args[-1])
+    def communicate(self,timeout=None):self.output.write_text('{"text":"Ola, mundo!"}',encoding="ascii");return b"native diagnostic",None
     def poll(self):return self.returncode
     def terminate(self):self.stopped=True;self.returncode=-1
 
@@ -58,7 +58,7 @@ class VoiceTests(unittest.TestCase):
             self.assertEqual(proc.audio,wav())
             self.assertEqual(proc.args[0],str(root/"python.exe"))
             self.assertIn("-I",proc.args)
-            self.assertEqual(proc.args[-2],str(root/"model"))
+            self.assertEqual(proc.args[-3],str(root/"model"));self.assertFalse(proc.output.exists())
             self.assertEqual(proc.kw["env"]["HF_HUB_OFFLINE"],"1")
             self.assertNotIn("OPENAI_API_KEY",proc.kw["env"])
             self.assertNotIn("HF_TOKEN",proc.kw["env"])
@@ -97,6 +97,6 @@ class VoiceTests(unittest.TestCase):
                 status=local_voice_worker.main()
             self.assertEqual(status,0);self.assertEqual(json.loads(out.getvalue()),{"text":"Olá"})
             self.assertEqual(calls[0][0],str(model));self.assertTrue(calls[0][1]["local_files_only"])
-            self.assertEqual(calls[1][1]["language"],"pt");self.assertTrue(calls[1][1]["vad_filter"])
+            self.assertEqual(calls[1][1]["language"],"pt");self.assertFalse(calls[1][1]["vad_filter"]);self.assertEqual(calls[1][0].dtype.name,"float32")
 
 if __name__=="__main__":unittest.main()

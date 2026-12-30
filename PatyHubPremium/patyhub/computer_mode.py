@@ -28,6 +28,7 @@ from .operator_tools import (
 MAX_SECONDS = 300
 MAX_ACTIONS = 30
 MAX_ROOTS = 16
+MAX_EXCLUSIONS = 64
 MAX_WINDOWS = 30
 MAX_FILES = 80
 MAX_APP_OPENS = 8
@@ -110,6 +111,34 @@ def _existing_folder(value) -> pathlib.Path:
         raise OperatorError("Pasta indisponível.") from None
 
 
+def validate_exclusions(values):
+    """Lexical absolute paths, including folders that do not yet exist."""
+    if not isinstance(values,list) or len(values)>MAX_EXCLUSIONS:
+        raise OperatorError("Informe até 64 pastas excluídas.")
+    result=[]
+    for value in values:
+        if not isinstance(value,str) or not value or len(value)>1024 or "\x00" in value or value.startswith(("\\\\","//")):
+            raise OperatorError("Informe caminhos locais absolutos para excluir.")
+        path=pathlib.Path(value)
+        if not path.is_absolute() or ".." in path.parts or (os.name=="nt" and any(":" in part for part in path.parts[1:])):
+            raise OperatorError("Use caminho absoluto, sem atalhos ou travessia.")
+        normalized=str(path)
+        if os.path.normcase(normalized) not in {os.path.normcase(x) for x in result}:result.append(normalized)
+    return result
+
+
+def excluded_path(scope,path):
+    return any(_inside(raw,path) for raw in scope.get("excluded_roots",[]))
+
+
+def permitted_path(scope,path):
+    # At file gates this is additional to lstat/symlink checks. At folder
+    # gates the exact path is also resolved by _existing_folder.
+    p=pathlib.Path(path)
+    return (p.is_absolute() and ".." not in p.parts and not _path_private(p) and
+            not excluded_path(scope,p) and any(_inside(raw,p) for raw in scope.get("roots",[])))
+
+
 def validate_computer_scope(scope) -> dict:
     if not isinstance(scope, dict) or scope.get("mode") != "computer":
         raise OperatorError("Configure o Modo Computador antes de iniciar.")
@@ -121,12 +150,20 @@ def validate_computer_scope(scope) -> dict:
         raise OperatorError("Selecione até 16 pastas locais.")
     selected = []
     for item in roots:
-        root = str(_existing_folder(item))
+        resolved = _existing_folder(item)
+        # Whole disks and the entire user profile are deliberately not
+        # authorized as a single folder. Use concrete user-work areas.
+        if resolved.parent==resolved or resolved==pathlib.Path.home().resolve():
+            raise OperatorError("Escolha áreas de trabalho concretas, não o disco inteiro ou todo o perfil.")
+        root = str(resolved)
         if root not in selected:
             selected.append(root)
     if not selected and not apps and not browser:
         raise OperatorError("Autorize pelo menos uma ferramenta.")
-    return {"mode": "computer", "roots": selected, "allow_apps": apps, "allow_browser": browser}
+    scope_result={"mode":"computer","roots":selected,"allow_apps":apps,"allow_browser":browser}
+    exclusions=validate_exclusions(scope.get("excluded_roots",[]))
+    if exclusions:scope_result["excluded_roots"]=exclusions
+    return scope_result
 
 
 def _inside(root, child) -> bool:
@@ -138,6 +175,8 @@ def _inside(root, child) -> bool:
 
 def _folder(scope, value) -> pathlib.Path:
     p = _existing_folder(value)
+    if not permitted_path(scope,p):
+        raise OperatorError("Pasta excluída pelas suas Regras ou fora da área aprovada.")
     for raw in scope["roots"]:
         root = _existing_folder(raw)
         if _inside(root, p):
@@ -157,7 +196,7 @@ def _scan_folder(scope, value) -> dict:
                 try:
                     info = entry.stat(follow_symlinks=False)
                     p = folder / entry.name
-                    if _path_private(p) or getattr(info, "st_file_attributes", 0) & (0x400 | 0x2 | 0x4) or stat.S_ISLNK(info.st_mode):
+                    if not permitted_path(scope,p) or getattr(info, "st_file_attributes", 0) & (0x400 | 0x2 | 0x4) or stat.S_ISLNK(info.st_mode):
                         continue
                     if _SECRET.search(entry.name):
                         continue
@@ -519,7 +558,8 @@ class ComputerSession:
         for hwnd in self._desktop.handles():
             self._gate()
             item = self._desktop.identity(hwnd)
-            if not item:
+            if not item or item.get("app")=="explorer":
+                # Explorer paths must be explicitly validated by open_folder.
                 continue
             name = self._apps.get(item["app"],{}).get("name",{"calculator":"Calculadora","notepad":"Bloco de Notas"}.get(item["app"],item["app"]))
             wid = f"w{self._serial}-{len(windows)+1}"
@@ -720,6 +760,8 @@ class ComputerSession:
         return None
 
     def _open_folder(self, value):
+        if not self.scope["allow_apps"]:
+            raise OperatorError("Aplicativos não autorizados nas Regras do Piloto.")
         if self._desktop is None:
             raise OperatorError("Explorador local indisponível.")
         p = _folder(self.scope,value)

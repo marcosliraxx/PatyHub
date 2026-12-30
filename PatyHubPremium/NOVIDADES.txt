@@ -1,3 +1,11 @@
+PATYHUB 4.0.10
+- Recursos com download direto, tamanho estimado e explicação em ícone de informação.
+- Conversa por voz abre diretamente quando os recursos estão prontos, ou mostra apenas o que falta na mesma tela.
+- Correção do instalador de biblioteca de visão e melhorias na verificação de transcrição.
+- Campo de mensagem mais alto e um único microfone para conversar.
+- Compartilhar tela com seleção direta de janela ou monitor.
+- Modo Piloto com autorização persistente e regras de exclusão de áreas e ferramentas compatíveis.
+
 PATYHUB 4.0.9
 - Menu do usuário concentra configurações e ferramentas; links de conta, planos e computadores ficam no portal.
 - Campo único de conversa, sem atalhos repetidos; versão à esquerda e hora à direita no rodapé.

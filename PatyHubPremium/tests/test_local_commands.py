@@ -19,7 +19,8 @@ class LocalCommandTests(unittest.TestCase):
             desk.mkdir()
             cmd = lc.parse_command("crie uma pasta chamada Projetos na área de trabalho")
             scope = {"roots": [str(desk)]}
-            with mock.patch.object(lc.os, "name", "nt"), mock.patch.object(lc, "Path", type(desk)):
+            with mock.patch.object(lc, "os", mock.Mock(wraps=lc.os,name="nt")) as fake_os:
+                fake_os.name="nt"
                 lc.run_command(cmd, scope, threading.Event(), lambda: None)
                 with self.assertRaises(lc.OperatorError):
                     lc.run_command(cmd, scope, threading.Event(), lambda: None)

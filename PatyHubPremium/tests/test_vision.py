@@ -135,7 +135,7 @@ class TestVision(unittest.TestCase):
 
     def test_local_ollama_verified_downloaded_model_only(self):
         pid=self.provider(url="http://localhost:11434/v1",model="fixture-vision",secret="")
-        row=self.route(pid);self.assertTrue(row["local"])
+        row=self.route(pid);self.assertTrue(row["local"]);self.assertEqual(row["capability"],"verified_vision");self.assertEqual(len(self.requests),2);self.requests.clear()
         answer=self.analyze(self.prep(row))
         self.assertTrue(answer["local"])
         self.assertEqual([x[0] for x in self.requests],[
@@ -143,6 +143,7 @@ class TestVision(unittest.TestCase):
         self.assertNotIn("images",json.dumps(self.requests[1][1]))
         self.assertEqual(base64.b64decode(self.requests[2][1]["messages"][-1]["images"][0]),sanitize_png(self.image)[1])
         self.requests.clear();self.ollama_caps=["completion"]
+        mismatch=self.route(pid);self.assertEqual(mismatch["capability"],"incompatible");self.assertIn("capacidade",mismatch["capability_reason"]);self.requests.clear()
         with self.assertRaisesRegex(VisionError,"capacidade de visão"):self.analyze(self.prep(row))
         self.assertEqual(len(self.requests),2)
         self.requests.clear();self.tags={"models":[{"name":"fixture-vision:latest","size":12,"remote_host":"https://remote.example"}]}

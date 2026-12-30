@@ -5,7 +5,7 @@
  */
 (() => {
   const MAX_SECONDS=30,TARGET_RATE=16000,SESSION_MS=10*60*1000,MAX_TURNS=20;
-  let op=null,conversation=null,pendingConsent=null,needsResource=false,notice="",observer=null,preflight=null,preflightEpoch=0;
+  let op=null,conversation=null,pendingConsent=null,needsResource=false,notice="",observer=null,preflight=null,preflightEpoch=0,preflightTimer=null,startRequest=null;
   const el=id=>document.getElementById(id);
   const selected=()=>page==="chat"?chatKey():null;
   const blocked=()=>Boolean(voiceSession||realtimeSession||chatRecognition||chatSpeaking);
@@ -79,7 +79,7 @@
     sync();companionSync();
   }
   function closePreflight(){
-    preflightEpoch++;preflight=null;
+    clearTimeout(preflightTimer);preflightTimer=null;preflightEpoch++;preflight=null;
     if(window.PatyOverlay?.isOpen?.("voice"))window.PatyOverlay.close("voice");
   }
   const make=(tag,txt,cls)=>{const n=document.createElement(tag);if(txt)n.textContent=txt;if(cls)n.className=cls;return n};
@@ -92,33 +92,75 @@
     closePreflight();
     const token=++preflightEpoch,box=make("section",null,"voice-preflight neural-tool-body");box.id="localVoiceConsent";
     pendingConsent=selected();preflight={mode,ready:false,token};
-    const paint=(state,error="")=>{
-      if(token!==preflightEpoch||!window.PatyOverlay?.isOpen?.("voice"))return;
+    const items=mode==="conversation"?[["faster-whisper","Microfone local · Whisper","ready"],["kokoro","Voz neural · Dora","speech_ready"]]:mode==="dictation"?[["faster-whisper","Microfone local · Whisper","ready"]]:[["kokoro","Voz neural · Dora","speech_ready"]];
+    let downloading=null,lastSignature="",lastError="";
+    const live=()=>token===preflightEpoch&&window.PatyOverlay?.isOpen?.("voice");
+    const update=async()=>{
+      if(!live())return;
+      clearTimeout(preflightTimer);
+      try{
+        const state=await api("/api/local-voice/status");
+        if(!live())return;
+        const pending=items.filter(([, ,key])=>state[key]!==true);
+        const rows=await Promise.all(pending.map(async ([id,name])=>[id,name,await window.PatyResources.status(id)]));
+        if(!live())return;
+        paint(state,rows);
+      }catch(e){if(live())paint(null,[],e.message||"Não foi possível verificar os recursos de voz.")}
+      if(live()&&!preflight.ready)preflightTimer=setTimeout(update,2200);
+    };
+    const paint=(state,rows=[],error="")=>{
+      if(!live())return;
+      const signature=JSON.stringify([state?.ready,state?.speech_ready,rows,error,lastError,downloading]);
+      if(signature===lastSignature)return;lastSignature=signature;
       box.replaceChildren();
-      const intro=make("div",null,"neural-tool-card voice-intro");
-      intro.append(make("span","VOZ NEURAL LOCAL","eyebrow"),make("h3",mode==="conversation"?"Conversa com a Paty":mode==="dictation"?"Ditado local":"Voz da Paty"),make("p",mode==="conversation"?"Ouve a tua fala, transcreve neste computador e responde com a voz natural Dora em português.":mode==="dictation"?"Transcreve a tua fala neste computador. Confere o texto antes de enviar.":"Escuta uma amostra da voz Dora, gerada pelo Kokoro neste computador.","muted"));box.append(intro);
       if(!state&&!error){box.append(make("p","Verificando recursos de voz…","neural-tool-status"));return}
-      if(error){box.append(make("p",error,"neural-tool-status warn"));const retry=make("button","Tentar novamente","secondary");retry.type="button";retry.onclick=()=>voicePreflight(mode);box.append(retry);return}
-      const list=make("div",null,"voice-preflight-checks");
-      const items=mode==="conversation"?[["Transcrição offline · Whisper",state.ready],["Voz neural · Dora (Kokoro)",state.speech_ready]]:mode==="dictation"?[["Transcrição offline · Whisper",state.ready]]:[["Voz neural · Dora (Kokoro)",state.speech_ready]];
-      for(const [label,ready] of items){const row=make("div",null,"neural-tool-card voice-check-row");row.append(make("span",label),make("strong",ready?"Pronto":"Precisa preparar",ready?"voice-check-ready":"voice-check-missing"));list.append(row)}box.append(list);
-      const canStart=mode==="conversation"?state.ready===true&&state.speech_ready===true:mode==="dictation"?state.ready===true:state.speech_ready===true;
-      if(!canStart){
+      if(error){preflight.ready=false;box.append(make("p",error,"neural-tool-status warn"));const retry=make("button","Tentar novamente","secondary");retry.type="button";retry.onclick=update;box.append(retry);return}
+      if(rows.length){
         preflight.ready=false;
-        box.append(make("p","Instala uma única vez os recursos que faltam. A Paty só usará o microfone depois que estiver tudo pronto e tu autorizar.","neural-tool-status warn"));
-        const prepare=make("button","Preparar recursos de voz","primary");prepare.id="localVoicePrepare";prepare.type="button";prepare.onclick=prepResources;box.append(prepare);return;
+        box.append(make("p","Baixe apenas os recursos necessários. O microfone permanece desligado.","muted"));
+        for(const [id,name,row] of rows){
+          const card=make("section",null,"neural-tool-card voice-download-card");
+          const header=make("div",null,"voice-download-header");
+          const info=make("span","ⓘ","voice-download-info");info.tabIndex=0;
+          const explanation=row?.description||"Recurso instalado neste computador. Nenhuma gravação é enviada.";
+          info.title=explanation;info.setAttribute("aria-label",explanation);
+          header.append(make("strong",name),info);card.append(header);
+          const j=row?.job,active=["running","pending"].includes(j?.status);
+          if(active){
+            const prog=make("progress");prog.max=100;prog.setAttribute("aria-label","Progresso de "+name);
+            if(typeof j.progress==="number"&&Number.isFinite(j.progress)&&j.progress>=0&&j.progress<=100)prog.value=j.progress;
+            card.append(prog,make("p",j.message||"Preparando…","muted"));
+          }else{
+            if(j?.status==="failed")card.append(make("p",j.error||j.message||"Falha no download.","neural-tool-status warn"));
+            if(j?.status==="cancelled")card.append(make("p","Download cancelado.","muted"));
+            const repair=row?.state==="verification_failed"&&row?.can_repair===true;
+            if((row?.can_install===true&&row?.state!=="verification_failed"&&row?.state!=="needs_attention")||repair){
+              const size=Number.isFinite(row.approx_mb)&&row.approx_mb>0?(row.approx_mb>=1000?(row.approx_mb/1000).toLocaleString("pt-BR",{maximumFractionDigits:1})+" GB":row.approx_mb+" MB"):"tamanho variável";
+              const btn=make("button",repair?"Reparar":("Baixar · ~"+size),"primary");btn.type="button";btn.dataset.resourceId=id;
+              btn.disabled=!!(row.busy||downloading);
+              btn.onclick=async()=>{if(downloading||btn.disabled)return;downloading=id;lastError="";btn.disabled=true;try{await (repair?window.PatyResources.repair(id):window.PatyResources.download(id))}catch(e){lastError=e.message||"Não foi possível preparar o recurso."}finally{downloading=null;if(live())void update()}};
+              card.append(btn);
+              if(row.busy)card.append(make("p","Aguarde a preparação em andamento.","muted"));
+            }else card.append(make("p",row?.state==="needs_attention"?"Há arquivos parciais que requerem revisão; nenhum será apagado automaticamente.":row?.state==="insufficient_resources"?"O computador não tem espaço ou memória suficiente.":row?.state==="unsupported"?"Este computador não é compatível com o recurso.":"Recurso indisponível para preparo neste momento.","neural-tool-status warn"));
+          }
+          box.append(card);
+        }
+        if(lastError)box.append(make("p",lastError,"neural-tool-status warn"));return;
       }
       preflight.ready=true;
+      const intro=make("div",null,"neural-tool-card voice-intro");
+      intro.append(make("span","VOZ NEURAL LOCAL","eyebrow"),make("h3",mode==="conversation"?"Conversa com a Paty":mode==="dictation"?"Ditado local":"Voz da Paty"),make("p",mode==="conversation"?"Ouve a tua fala, transcreve neste computador e responde com a voz natural Dora em português.":mode==="dictation"?"Transcreve a tua fala neste computador. Confere o texto antes de enviar.":"Escuta uma amostra da voz Dora, gerada pelo Kokoro neste computador.","muted"));box.append(intro);
       if(mode==="conversation"){
         box.append(make("p","A gravação fica neste computador. Somente o texto transcrito é enviado às IAs que tu autorizaste. A sessão dura até 10 minutos, e o microfone fica desligado enquanto a Paty responde.","muted voice-privacy"));
         const yes=button("localVoiceConfirm","Iniciar conversa por voz","confirm-talk");yes.className="primary";box.append(yes);
       }else{const yes=make("button",mode==="dictation"?"Gravar agora":"Ouvir amostra","primary");yes.type="button";yes.onclick=()=>{pendingConsent=null;closePreflight();if(mode==="dictation")record();else speakText("Olá! Eu sou a Paty. Estou pronta para conversar com você.")};box.append(yes)}
     };
-    window.PatyOverlay.open({id:"voice",title:mode==="conversation"?"Conversar por voz":mode==="dictation"?"Ditado local":"Voz neural",body:box,onClose:()=>{if(preflight?.token===token){preflight=null;pendingConsent=null;preflightEpoch++}}});paint(null);
-    try{const state=await api("/api/local-voice/status");paint(state)}catch(e){paint(null,e.message||"Não foi possível verificar os recursos de voz.")}
+    window.PatyOverlay.open({id:"voice",title:mode==="conversation"?"Conversar por voz":mode==="dictation"?"Ditado local":"Voz neural",body:box,onClose:()=>{if(preflight?.token===token){clearTimeout(preflightTimer);preflightTimer=null;preflight=null;pendingConsent=null;preflightEpoch++}}});paint(null);
+    await update();
   }
-  function startConversation(){
+  async function startConversation(){
     if(conversation){stopConversation();return}
+    if(startRequest){closePlayback(startRequest);startRequest=null;setStatus("");return}
     if(op){setStatus("Encerre o turno local atual primeiro.");return}
     if(page!=="chat")navigate("chat");
     mount();
@@ -126,13 +168,29 @@
     if(!localVoice()){setStatus("Saída de áudio local indisponível.");return}
     if(typeof window.PatyLocalVoiceTransport?.send!=="function"){setStatus("Conversa local indisponível nesta versão.");return}
     if(chatDraft().trim()){setStatus("Envie ou limpe o texto atual antes de iniciar a conversa local.");return}
-    notice="";sync();void voicePreflight("conversation");
+    notice="";sync();
+    // The visible "Conversar por voz" button is the explicit gesture to
+    // start the microphone. Prepare Web Audio while activation is fresh;
+    // if resources are missing release it and show only pending resources.
+    let playback;try{playback=warmPlayback()}catch(e){setStatus(e.message);return}
+    const request={key:selected(),playback};startRequest=request;setStatus("Verificando voz local…");
+    try{
+      const state=await api("/api/local-voice/status");
+      if(startRequest!==request)return;
+      startRequest=null;
+      if(request.key!==selected()||document.hidden||blocked()||chatDraft().trim()){closePlayback(request);return}
+      if(state.ready===true&&state.speech_ready===true){startReadyConversation(playback);return}
+      closePlayback(request);setStatus("");void voicePreflight("conversation");
+    }catch(e){if(startRequest===request){startRequest=null;closePlayback(request);setStatus(e.message||"Não foi possível verificar a voz local.")}}
   }
   function confirmConversation(){
     if(!pendingConsent||pendingConsent!==selected()||op||conversation||!preflight?.ready||preflight.mode!=="conversation")return;
     if(blocked()||!available()||!localVoice()||chatDraft().trim()){pendingConsent=null;closePreflight();setStatus("Conversa local indisponível. Confira o microfone, a voz e o campo de texto.");return}
     pendingConsent=null;needsResource=false;closePreflight();
     let playback;try{playback=warmPlayback()}catch(e){setStatus(e.message);return}
+    startReadyConversation(playback);
+  }
+  function startReadyConversation(playback){
     const s={playback,key:selected(),deadline:Date.now()+SESSION_MS,turns:0,state:"checking",abort:new AbortController(),job:null};
     conversation=s;
     s.limitTimer=setTimeout(()=>{if(conversation===s)stopConversation("Limite de 10 minutos atingido. Inicie outra conversa quando quiser.")},SESSION_MS);
@@ -155,6 +213,7 @@
     v.stream=null;v.context=null;v.processor=null;v.source=null;v.mute=null;
   }
   function cancel(silent=false){
+    if(startRequest){closePlayback(startRequest);startRequest=null}
     if(conversation){stopConversation();return}
     pendingConsent=null;closePreflight();
     cancelTurn(silent);sync();
@@ -384,7 +443,7 @@
   },true);
   document.addEventListener("visibilitychange",()=>{if(document.hidden)cancel(true);else mount()});
   window.addEventListener("pagehide",()=>cancel(true));
-  window.PatyLocalVoice={mount,sync,record,cancel,speakLast,speakText,preview,startConversation,open:()=>{if(page!=="chat")navigate("chat");mount();return record()},stop:()=>cancel(true),busy:()=>Boolean(op||conversation),state:()=>op?.state==="synthesizing"?"processing":op?.state||conversation?.state||null,makeWav};
+  window.PatyLocalVoice={mount,sync,record,cancel,speakLast,speakText,preview,startConversation,open:()=>{if(page!=="chat")navigate("chat");mount();return record()},stop:()=>cancel(true),busy:()=>Boolean(startRequest||op||conversation),state:()=>op?.state==="synthesizing"?"processing":op?.state||conversation?.state||(startRequest?"checking":null),makeWav};
   const host=el("content");
   if(host&&window.MutationObserver){
     observer=new window.MutationObserver(()=>{

@@ -16,6 +16,18 @@ MAX_STEPS=12
 MAX_SECONDS=180
 TERMINAL={"success","partial","failed","cancelled","timeout","interrompida"}
 
+def local_computer_task(objective):
+    """Same narrow parsers and precedence as the executor; no model fallback."""
+    from .spreadsheets import parse_spreadsheet
+    from .documents import parse_document
+    from .local_search import parse_search_task
+    from .local_calculator import parse_calculator_task
+    from .local_commands import parse_command
+    if parse_spreadsheet(objective):return True
+    if parse_document(objective):return False
+    return any(f(objective) is not None for f in (parse_search_task,parse_calculator_task,parse_command))
+
+
 class OperatorService:
     def __init__(self,engine,session_factory=None):
         self.engine=engine;self.store=engine.store
@@ -50,18 +62,20 @@ class OperatorService:
             scope=self._scope(data.get("scope"))
             if self.engine.closing or self.closed:raise ChatError("A Central está encerrando.")
             cid=data.get("chat_id");self.store.get("chat",cid)
-            ready=self.engine._ready_auto_providers()
-            if not ready:raise ChatError("Conecte e teste um provedor de IA.")
+            computer=scope.get("mode")=="computer"
+            local_only=computer and local_computer_task(objective)
+            ready=[] if local_only else self.engine._ready_auto_providers()
+            if not ready and not local_only:raise ChatError("Este pedido precisa de uma IA autorizada. Conecte e teste um provedor.")
             pairs=[self.engine._provider_snapshot(p["id"]) for p in ready]
             r=self.store.create("operator",{"chat_id":cid,"objective":objective,"scope":scope,"status":"prepared","events":[],"result":"","error":""})
             key=self._key(r,pairs)
             t=time.monotonic();self.prepared={k:v for k,v in self.prepared.items() if v["expires"]>t}
             if len(self.prepared)>=128:self.prepared.pop(next(iter(self.prepared)))
-            computer=scope.get("mode")=="computer"
             decorated=self.engine.consent.decorate(ready) if computer else ready
-            standing=computer and self.engine.computer_consent.allowed(scope,decorated)
-            self.prepared[r["id"]]={"key":key,"ids":[p["id"] for p in ready],"expires":t+600,"computer_revision":self.engine.computer_consent.record().get("revision") if computer else None}
-            return {"id":r["id"],"providers":decorated,"consent_key":key,"scope":scope,"objective":objective,"standing_approval":standing}
+            standing=computer and (self.engine.computer_consent.allowed_local(scope) if local_only else self.engine.computer_consent.allowed(scope,decorated))
+            self.prepared[r["id"]]={"key":key,"ids":[p["id"] for p in ready],"expires":t+600,"local_only":local_only,
+                "computer_revision":self.engine.computer_consent.record().get("revision") if computer else None}
+            return {"id":r["id"],"providers":decorated,"consent_key":key,"scope":scope,"objective":objective,"standing_approval":standing,"local_only":local_only}
     def detail(self,id):return self.store.get("operator",id)
     def for_chat(self,id):
         return sorted((r for r in self.store.all("operator") if r["chat_id"]==id),key=lambda r:r.get("created_at",""))[-30:]
@@ -89,12 +103,16 @@ class OperatorService:
                 if sorted(data.get("approved_providers"),key=lambda p:p["id"])!=sorted(expected,key=lambda p:p["id"]):raise ValueError()
             except (TypeError,KeyError,ValueError):raise ChatError("Confira todos os provedores autorizados.") from None
             computer=r["scope"].get("mode")=="computer"
+            local_only=p.get("local_only") is True
+            if local_only and (not computer or pairs or not local_computer_task(r["objective"])):
+                raise ChatError("O comando local mudou. Prepare novamente.")
             if computer:
                 grant=self.engine.computer_consent.record()
-                if grant.get("revision")!=p.get("computer_revision") or not self.engine.computer_consent.allowed(r["scope"],self.engine.consent.decorate([p for p,_ in pairs])):
-                    raise ChatError("O Modo Computador ou as contas autorizadas mudaram. Renove a autorização.")
+                allowed=self.engine.computer_consent.allowed_local(r["scope"]) if local_only else self.engine.computer_consent.allowed(r["scope"],self.engine.consent.decorate([provider for provider,_ in pairs]))
+                if grant.get("revision")!=p.get("computer_revision") or not allowed:
+                    raise ChatError("O Modo Piloto ou as contas autorizadas mudaram. Renove a autorização.")
             elif data.get("standing") is True:raise ChatError("Esta área exige autorização explícita.")
-            model_snapshot=self.engine.model_pool.snapshot(pairs)
+            model_snapshot=None if local_only else self.engine.model_pool.snapshot(pairs)
             self.prepared.pop(id,None);cancel=threading.Event()
             self.active[id]=cancel
             self.store.modify("operator",id,lambda d:d.update(status="running"))
@@ -114,7 +132,8 @@ class OperatorService:
             with self.engine.lock:
                 try:
                     latest=[self.engine._provider_snapshot(p["id"]) for p,_ in pairs]
-                    valid=(self.engine.computer_consent.record().get("revision")==p_revision and self.engine._route_signature(latest)==original_signature and self.engine.computer_consent.allowed(r["scope"],self.engine.consent.decorate([p for p,_ in latest])))
+                    approved=self.engine.computer_consent.allowed_local(r["scope"]) if local_only else self.engine.computer_consent.allowed(r["scope"],self.engine.consent.decorate([p for p,_ in latest]))
+                    valid=(self.engine.computer_consent.record().get("revision")==p_revision and self.engine._route_signature(latest)==original_signature and approved)
                 except Exception:valid=False
                 if not valid:
                     cancel.set();self._finish(id,"cancelled","A autorização ou conta do modo mudou. Nenhuma nova ação será executada.");raise ChatError("A autorização ou conta do modo mudou.")
@@ -150,6 +169,10 @@ class OperatorService:
                             status="partial" if result.startswith("Pesquisa parcial:") else "success"
                             self._finish(id,status,result=result,result_source="local_search")
                         return
+                if computer:
+                    from .local_calculator import parse_calculator_task
+                    if parse_calculator_task(r["objective"]) is not None and not r["scope"].get("allow_apps"):
+                        raise OperatorError("Aplicativos não estão autorizados nas Regras do Piloto.")
                 self._event(id,"Abrindo área isolada autorizada.")
                 if computer:
                     from .computer_mode import ComputerSession
@@ -173,8 +196,10 @@ class OperatorService:
                         command=parse_command(r["objective"])
                         if command is not None:
                             result=run_command(command,r["scope"],cancel,computer_gate,lambda text:self._event(id,text))
-                            self._finish(id,"success",result=result,result_source="local_command")
+                            if not cancel.is_set():self._finish(id,"success",result=result,result_source="local_command")
                             return
+                    if local_only:
+                        raise OperatorError("Comando local não confirmado. Nenhuma IA será chamada.")
                     for index in range(max_steps):
                         computer_gate()
                         if cancel.is_set() or time.monotonic()>=deadline:break

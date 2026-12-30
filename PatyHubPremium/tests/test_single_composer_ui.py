@@ -46,7 +46,7 @@ item.getBoundingClientRect=()=>({top:80,bottom:180});
 c.restoreChatAnchor(log,anchor,false);assert.equal(log.scrollTop,160);
 c.restoreChatAnchor(log,anchor,true);assert.equal(log.scrollTop,1000);
 let calls=[],decision={route:'computer'},draft='Abra a calculadora';
-let p={window:{},
+let p={window:{},pilotMode:false,
   chatDraft:()=>draft,chatPreparing:false,chatJobs:new Map(),chatKey:()=>1,chat:{},chatErrors:new Map(),
   page:'chat',voiceSession:null,timedPost:async(path,body)=>{calls.push(path);return decision;},
   syncChatComposer:()=>{},syncVoiceUi:()=>{},stopDictation:()=>{},stopVoiceConversation:()=>{},
@@ -59,6 +59,12 @@ vm.createContext(p);vm.runInContext(route,p);
  await p.submitChat();
  assert.deepEqual(calls,['/api/command/check',['Abra a calculadora',false,true]]);
  calls=[];decision={route:'chat',local:true};draft='Como abrir a calculadora?';
+ await p.submitChat();
+ assert.deepEqual(calls,['/api/command/check','chat path']);
+ calls=[];p.pilotMode=true;decision={route:'chat'};draft='Abra meu editor';
+ await p.submitChat();
+ assert.deepEqual(calls,['/api/command/check',['Abra meu editor',false,true]]);
+ calls=[];decision={route:'chat',conversation_only:true};draft='Como abrir o editor?';
  await p.submitChat();
  assert.deepEqual(calls,['/api/command/check','chat path']);
 })().catch(e=>{console.error(e);process.exitCode=1});

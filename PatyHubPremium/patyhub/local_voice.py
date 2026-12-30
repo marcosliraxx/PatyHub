@@ -180,11 +180,12 @@ class LocalVoice:
             # system profile or logs. The worker consumes only this validated file.
             with tempfile.TemporaryDirectory(prefix="patyhub-voice-") as tmp:
                 path=Path(tmp)/"audio.wav";path.write_bytes(audio)
-                args=[str(python),"-I","-u",str(worker),str(model),str(path)]
+                output=Path(tmp)/"result.json"
+                args=[str(python),"-I","-u",str(worker),str(model),str(path),str(output)]
                 with self._lock:
                     if active["cancel"].is_set():raise LocalVoiceError("Transcrição cancelada.")
                     process=self._factory(args,cwd=tmp,env=self._worker_env(),
-                         stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,
+                         stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,
                          creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
                     active["process"]=process
                 try:
@@ -196,10 +197,12 @@ class LocalVoice:
                         process.kill();process.communicate()
                     raise LocalVoiceError("A transcrição local excedeu o tempo de espera.") from None
                 if active["cancel"].is_set():raise LocalVoiceError("Transcrição cancelada.")
-                if process.returncode!=0 or len(out)>80000:
-                    raise LocalVoiceError("O motor local não conseguiu transcrever. Confira o recurso instalado.")
+                if process.returncode!=0:
+                    errors={2:"Arquivos do Whisper não encontrados.",10:"O ambiente do Whisper não conseguiu carregar as bibliotecas locais.",11:"O Whisper não conseguiu ler a gravação PCM.",12:"O Whisper não conseguiu carregar o modelo local.",13:"O Whisper não conseguiu interpretar a gravação.",14:"O Whisper não conseguiu gerar o texto."}
+                    raise LocalVoiceError(errors.get(process.returncode,"O motor local não conseguiu transcrever.")+" (Código "+str(int(process.returncode or 0))+").")
                 try:
-                    result=json.loads(out)
+                    if not output.is_file() or output.stat().st_size>80000:raise ValueError("bad response")
+                    result=json.loads(output.read_text(encoding="ascii"))
                     text=result.get("text") if isinstance(result,dict) else None
                     if not isinstance(text,str) or len(text)>MAX_TEXT:raise ValueError("bad response")
                 except (ValueError,TypeError,UnicodeError):

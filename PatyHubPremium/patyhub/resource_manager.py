@@ -187,6 +187,15 @@ def _download_plan(report):
     return plan
 
 
+def _validate_requirements(plan,requirements):
+    """Compare both sides by canonical package name, but require exact version."""
+    resolved={re.sub(r'[-_.]+','-',name).lower():version for name,version,*_ in plan}
+    for requirement in requirements:
+        name,version=requirement.split('==')
+        if resolved.get(re.sub(r'[-_.]+','-',name).lower())!=version:
+            raise ResourceError('Versão fixada não foi respeitada pelo resolvedor.')
+
+
 def _env(slot,*,offline=False):
     # No inherited HF_TOKEN, authorization headers, pip mirrors/config, proxy
     # environment or Python imports. Dedicated anonymous cache under this slot.
@@ -433,10 +442,20 @@ class ResourceManager:
         py=_python(slot)
         self._update(job,phase='verifying',message='Verificando funcionamento local com dados sintéticos.',progress=None)
         if id=='faster-whisper':
-            code=("import sys, numpy as np; from faster_whisper import WhisperModel; "
-                  "m=WhisperModel(sys.argv[1],device='cpu',compute_type='int8',local_files_only=True); "
-                  "s,info=m.transcribe(np.zeros(16000,dtype=np.float32),language='pt',beam_size=1,vad_filter=False); list(s)")
-            self._proc([py,'-I','-c',code,slot/'model'],slot,job,deadline,offline=True)
+            # Exercise the same worker and PCM path used by real voice capture;
+            # a successful library import or standalone model probe is not enough.
+            import tempfile
+            import wave
+            worker=Path(__file__).resolve().with_name('local_voice_worker.py')
+            with tempfile.TemporaryDirectory(prefix='verify-',dir=slot) as tmp:
+                audio=Path(tmp)/'audio.wav';result=Path(tmp)/'result.json'
+                with wave.open(str(audio),'wb') as wav:
+                    wav.setnchannels(1);wav.setsampwidth(2);wav.setframerate(16000)
+                    wav.writeframes(b'\x00'*32000)
+                self._proc([py,'-I','-u',worker,slot/'model',audio,result],slot,job,deadline,offline=True)
+                try:
+                    if result.stat().st_size>80000 or not isinstance(json.loads(result.read_text(encoding='ascii')).get('text'),str):raise ValueError('invalid output')
+                except (ValueError,AttributeError,OSError):raise ResourceError('Teste da transcrição local não produziu texto válido.') from None
         elif id=='kokoro':
             from .local_voice import validate_speech_wav
             import tempfile
@@ -496,10 +515,7 @@ class ResourceManager:
             self._proc([py,'-I','-m','pip','--isolated','install','--dry-run','--ignore-installed','--only-binary=:all:','--no-cache-dir','--index-url','https://pypi.org/simple','--retries','1','--timeout','15','--report',report,*SPECS[id]['requires']],slot,job,deadline)
             if report.stat().st_size>8*1024**2:raise ResourceError('Metadados de pacotes excedem o limite.')
             plan=_download_plan(json.loads(report.read_text(encoding='utf-8')))
-            resolved={re.sub(r'[-_.]+','-',n).lower():v for n,v,*_ in plan}
-            for requirement in SPECS[id]['requires']:
-                name,version=requirement.split('==')
-                if resolved.get(name)!=version:raise ResourceError('Versão fixada não foi respeitada pelo resolvedor.')
+            _validate_requirements(plan,SPECS[id]['requires'])
             total=0
             for i,(name,version,url,filename,digest) in enumerate(plan):
                 self._update(job,phase='downloading',message=f'Baixando e verificando pacote {i+1}/{len(plan)}: {name}.',progress=None)

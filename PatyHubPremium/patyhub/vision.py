@@ -135,7 +135,7 @@ def _local_base(provider):
     return "http://[::1]:11434" if host=="::1" else "http://127.0.0.1:11434"
 
 
-def _ollama_vision(provider,cfg,image,question,cancel,reader):
+def _verified_local_request(provider,cfg,cancel,reader,check_timeout=10):
     if os.getenv("PATY_EGRESS_SOCKET"):
         raise VisionError("Visão local indisponível nesta sessão. Use a Central local no computador.")
     model=cfg["model"]
@@ -143,7 +143,7 @@ def _ollama_vision(provider,cfg,image,question,cancel,reader):
         raise VisionError("Modelos cloud do Ollama não são aceitos como visão local.")
     base=_local_base(provider)
     hdr={"Content-Type":"application/json","Accept":"application/json","User-Agent":"PatyHub/Vision"}
-    def request(path,body=None,timeout=10):
+    def request(path,body=None,timeout=check_timeout):
         _cancelled(cancel)
         return reader(Request(base+path,headers=hdr,
                               data=json.dumps(body).encode() if body is not None else None,
@@ -162,6 +162,12 @@ def _ollama_vision(provider,cfg,image,question,cancel,reader):
     caps=info.get("capabilities") if isinstance(info,dict) else None
     if _remote_marker(info) or not isinstance(caps,list) or "vision" not in caps:
         raise VisionError("O Ollama não confirmou capacidade de visão para este modelo baixado. Escolha um modelo visual; nenhuma imagem foi enviada.")
+    return request
+
+
+def _ollama_vision(provider,cfg,image,question,cancel,reader):
+    request=_verified_local_request(provider,cfg,cancel,reader)
+    model=cfg["model"]
     response=request("/api/chat",{"model":model,"stream":False,
         "messages":[{"role":"system","content":_SYSTEM},{"role":"user","content":question,"images":[image]}],
         "options":{"num_predict":min(cfg["max_tokens"],1200)}},timeout=cfg["timeout"])
@@ -249,15 +255,29 @@ class VisionService:
     def routes(self):
         with self.engine.lock:
             self._gate()
-            available=[]
+            available=[];checks=[]
             for provider in self.engine.store.all("provider")[:150]:
                 try:
                     p,s,row=self._snapshot(provider["id"])
                     available.append(row)
+                    if row["local"]:checks.append((p,row))
                 except VisionError:continue
-            available.sort(key=lambda row:(not row["local"],row["name"].casefold(),row["id"]))
-            return {"providers":available,"max_bytes":MAX_BYTES,"max_edge":MAX_EDGE,"max_pixels":MAX_PIXELS,
-                    "one_shot":True,"capture":"browser_selected_surface","continuous":False}
+        # Local-only tags/show preflight, before any screenshot is requested.
+        # Bound total checks and keep slow local services outside the engine lock.
+        cancel=_VisionCancel(self.engine,privacy_gate.generation)
+        for p,row in checks[:4]:
+            try:
+                _verified_local_request(p,validate_provider(p),cancel,self.reader,check_timeout=2)
+                row["capability"]="verified_vision"
+            except VisionError as exc:
+                row["capability"]="incompatible"
+                row["capability_reason"]=str(exc).replace("Nenhuma imagem foi enviada.","").replace("nenhuma imagem foi enviada.","").strip()
+            except Exception:
+                row["capability"]="unavailable"
+                row["capability_reason"]="Não foi possível verificar o modelo local."
+        available.sort(key=lambda row:(row["capability"]!="verified_vision",not row["local"],row["name"].casefold(),row["id"]))
+        return {"providers":available,"max_bytes":MAX_BYTES,"max_edge":MAX_EDGE,"max_pixels":MAX_PIXELS,
+                "one_shot":True,"capture":"browser_selected_surface","continuous":False}
 
     def prepare(self,data):
         if data.get("approve_capture") is not True:

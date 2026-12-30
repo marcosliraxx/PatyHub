@@ -32,3 +32,7 @@
 .voice-preflight .voice-preflight-checks{display:grid;gap:8px}
 .voice-preflight .voice-privacy{padding:0 2px}
 #patyVisionDialog,#patyVisionDialog textarea,.voice-preflight{scrollbar-color:#315d67 #0c2029;scrollbar-width:thin}
+.voice-preflight .voice-download-card{gap:9px}
+.voice-preflight .voice-download-header{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0}
+.voice-preflight .voice-download-info{color:var(--neural-muted,#9ab6bc);font-size:15px;cursor:help;outline-offset:3px}
+.voice-preflight .voice-download-card progress{width:100%;height:8px;accent-color:var(--neural-accent,#65d9df)}

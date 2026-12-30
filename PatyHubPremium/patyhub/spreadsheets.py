@@ -71,6 +71,8 @@ def run_spreadsheet(task,scope,cancel,gate,event):
         gate()
         if cancel.is_set():raise OperatorError("Criação cancelada.")
         _root(scope,task["root"])
+        from .computer_mode import permitted_path
+        if not permitted_path(scope,path):raise OperatorError("O destino está excluído pelas Regras ou é protegido.")
         try:
             with path.open("xb") as f:f.write(data)
         except FileExistsError:continue

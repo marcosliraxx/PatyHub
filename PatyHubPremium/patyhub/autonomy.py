@@ -662,7 +662,9 @@ class AutonomyService:
                 self._change(id,None,operator_id=p["id"])
                 if not p.get("standing_approval"):
                     raise EngineError("O escopo ou os provedores mudaram.")
-                expected=[{k:x.get(k) for k in ("id","url","model","adapter")} for x in rows]
+                # Deterministic local commands never receive a provider roster;
+                # the autonomous queue's own standing approval remains checked.
+                expected=[] if p.get("local_only") is True else [{k:x.get(k) for k in ("id","url","model","adapter")} for x in rows]
                 if self.stop_event.is_set():raise EngineError("A Central está encerrando.")
                 self.engine.operator.start({"id":p["id"],"consent_key":p["consent_key"],"standing":True,"approved_providers":expected})
             self._change(id,"running","Execução iniciada pela Central.")

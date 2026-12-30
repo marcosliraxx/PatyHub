@@ -10,7 +10,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from patyhub.resource_manager import ResourceManager, ResourceError, _download_plan, _slot, _env, local_voice_runtime, local_vision_runtime, hardware
+from patyhub.resource_manager import ResourceManager, ResourceError, _download_plan, _validate_requirements, _slot, _env, local_voice_runtime, local_vision_runtime, hardware
 
 
 class ResourceManagerTest(unittest.TestCase):
@@ -147,6 +147,34 @@ class ResourceManagerTest(unittest.TestCase):
             bad=json.loads(json.dumps(valid));bad['download_info'].update(patch_info)
             with self.assertRaises(ResourceError):_download_plan({'install':[bad]})
         with self.assertRaises(ResourceError):_download_plan({'install':[valid,valid]})
+
+    def test_whisper_verification_uses_actual_worker_pcm_path(self):
+        import wave
+        with tempfile.TemporaryDirectory() as root:
+            mgr=self.manager(root);slot=Path(root);job={'cancel':threading.Event()}
+            def run(args,where,actual_job,deadline,offline):
+                self.assertEqual(Path(args[3]).name,'local_voice_worker.py')
+                self.assertEqual(args[4],slot/'model')
+                self.assertTrue(offline)
+                with wave.open(str(args[5]),'rb') as f:
+                    self.assertEqual((f.getnchannels(),f.getsampwidth(),f.getframerate(),f.getnframes()),(1,2,16000,16000))
+                    self.assertEqual(f.readframes(16000),b'\x00'*32000)
+                Path(args[6]).write_text('{"text":""}',encoding='ascii')
+            with patch.object(mgr,'_proc',side_effect=run) as proc:
+                mgr._verify('faster-whisper',slot,job,time.monotonic()+5)
+                proc.assert_called_once()
+            self.assertFalse(list(slot.glob('verify-*')))
+
+    def test_windows_python314_official_pillow_resolution(self):
+        # Actual public PyPI resolver report from pip dry-run targeted to CPython
+        # 3.14 / Windows x64. PyPI emits lowercase 'pillow'; our requirement
+        # intentionally keeps the official mixed-case distribution spelling.
+        row={'metadata':{'name':'pillow','version':'12.2.0'},'download_info':{'url':'https://files.pythonhosted.org/packages/cd/8b/601e6566b957ca50e28725cb6c355c59c2c8609751efbecd980db44e0349/pillow-12.2.0-cp314-cp314-win_amd64.whl','archive_info':{'hashes':{'sha256':'4e6c62e9d237e9b65fac06857d511e90d8461a32adcc1b9065ea0c0fa3a28150'}}},'is_direct':False,'is_yanked':False}
+        plan=_download_plan({'install':[row]})
+        _validate_requirements(plan,['Pillow==12.2.0'])
+        for missing_or_wrong in ('Pillow==12.1.0','unknown==12.2.0'):
+            with self.assertRaisesRegex(ResourceError,'Versão fixada'):
+                _validate_requirements(plan,[missing_or_wrong])
 
     def test_path_escape_and_env(self):
         with tempfile.TemporaryDirectory() as root,tempfile.TemporaryDirectory() as other:

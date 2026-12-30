@@ -124,6 +124,9 @@ def run_document(task, scope, pairs, cancel, gate, event, call_text=None):
         n += 1
         path = desk / f"{base}{suffix} ({n}).docx"
     gate()
+    from .computer_mode import permitted_path
+    desk=_root(scope,"Desktop")
+    if not permitted_path(scope,path):raise OperatorError("O destino está excluído pelas Regras ou é protegido.")
     save_docx(path, topic, sections)
     if failure:
         raise OperatorError(f"Salvei o que foi escrito em {path}, mas faltam seções. {failure}")

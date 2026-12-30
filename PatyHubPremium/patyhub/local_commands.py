@@ -94,7 +94,8 @@ def _safe_file(path):
 def _root(scope, name):
     for root in scope.get("roots") or []:
         if Path(root).name.casefold() == name.casefold():
-            return _safe_directory(root)
+            from .computer_mode import _folder
+            return _safe_directory(_folder(scope,str(root)))
     raise OperatorError(f"A pasta {name} não está autorizada em Permissões.")
 
 
@@ -125,8 +126,10 @@ def _save(name, value):
         temp.unlink(missing_ok=True)
 
 
-def _organize(folder, cancel, gate):
-    folder = _safe_directory(folder)
+def _organize(folder, cancel, gate, scope=None):
+    from .computer_mode import permitted_path,_folder
+    if scope is None:scope={"roots":[str(folder)]}
+    folder = _safe_directory(_folder(scope,str(folder)))
     kinds = {"." + e: k for k, v in _TYPES.items() for e in v.split()}
     previous = _load("organizacao.json").get("moves", [])
     moves = list(previous) if isinstance(previous, list) else []
@@ -136,14 +139,14 @@ def _organize(folder, cancel, gate):
         if cancel.is_set():
             break
         kind = kinds.get(item.suffix.lower())
-        if not kind or item.name.startswith(".") or not _safe_file(item):
+        if not kind or item.name.startswith(".") or not _safe_file(item) or not permitted_path(scope,item):
             continue
         target = folder / kind / item.name
-        if target.exists() or target.is_symlink():
+        if target.exists() or target.is_symlink() or not permitted_path(scope,target):
             continue
         try:
             target.parent.mkdir(exist_ok=True)
-            _safe_directory(target.parent)
+            _safe_directory(_folder(scope,str(target.parent)))
             # Write the intent before rename. If interrupted, undo safely detects
             # whether the original or destination actually exists.
             pending = [str(item), str(target)]
@@ -152,7 +155,7 @@ def _organize(folder, cancel, gate):
             gate()
             if cancel.is_set():
                 break
-            if target.exists() or target.is_symlink() or not _safe_file(item):
+            if target.exists() or target.is_symlink() or not _safe_file(item) or not permitted_path(scope,item) or not permitted_path(scope,target):
                 raise OperatorError("O arquivo mudou durante a organização.")
             item.rename(target)
         except OSError:
@@ -162,6 +165,7 @@ def _organize(folder, cancel, gate):
 
 
 def _undo(scope, cancel=None, gate=lambda: None):
+    from .computer_mode import permitted_path,_folder
     done, left = 0, []
     roots = [Path(r) for r in scope.get("roots") or []]
     labels = set(_TYPES)
@@ -174,13 +178,15 @@ def _undo(scope, cancel=None, gate=lambda: None):
             root = next((r for r in roots if a.parent == r), None)
             if root is None or b.parent.parent != root or b.parent.name not in labels or a.name != b.name:
                 left.append(pair); continue
-            _safe_directory(root)
+            if not permitted_path(scope,a) or not permitted_path(scope,b):
+                left.append(pair);continue
+            _safe_directory(_folder(scope,str(root)))
             if a.exists() and not b.exists():
                 # Intent persisted, but rename never happened; nothing to undo.
                 continue
             if cancel is not None and cancel.is_set():
                 left.append(pair); continue
-            _safe_directory(b.parent)
+            _safe_directory(_folder(scope,str(b.parent)))
             if not _safe_file(b) or a.exists() or a.is_symlink():
                 left.append(pair); continue
             b.rename(a)
@@ -192,22 +198,26 @@ def _undo(scope, cancel=None, gate=lambda: None):
 
 
 def _find(term, scope, cancel, gate):
+    from .computer_mode import permitted_path,_folder
     found, seen = [], 0
     for root in scope.get("roots") or []:
-        for base, dirs, files in os.walk(_safe_directory(root), followlinks=False):
+        if not permitted_path(scope,root):continue
+        for base, dirs, files in os.walk(_safe_directory(_folder(scope,str(root))), followlinks=False):
             gate()
+            if not permitted_path(scope,base):
+                dirs[:]=[];continue
             safe = []
             for d in dirs:
                 if d.startswith(".") or d == "node_modules":
                     continue
                 try:
-                    _safe_directory(Path(base) / d)
+                    _safe_directory(_folder(scope,str(Path(base)/d)))
                     safe.append(d)
                 except OperatorError:
                     pass
             dirs[:] = safe
             seen += len(files)
-            found += [os.path.join(base, n) for n in files if term in n.casefold() and _safe_file(Path(base) / n)]
+            found += [os.path.join(base, n) for n in files if term in n.casefold() and permitted_path(scope,Path(base)/n) and _safe_file(Path(base) / n)]
             if cancel.is_set() or len(found) >= 20 or seen > 20000:
                 return "\n".join(found[:20]) + "\n(busca interrompida no limite)"
     return "\n".join(found) or "Nenhum arquivo encontrado nas pastas autorizadas."
@@ -244,23 +254,28 @@ def run_command(parsed, scope, cancel, gate, event=lambda text: None):
     if kind == "undo":
         return _undo(scope, cancel, gate)
     if kind == "organize":
-        return _organize(_root(scope, _FOLDERS[value]), cancel, gate)
+        return _organize(_root(scope, _FOLDERS[value]), cancel, gate, scope)
     if kind in {"file", "tests"}:
+        from .computer_mode import permitted_path,_folder
         desk = _root(scope, "Desktop")
         if kind == "file":
             files = {desk / value: parsed["text"]}
         else:
             folder = desk / "PatyHub-Teste"
+            if not permitted_path(scope,folder):raise OperatorError("A pasta está excluída pelas Regras.")
             folder.mkdir(exist_ok=True)
             _safe_directory(folder)
             files = {folder / f"teste{i}.txt": f"Arquivo de teste {i}" for i in (1, 2, 3)}
+        if any(not permitted_path(scope,path) for path in files):
+            raise OperatorError("O destino está excluído pelas Regras ou é protegido.")
         if any(path.exists() or path.is_symlink() for path in files):
             raise OperatorError("Um dos arquivos já existe. Nada foi sobrescrito.")
         for path, text in files.items():
             gate()
             if cancel.is_set():
                 raise OperatorError("Comando cancelado. Confira os arquivos já criados.")
-            _safe_directory(path.parent)
+            _safe_directory(_folder(scope,str(path.parent)))
+            if not permitted_path(scope,path):raise OperatorError("O destino está excluído pelas Regras.")
             with path.open("x", encoding="utf-8") as f:
                 f.write(text)
         return "Criado e conferido: " + ", ".join(str(p) for p in files if p.is_file())
@@ -273,7 +288,9 @@ def run_command(parsed, scope, cancel, gate, event=lambda text: None):
     if kind == "site":
         if not scope.get("allow_browser"):
             raise OperatorError("Navegação não autorizada em Permissões.")
-        if not webbrowser.open("https://" + value, new=2):
+        from .operator_tools import _url
+        url=_url("https://"+value)
+        if not webbrowser.open(url, new=2):
             raise OperatorError("O Windows não abriu o navegador padrão.")
         return f"Pedi ao seu navegador para abrir https://{value}."
     if os.name != "nt":
@@ -284,10 +301,13 @@ def run_command(parsed, scope, cancel, gate, event=lambda text: None):
         os.startfile(_APPS[value])
         return f"Pedi ao Windows para abrir: {value}."
     if kind == "folder":
+        if not scope.get("allow_apps"):raise OperatorError("Aplicativos não autorizados nas Regras.")
         folder = _root(scope, _FOLDERS[value])
         os.startfile(str(folder))
         return f"Pasta aberta: {folder}"
     target = _root(scope, "Desktop") / value
+    from .computer_mode import permitted_path
+    if not permitted_path(scope,target):raise OperatorError("O destino está excluído pelas Regras ou é protegido.")
     if target.exists():
         raise OperatorError("Já existe um item com esse nome. Nada foi alterado.")
     target.mkdir()

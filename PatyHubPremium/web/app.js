@@ -30,13 +30,14 @@ const icons={
   sparkle:'<path d="m12 2 2.7 7.3L22 12l-7.3 2.7L12 22l-2.7-7.3L2 12l7.3-2.7L12 2Z"/>'
 };
 function ico(name){return '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">'+(icons[name]||icons.info)+'</svg>'}
-const VERSION = document.querySelector("meta[name=paty-version]")?.content||"4.0.9";
+const VERSION = document.querySelector("meta[name=paty-version]")?.content||"4.0.10";
 const TOKEN = $('meta[name="paty-token"]').content;
 let data={providers:[],catalogue:[],agents:[],missions:[],settings:{},platform:{},chats:[],assistant_profile:{}}, mission=null, page=window.PatyHubWorkspace.initial||"chat", missionId=null, missionTab="runs";
 const chatFollow=new Set(),deletedChats=new Set();
 let chatId=null,chat=null,chatSelected=false,chatDrafts=new Map(),chatJobs=new Map(),chatApprovals=new Map(),chatErrors=new Map(),chatPreparing=false,chatSpeaking=false,chatRecognition=null;
 let dictationAllowed=false,speechAllowed=false,voiceSession=null,voiceSequence=0,dictationState="";
 let providerGrants=[],grantsLoaded=false,realtimeSession=null,realtimeSequence=0,computerConfig=null,modelFallbackConfig=null;
+let pilotMode=false,pilotChanging=false;
 let searchTerm="", missionFilter="", busy=false, online=false, lastRender="", modalSubmit=null, interval=null;
 let neuralTelemetryBusy=false,neuralTelemetry=null;
 const pages={chat:"Conversar",control:"Configurações",history:"Histórico",overview:"Visão geral",missions:"Missões",agents:"Agentes",providers:"Provedores",resources:"Central de Recursos",settings:"Permissões",autonomy:"Fila de trabalho","remote-open":"Computadores","security-open":"Login local opcional","uninstall-open":"Desinstalar",...Object.fromEntries(window.PatyHubWorkspace.quickLinks().map(x=>[x.id,x.title]))};
@@ -595,7 +596,7 @@ function voiceStatusMarkup(){if(voiceSession)return '<span class="voice-status '
 function syncVoiceUi(){const status=$("#voiceStatus");if(status)status.innerHTML=voiceStatusMarkup();const voice=$("#chatVoice");if(voice){voice.innerHTML=ico(voiceSession?"stop":"speaker")+esc(voiceSession?"Encerrar voz":"Voz por turnos");voice.classList.toggle("recording",Boolean(voiceSession));voice.setAttribute("aria-pressed",String(Boolean(voiceSession)));}const input=$("#chatInput");if(input)input.readOnly=Boolean(voiceSession||window.PatyLocalVoice?.busy?.());syncPresence();}
 function chatNaturalText(value){let raw=String(value??"");const trimmed=raw.trim().replace(/^```(?:json)?\s*/i,"").replace(/\s*```$/,"").trim();if(trimmed.startsWith("{")&&/["\']message["\']\s*:/.test(trimmed)){try{const obj=JSON.parse(trimmed);if(typeof obj.message==="string")raw=obj.message;}catch(e){const m=trimmed.match(/"message"\s*:\s*("(?:[^"\\]|\\.)*")/s);if(m){try{const text=JSON.parse(m[1]);if(typeof text==="string")raw=text;}catch(e){}}if(raw===String(value??""))return "A resposta recebida estava em formato incompatível. Tente novamente.";}}return raw;}
 function chatTextMarkup(value){return esc(chatNaturalText(value)).replace(/\*\*([^*\n]+)\*\*/g,"<strong>$1</strong>").replace(/__([^_\n]+)__/g,"<strong>$1</strong>").replace(/(^|\n)#{1,6}\s+([^\n]+)/g,"$1<strong>$2</strong>").replace(/`([^`\n]+)`/g,"<code>$1</code>");}
-function syncChatComposer(){const send=$("#chatSend");if(send)send.disabled=Boolean(voiceSession||window.PatyLocalVoice?.busy?.())||!chatDraft().trim()||chatPreparing||chatJobs.has(chatKey())||chat?.status==="running";const mic=$("#chatMic");if(mic){mic.innerHTML=ico(chatRecognition?"stop":"mic");mic.title=chatRecognition?"Parar ditado":"Ditar mensagem";mic.setAttribute("aria-label",mic.title);mic.classList.toggle("recording",Boolean(chatRecognition));mic.disabled=Boolean(voiceSession);}syncVoiceUi();}
+function syncChatComposer(){const input=$("#chatInput");if(input)input.placeholder=pilotMode?"Diga o que quer que eu faça…":"Fala comigo…";const send=$("#chatSend");if(send)send.disabled=Boolean(voiceSession||window.PatyLocalVoice?.busy?.())||!chatDraft().trim()||chatPreparing||chatJobs.has(chatKey())||chat?.status==="running";const mic=$("#chatMic");if(mic){mic.innerHTML=ico(chatRecognition?"stop":"mic");mic.title=chatRecognition?"Parar ditado":"Ditar mensagem";mic.setAttribute("aria-label",mic.title);mic.classList.toggle("recording",Boolean(chatRecognition));mic.disabled=Boolean(voiceSession);}syncVoiceUi();}
 function chatHistory(){
   const list=data.chats.length?data.chats.map(c=>{
     const selected=String(c.id)===String(chatId),locked=chatJobs.has(chatKey(c.id))||(selected&&(chatPreparing||voiceSession||realtimeSession||chat?.status==="running"||safeData(chat?.operators).some(o=>o.status==="running")));
@@ -649,39 +650,83 @@ function operatorCard(o){
 }
 function computerScopeChips(scope){
  const chips=[];
- if(scope?.allow_apps)chips.push(["browser","Aplicativos do Windows"]);
+ if(scope?.allow_apps)chips.push(["browser","Apps compatíveis"]);
  if(scope?.allow_browser)chips.push(["network","Sites públicos (HTTPS)"]);
- for(const root of safeData(scope?.roots))chips.push(["folder",String(root)]);
- return '<div class="computer-scope-chips">'+(chips.length?chips.map(([icon,label])=>'<span>'+ico(icon)+esc(label)+'</span>').join(""):'<span>'+ico("shield")+'Nenhuma área selecionada</span>')+'</div>';
+ if(safeData(scope?.roots).length)chips.push(["folder",safeData(scope?.roots).length+" pastas de trabalho"]);
+ return '<div class="computer-scope-chips">'+(chips.length?chips.map(([icon,label])=>'<span>'+ico(icon)+esc(label)+'</span>').join(""):'<span>'+ico("shield")+'Nenhuma área permitida</span>')+'</div>';
+}
+function computerBaseScope(cfg){
+ // Authorize the supported default areas as a group, preserving any
+ // previously selected concrete work paths; no picker on every task.
+ const previous=cfg.base_scope||cfg.scope||{};
+ const roots=[...new Set([...safeData(cfg.default_roots),...safeData(previous.roots)])].slice(0,16);
+ return {mode:"computer",roots,allow_browser:true,allow_apps:true};
+}
+function computerEffectiveScope(base,rules={}){
+ const excludes=safeData(rules.excluded_roots);
+ const normal=x=>String(x).replace(/\\/g,"/").replace(/\/$/,"").toLocaleLowerCase();
+ const roots=safeData(base.roots).filter(path=>!excludes.some(item=>normal(path)===normal(item)||normal(path).startsWith(normal(item)+"/")));
+ return {...base,roots,allow_apps:base.allow_apps&&!rules.block_apps,allow_browser:base.allow_browser&&!rules.block_browser};
 }
 function computerPermissionPanel(){
- const cfg=computerConfig,ready=cfg?.enabled&&cfg?.standing_approval;
- const status=ready?"Ativo":cfg?.enabled?"Renovar autorização":"Desativado";
- const content=cfg?'<div class="computer-status-card"><div class="avatar">'+ico("browser")+'</div><div class="grow"><strong>Computador completo</strong><div class="small muted">'+esc(ready?"A Paty pode alternar entre áreas autorizadas sem pedir um endereço a cada tarefa.":cfg.enabled?"As contas ou configurações mudaram. Confirme a autonomia antes de voltar a operar.":"Configure uma vez as áreas e as IAs que a Paty pode usar.")+'</div></div><span class="badge '+(ready?"good":cfg.enabled?"pending":"")+'">'+esc(status)+'</span></div>'+computerScopeChips(cfg.scope):'<p class="small muted">Não foi possível consultar a configuração do computador. Atualize ou tente abrir a configuração.</p>';
- return panel("Autonomia no computador","A autorização persistente é separada das permissões de conversa.",content,button(cfg?.enabled?"Configurar":"Ativar","settings","computer-settings","secondary compact")+(cfg?.enabled?button("Revogar e parar","stop","computer-revoke","dangerbutton compact"):""),"panel-gap");
+ const cfg=computerConfig,ready=cfg?.enabled&&cfg?.local_approval;
+ const status=ready?"Autorizado":cfg?.enabled?"Renovar autorização":"Desativado";
+ const content=cfg?'<div class="computer-status-card"><div class="avatar">'+ico("browser")+'</div><div class="grow"><strong>Modo piloto</strong><div class="small muted">'+esc(ready?"A Paty usa o alcance autorizado sem pedir novamente.":cfg.enabled?"As regras ou contas mudaram. Revise o alcance.":"Autorize uma vez o alcance seguro do computador.")+'</div></div><span class="badge '+(ready?"good":cfg.enabled?"pending":"")+'">'+esc(status)+'</span></div>'+computerScopeChips(ready?cfg.scope:computerEffectiveScope(computerBaseScope(cfg),cfg.rules)):'<p class="small muted">Atualize ou abra a configuração.</p>';
+ return panel("Autonomia no computador","Regras pessoais restringem o alcance; áreas protegidas nunca são liberadas.",content,button("Regras","shield","computer-rules","secondary compact")+button(cfg?.enabled?"Rever autorização":"Autorizar","check","computer-settings","secondary compact")+(cfg?.enabled?button("Revogar e parar","stop","computer-revoke","dangerbutton compact"):""),"panel-gap");
 }
 function computerRoutes(providers){
  const routes=safeData(providers).map(p=>({id:p.id,url:p.url,adapter:p.adapter,model:p.model,consent_token:p.consent_token}));
- if(!routes.length||routes.some(p=>p.id==null||!p.url||!p.adapter||!p.model||!p.consent_token))throw Error("Conecte e teste as IAs que poderão operar o computador. Depois confira a autorização.");
+ if(routes.some(p=>p.id==null||!p.url||!p.adapter||!p.model||!p.consent_token))throw Error("As contas de IA mudaram. Confira novamente.");
  return routes;
 }
 function computerSettingsModal(cfg,onward=null,objective=""){
- const roots=safeData(cfg.scope?.roots??cfg.default_roots),providers=safeData(cfg.providers);
- const scope={roots,allow_browser:cfg.scope?.allow_browser??true,allow_apps:cfg.scope?.allow_apps??true};
- const providerList=providers.length?'<p class="small muted"><strong>IAs autorizadas:</strong> '+esc(providers.map(p=>p.name||p.model).join(", "))+'</p><details class="wizard-advanced consent-details"><summary>'+ico("info")+' Modelos, destinos e custos</summary><div class="consent-list">'+providers.map(p=>'<div class="consent-provider">'+ico("providers")+'<div><strong>'+esc(p.name||"Provedor")+'</strong><span class="small mono muted">'+esc(p.model)+' · '+esc(p.url)+'</span><span class="small muted">'+esc(modelCostLabel(p.model_cost))+'</span></div></div>').join("")+'</div></details>':note("Nenhuma IA está pronta. Configure e teste pelo menos um provedor antes de ativar.",true);
- modalOpen("Autorizar o Computador",'<div class="computer-consent"><p>Autorize uma vez para que a Paty alterne entre aplicativos compatíveis, navegue em sites públicos e consulte as pastas selecionadas. Não é necessário escolher um site em cada tarefa.</p>'+(objective?'<div class="mission-review-objective"><small>TAREFA INICIAL</small><p>'+esc(objective)+'</p></div>':'')+'<div id="computerScopeSummary">'+computerScopeChips(scope)+'</div><details class="wizard-advanced"><summary>'+ico("settings")+' Ajustar autonomia e pastas</summary>'+toggle("Usar aplicativos do Windows","allow_apps",scope.allow_apps,"Abre aplicativos compatíveis e interage com controles seguros.")+toggle("Navegar em sites públicos","allow_browser",scope.allow_browser,"Sessão dedicada HTTPS, sem logins nem publicação.")+area("Pastas autorizadas (uma por linha)","roots",roots.join("\n"),"rows=4","Caminhos absolutos. Somente estas pastas podem ser consultadas.")+'</details>'+providerList+note("O objetivo e as observações limitadas da interface e das pastas autorizadas podem ser enviados às IAs acima. Cada tarefa pode requerer até 30 decisões em 5 minutos e gerar custos. Não permite senhas, pagamentos, exclusão, publicação, administração ou acesso a outras áreas. Você pode revogar a autorização e parar o trabalho a qualquer momento.",true)+'</div>',async fd=>{
-   const payload={enabled:true,scope:{mode:"computer",roots:String(fd.get("roots")||"").split(/\r?\n/).map(x=>x.trim()).filter(Boolean),allow_browser:fd.has("allow_browser"),allow_apps:fd.has("allow_apps")},approved_providers:computerRoutes(providers)};
-   const saved=await timedPost("/api/operator/computer/settings",payload,15000);computerConfig=saved;
-   if(saved.standing_approval!==true)throw Error("A autorização não pôde ser salva. Confira as contas e tente novamente.");
-   toast("Modo Computador autorizado. Você pode revogar em Permissões.");
-   if(onward)await onward();
- },onward?"Autorizar e trabalhar":"Autorizar sempre","OPERADOR");
- const updateSummary=()=>{const form=modalForm.elements;$("#computerScopeSummary").innerHTML=computerScopeChips({allow_apps:form.allow_apps.checked,allow_browser:form.allow_browser.checked,roots:String(form.roots.value||"").split(/\r?\n/).map(x=>x.trim()).filter(Boolean)});};
- for(const name of ["allow_apps","allow_browser","roots"])modalForm.elements[name].addEventListener("input",updateSummary);
+ const base=computerBaseScope(cfg),rules=cfg.rules||{},scope=computerEffectiveScope(base,rules),providers=safeData(cfg.providers);
+ const names=providers.map(p=>p.name||p.model).join(", ");
+ const cost=providers.length?" Em tarefas que exigem IA, objetivo e observações limitadas podem ser enviados às contas "+names+". Podem consumir cotas/créditos.":" Sem IA conectada: somente comandos locais compatíveis.";
+ const details='<details class="wizard-advanced consent-details"><summary>'+ico("info")+' Alcance, contas e custos</summary><p class="small"><strong>Pastas de trabalho</strong></p><div class="computer-scope-chips">'+safeData(scope.roots).map(x=>'<span>'+ico("folder")+esc(x)+'</span>').join("")+'</div>'+(safeData(rules.excluded_roots).length?'<p class="small"><strong>Pastas excluídas nas Regras</strong></p>'+safeData(rules.excluded_roots).map(x=>'<p class="small muted">'+esc(x)+'</p>').join(""):"")+(providers.length?'<div class="consent-list">'+providers.map(p=>'<div class="consent-provider">'+ico("providers")+'<div><strong>'+esc(p.name||"Provedor")+'</strong><span class="small mono muted">'+esc(p.model)+' · '+esc(p.url)+'</span><span class="small muted">'+esc(modelCostLabel(p.model_cost))+'</span></div></div>').join("")+'</div>':"")+'</details>';
+ modalOpen("Autorizar modo piloto",'<div class="computer-consent"><p>Autorize uma vez: a Paty usa aplicativos compatíveis, sites públicos e as pastas de trabalho deste perfil conforme suas Regras.</p>'+computerScopeChips(scope)+(objective?'<p class="small"><strong>Pedido atual:</strong> '+esc(objective)+'</p>':"")+note("Até 30 decisões em 5 minutos (tarefas de documento podem demorar mais)."+cost+" Não permite acessar credenciais, pagar, excluir, publicar ou operar áreas protegidas. Pare ou revogue quando quiser.",true)+details+'</div>',async()=>{
+   const saved=await timedPost("/api/operator/computer/settings",{enabled:true,scope:base,rules_revision:rules.revision||"",approved_providers:computerRoutes(providers)},15000);computerConfig=saved;
+   if(saved.local_approval!==true)throw Error("A autorização não foi salva. Confira as Regras.");
+   if(onward){modalClose();await onward();}
+   else toast("Modo piloto autorizado.");
+ },"Autorizar","PILOTO");
 }
 async function showComputerSettings(){const cfg=await api("/api/operator/computer/settings");computerConfig=cfg;computerSettingsModal(cfg);}
-function revokeComputer(){
- confirm("Revogar o Modo Computador?","A Paty deixará de iniciar tarefas neste modo sem nova autorização. Se houver uma operação no Computador ativa, a Central solicitará sua parada.",async()=>{computerConfig=await timedPost("/api/operator/computer/settings",{enabled:false},10000);toast("Autorização do Computador revogada.");},"Revogar e parar");
+async function showComputerRules(){
+ const cfg=await api("/api/operator/computer/settings");computerConfig=cfg;
+ const rules=cfg.rules||{};
+ modalOpen("Regras do piloto",'<p>Exclua da atuação da Paty as pastas que não quer que ela acesse. Deixe vazio se não houver restrições pessoais. As áreas protegidas pelo sistema permanecem bloqueadas.</p>'+area("Pastas excluídas (uma por linha)","excluded_roots",safeData(rules.excluded_roots).join("\n"),"rows=4","Caminho absoluto, por exemplo C:\\Users\\Nome\\Documents\\Privado.")+toggle("Bloquear aplicativos","block_apps",rules.block_apps===true,"Não abre nem controla aplicativos do Windows.")+toggle("Bloquear navegador","block_browser",rules.block_browser===true,"Não navega em sites públicos.")+note("As alterações são aplicadas também aos comandos locais. Ao mudar Regras, o piloto é interrompido e precisa de nova autorização.",true),async fd=>{
+   computerConfig=await timedPost("/api/operator/computer/settings",{rules:{excluded_roots:String(fd.get("excluded_roots")||"").split(/\r?\n/).map(x=>x.trim()).filter(Boolean),block_apps:fd.has("block_apps"),block_browser:fd.has("block_browser")}},15000);
+   if(!computerConfig.local_approval)pilotMode=false;
+   toast("Regras salvas.");render(true);
+ },"Salvar regras","PILOTO");
+}
+async function revokeComputer(){
+ computerConfig=await timedPost("/api/operator/computer/settings",{enabled:false},10000);
+ pilotMode=false;toast("Piloto revogado e parada solicitada.");render(true);
+}
+function focusPilotComposer(){render(true);$("#chatInput")?.focus();}
+async function activatePilot(){
+ if(pilotChanging||chatPreparing||chatJobs.has(chatKey())||chat?.status==="running"){toast("Aguarde ou pare a resposta atual.",true);return;}
+ if(pilotMode){
+   pilotMode=false;
+   const active=safeData(chat?.operators).filter(o=>["running","prepared"].includes(o.status));
+   for(const operation of active)await stopOperator(operation.id);
+   focusPilotComposer();return;
+ }
+ const origin=chatKey(),objective=chatDraft().trim();
+ pilotChanging=true;
+ try{
+   const cfg=await api("/api/operator/computer/settings");computerConfig=cfg;
+   const enabled=async()=>{
+     if(page!=="chat"||chatKey()!==origin)throw Error("A conversa mudou. Envie novamente.");
+     pilotMode=true;window.PatyLocalVoice?.stop?.();stopDictation();stopVoiceConversation();if(realtimeSession)realtimeStop();
+     focusPilotComposer();
+     if(objective&&chatDraft().trim()===objective)await submitChat();
+   };
+   if(cfg.local_approval===true)await enabled();
+   else computerSettingsModal(cfg,enabled,objective);
+ }finally{pilotChanging=false;}
 }
 async function openOperatorChat(){
  if(chatId==null){const r=await post("/api/chat/create",{});if(r.id==null)throw Error("Não foi possível criar a conversa.");if(page!=="chat"||chatId!=null)throw Error("A conversa mudou.");const old=chatDraft();chatId=r.id;chatSelected=true;chatDrafts.set(chatKey(),old);chatDrafts.delete("new");chat={id:r.id,title:"Nova conversa",messages:[],operators:[]};}
@@ -691,7 +736,7 @@ async function startComputerOperation(objective,alreadyConfigured=false,fromInpu
  const originKey=chatKey();
  const cfg=await api("/api/operator/computer/settings");computerConfig=cfg;
  if(page!=="chat"||chatKey()!==originKey)throw Error("A conversa mudou. Envie novamente.");
- if(!cfg.enabled||!cfg.standing_approval){
+ if(!cfg.enabled||!cfg.local_approval){
    if(alreadyConfigured)throw Error("As configurações ou as contas mudaram. Atualize a autorização do Computador.");
    computerSettingsModal(cfg,()=>{if(page!=="chat"||chatKey()!==originKey)throw Error("A conversa mudou. Envie novamente.");return startComputerOperation(objective,true,fromInput)},objective);return;
  }
@@ -707,7 +752,7 @@ async function startComputerOperation(objective,alreadyConfigured=false,fromInpu
  const providers=safeData(result.providers);
  try{
    if(page!=="chat"||String(chatId)!==String(id))throw Error("A conversa mudou. A operação não foi iniciada.");
-   if(!result.consent_key||!providers.length||providers.some(p=>p.id==null||!p.url||!p.model||!p.adapter))throw Error("O operador não recebeu uma autorização válida.");
+   if(!result.consent_key||(!result.local_only&&!providers.length)||providers.some(p=>p.id==null||!p.url||!p.model||!p.adapter))throw Error("O operador não recebeu uma autorização válida.");
    await timedPost("/api/operator/start",{id:result.id,consent_key:result.consent_key,standing:true,approve_egress:false,approved_providers:exactProviders(providers)},15000);
  }catch(err){
    // Cancel only a still-prepared record; a timeout may have started an operation.
@@ -751,7 +796,7 @@ function companionState(){
   const voiceState=liveVoice||({recording:"listening",listening:"listening",transcribing:"processing",processing:"processing",speaking:"speaking",starting:"connecting",checking:"connecting"}[localState]||"");
   const state=voiceState==="listening"?"listening":voiceState==="speaking"?"speaking":voiceState==="connecting"||voiceState==="starting"?"connecting":pilotRunning?"pilot":sharing||vision?.active===true?"vision":voiceState==="processing"||sending?"thinking":pilotWaiting||voiceState==="consenting"?"waiting":"idle";
   return {state,text:sending?"Processando":"Disponível",voice:({listening:"Ouvindo",speaking:"Falando",processing:"Processando",connecting:"Conectando",starting:"Conectando",consenting:"Autorização",connected:"Ativa"}[voiceState]||"Desligada"),
-    vision:sharing?"Janela autorizada":vision?.active===true?"Em análise":"Desligada",pilot:pilotRunning?"Executando":pilotWaiting?"Autorização":"Inativo",
+    vision:sharing?"Janela autorizada":vision?.active===true?"Em análise":"Desligada",pilot:pilotRunning?"Executando":pilotWaiting?"Autorização":pilotMode?"Ativo":"Inativo",
     shareAvailable:window.stage?.canShare?.()===true,sharing};
 }
 function syncPresence(){window.PatyCompanion?.sync?.();if(typeof paintNeuralTelemetry==="function")paintNeuralTelemetry()}
@@ -791,12 +836,11 @@ function companionHead(){
   if(mode==="focus"){
     const last=safeData(chat?.messages).filter(m=>m.role==="assistant"&&(m.provider||m.model)).at(-1);
     const voiceCapable=Boolean(window.SpeechRecognition||window.webkitSpeechRecognition)&&("speechSynthesis" in window);
-    const talk=button(window.PatyLocalVoice?.busy?.()?"Encerrar conversa":"Conversar por voz","mic","companion-local-conversation","assistant-control");
-    const visual=button("Modo visão","search","companion-vision","assistant-control");
-    const pilot=button("Modo piloto","terminal","companion-pilot","assistant-control");
+    const visual=button("Compartilhar tela","search","companion-vision","assistant-control");
+    const pilot=button(pilotMode?"Piloto ativo":"Modo piloto","terminal","companion-pilot","assistant-control"+(pilotMode?" primary":""),'aria-pressed="'+String(pilotMode)+'" title="'+(pilotMode?"Sair do piloto e parar tarefa":"Autorizar e ativar piloto")+'"');
     const history="";
     const tools="";
-    return '<header class="chat-head neural-head"><div class="companion-identity neural-center"><span class="neural-eyebrow">PATY · ASSISTENTE DIGITAL</span><div class="neural-orb-wrap"><div class="neural-scan" aria-hidden="true"></div>'+orb+'</div><div class="neural-current"><h2>'+esc(assistantName())+'</h2>'+(companion?.headline?.()||"")+'</div><div class="neural-controls">'+talk+visual+pilot+'</div><div class="buttonset neural-secondary">'+controls+'</div></div><aside class="neural-system" aria-label="Sistema"><h3>SISTEMA <i></i></h3><div class="neural-metric"><span>CPU</span><strong id="neuralCpu">—</strong><progress id="neuralCpuBar" max="100"></progress></div><div class="neural-metric"><span>RAM</span><strong id="neuralRam">—</strong><progress id="neuralRamBar" max="100"></progress></div><dl><dt>CONEXÃO</dt><dd>'+esc(online?"Central local":"Verificando…")+'</dd><dt>PROVEDOR</dt><dd>'+esc(last?.provider||(bootstrapInfo.state==="ready"?"Ollama local":bootstrapInfo.state==="checking"?"Preparando IA local":"Aguardando IA"))+'</dd><dt>MODELO</dt><dd>'+esc(last?.model||bootstrapInfo.model||"Ainda não utilizado")+'</dd></dl><h3>ATIVIDADE</h3>'+(companion?.indicators?.()||"")+'</aside></header>';
+    return '<header class="chat-head neural-head"><div class="companion-identity neural-center"><span class="neural-eyebrow">PATY · ASSISTENTE DIGITAL</span><div class="neural-orb-wrap"><div class="neural-scan" aria-hidden="true"></div>'+orb+'</div><div class="neural-current"><h2>'+esc(assistantName())+'</h2>'+(companion?.headline?.()||"")+'</div><div class="neural-controls">' +visual+pilot+'</div><div class="buttonset neural-secondary">'+controls+'</div></div><aside class="neural-system" aria-label="Sistema"><h3>SISTEMA <i></i></h3><div class="neural-metric"><span>CPU</span><strong id="neuralCpu">—</strong><progress id="neuralCpuBar" max="100"></progress></div><div class="neural-metric"><span>RAM</span><strong id="neuralRam">—</strong><progress id="neuralRamBar" max="100"></progress></div><dl><dt>CONEXÃO</dt><dd>'+esc(online?"Central local":"Verificando…")+'</dd><dt>PROVEDOR</dt><dd>'+esc(last?.provider||(bootstrapInfo.state==="ready"?"Ollama local":bootstrapInfo.state==="checking"?"Preparando IA local":"Aguardando IA"))+'</dd><dt>MODELO</dt><dd>'+esc(last?.model||bootstrapInfo.model||"Ainda não utilizado")+'</dd></dl><h3>ATIVIDADE</h3>'+(companion?.indicators?.()||"")+'</aside></header>';
   }
   return '<header class="chat-head"><div class="companion-identity"><div class="chat-identity">'+orb+'<div><h2>'+esc(assistantName())+'</h2>'+ (companion?.headline?.()||'<p>Assistente da tua empresa digital</p>')+'</div></div>'+(companion?.indicators?.()||"")+'</div><div class="buttonset presence-actions">'+controls+'</div></header>';
 }
@@ -804,7 +848,7 @@ function chatPage(){
   const messages=safeData(chat?.messages),running=chat?.status==="running"||(chatJobs.has(chatKey())&&chat?.status!=="success");
   const error=chatErrors.get(chatKey())||chat?.error||"";
   const microphone=Boolean(window.SpeechRecognition||window.webkitSpeechRecognition),voiceCapable=microphone&&("speechSynthesis" in window);
-  return '<div class="chat-layout">'+chatHistory()+'<section class="chat-board">'+companionHead()+'<div class="chat-log" id="chatLog" data-chat="'+esc(chatKey())+'" role="log" aria-live="polite" aria-label="Conversa">'+chatTimeline(messages,safeData(chat?.operators))+(running||chatPreparing?'<div data-entry="working" class="chat-working"><span class="spinner"></span><span>'+esc(chatPreparing?"Preparando a conversa…":assistantName()+" está pensando…")+'</span></div>':"")+(error?'<div data-entry="error" class="chat-error" role="alert">'+ico("alert")+'<span>'+esc(error)+'</span></div>':"")+'</div><div class="chat-compose-shell"><div class="chat-composer"><div id="voiceStatus" class="voice-status-slot">'+voiceStatusMarkup()+'</div><textarea id="chatInput" aria-label="Mensagem para a assistente" rows="1" maxlength="12000" placeholder="Fala comigo…"'+(voiceSession?" readonly":"")+'>'+esc(chatDraft())+'</textarea><div class="chat-compose-actions"><span class="sr-only">Enter envia · Shift+Enter quebra linha</span><div class="buttonset">'+ib(window.PatyLocalVoice?.busy?.()?"Encerrar conversa":"Conversar por voz",window.PatyLocalVoice?.busy?.()?"stop":"mic","companion-local-conversation")+(running?button("Parar resposta","stop","chat-cancel","secondary compact"):'<button id="chatSend" class="primary compact" type="button" data-action="chat-send"'+(voiceSession||!chatDraft().trim()||chatPreparing?' disabled':'')+' title="Enviar" aria-label="Enviar">'+ico("send")+'</button>')+'</div></div></div><p class="chat-privacy sr-only">'+ico("shield")+' Não envie senhas. A conversa usa apenas IA autorizada.'+'</p></div></section></div>';
+  return '<div class="chat-layout">'+chatHistory()+'<section class="chat-board">'+companionHead()+'<div class="chat-log" id="chatLog" data-chat="'+esc(chatKey())+'" role="log" aria-live="polite" aria-label="Conversa">'+chatTimeline(messages,safeData(chat?.operators))+(running||chatPreparing?'<div data-entry="working" class="chat-working"><span class="spinner"></span><span>'+esc(chatPreparing?"Preparando a conversa…":assistantName()+" está pensando…")+'</span></div>':"")+(error?'<div data-entry="error" class="chat-error" role="alert">'+ico("alert")+'<span>'+esc(error)+'</span></div>':"")+'</div><div class="chat-compose-shell"><div class="chat-composer"><div id="voiceStatus" class="voice-status-slot">'+voiceStatusMarkup()+'</div><textarea id="chatInput" aria-label="Mensagem para a assistente" rows="2" maxlength="12000" placeholder="'+(pilotMode?"Diga o que quer que eu faça…":"Fala comigo…")+'"'+(voiceSession?" readonly":"")+'>'+esc(chatDraft())+'</textarea><div class="chat-compose-actions"><span class="sr-only">Enter envia · Shift+Enter quebra linha</span><div class="buttonset">'+ib(window.PatyLocalVoice?.busy?.()?"Encerrar conversa":"Conversar por voz",window.PatyLocalVoice?.busy?.()?"stop":"mic","companion-local-conversation")+(running?button("Parar resposta","stop","chat-cancel","secondary compact"):'<button id="chatSend" class="primary compact" type="button" data-action="chat-send"'+(voiceSession||!chatDraft().trim()||chatPreparing?' disabled':'')+' title="Enviar" aria-label="Enviar">'+ico("send")+'</button>')+'</div></div></div><p class="chat-privacy sr-only">'+ico("shield")+' Não envie senhas. A conversa usa apenas IA autorizada.'+'</p></div></section></div>';
 }
 async function openChat(id){
   if(deletedChats.has(String(id)))return;
@@ -855,7 +899,7 @@ async function submitChat(session=null){
       if(!r.handled)throw Error("Comando informativo não reconhecido.");
       chatDrafts.set(chatKey(id),"");chatFollow.add(chatKey(id));await refresh(true);return;
     }
-    if(decision.route==="computer"&&!session){
+    if((decision.route==="computer"||(pilotMode&&decision.conversation_only!==true))&&!session){
       stopDictation();
       if(session&&voiceSession===session)stopVoiceConversation();
       await startComputerOperation(typeof decision.objective==="string"&&decision.objective?decision.objective:text,false,true);return;
@@ -1163,13 +1207,7 @@ async function handle(btn){
    case "companion-exit":window.PatyCompanion?.exit?.();break;
    case "companion-vision":window.PatyVision?.open?.();break;
    case "companion-local-voice":window.PatyLocalVoice?.open?.();break;
-   case "companion-pilot":{
-     const objective=chatDraft().trim();
-     if(!objective){await showComputerSettings();break;}
-     if(chatPreparing||chatJobs.has(chatKey())||chat?.status==="running"){toast("Aguarde ou pare a resposta atual.",true);break;}
-     confirm("Executar no computador?",objective,async()=>{stopDictation();stopVoiceConversation();await startComputerOperation(objective,false,true)},"Executar");
-     break;
-   }
+   case "companion-pilot":await activatePilot();break;
    case "companion-share":if(window.stage?.isSharing?.())window.stage.stopSharing();else if(window.stage?.canShare?.())confirm("Compartilhar uma janela?","Uma imagem da janela escolhida poderá ser enviada para a OpenAI a cada cinco segundos durante a ligação ativa. Não compartilhe senhas nem dados privados. Você pode parar a visão a qualquer momento.",()=>window.stage.toggle(true),"Escolher janela");break;
    case "chat-new":await newChat();break;
    case "chat-open":await openChat(id);break;
@@ -1185,7 +1223,8 @@ async function handle(btn){
    case "realtime-stop":await realtimeStop("Ligação encerrada.");break;
    case "realtime-audio":if(realtimeSession)await realtimePlay(realtimeSession);break;
    case "computer-settings":await showComputerSettings();break;
-   case "computer-revoke":revokeComputer();break;
+   case "computer-rules":await showComputerRules();break;
+   case "computer-revoke":await revokeComputer();break;
    case "model-fallback-open":await showModelFallback(id||null);break;
    case "model-fallback-revoke":revokeModelFallback(id);break;
    case "operator-local-test":setChatDraft("Abra a Calculadora, calcule 12 + 8 e diga o resultado.");await submitChat();break;
