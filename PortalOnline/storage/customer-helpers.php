@@ -1,0 +1,21 @@
+<?php
+declare(strict_types=1);
+function customer_icon(string $key): string{return portal_icon($key);}
+function device_status(array $d): string {return acc_online($d)?'<span class="badge active">Online</span>':'<span class="badge closed">Offline</span>';}
+function device_paused(array $d): bool{return !empty($d['paused']);}
+function device_authorized(array $d): bool{return !device_paused($d)&&(!empty($d['allow_mission'])||!empty($d['allow_computer']));}
+function device_search_normalize(string $s):string{
+ // Match the no-script fallback to the accent-insensitive client search.
+ $s=strtr($s,['Á'=>'a','À'=>'a','Â'=>'a','Ã'=>'a','Ä'=>'a','á'=>'a','à'=>'a','â'=>'a','ã'=>'a','ä'=>'a','É'=>'e','È'=>'e','Ê'=>'e','Ë'=>'e','é'=>'e','è'=>'e','ê'=>'e','ë'=>'e','Í'=>'i','Ì'=>'i','Î'=>'i','Ï'=>'i','í'=>'i','ì'=>'i','î'=>'i','ï'=>'i','Ó'=>'o','Ò'=>'o','Ô'=>'o','Õ'=>'o','Ö'=>'o','ó'=>'o','ò'=>'o','ô'=>'o','õ'=>'o','ö'=>'o','Ú'=>'u','Ù'=>'u','Û'=>'u','Ü'=>'u','ú'=>'u','ù'=>'u','û'=>'u','ü'=>'u','Ç'=>'c','ç'=>'c']);
+ return strtolower(trim($s));
+}
+function device_filter_matches(array $d,string $search,string $filter):bool{
+ if($search!==''&&!str_contains(device_search_normalize((string)$d['name']),device_search_normalize($search)))return false;
+ return match($filter){'online'=>acc_online($d),'offline'=>!acc_online($d),'paused'=>device_paused($d),'authorized'=>device_authorized($d),'unauthorized'=>!device_authorized($d),default=>true};
+}
+function device_action_form(string $action,array $d,string $label,string $icon,string $extra=''):string{
+ return '<form method="post" class="device-action-form">'.csrf().'<input type="hidden" name="action" value="'.e($action).'"><input type="hidden" name="device" value="'.e($d['id']).'">'.$extra.'<button class="btn ghost" type="submit">'.customer_icon($icon).e($label).'</button></form>';
+}
+function client_empty(string $title,string $desc,string $icon='computer'):void{echo '<div class="client-empty">'.customer_icon($icon).'<strong>'.e($title).'</strong><p>'.e($desc).'</p></div>';}
+function customer_date(int $ts): string {if(!$ts)return 'Ainda não conectado';return (new DateTimeImmutable('@'.$ts))->setTimezone(new DateTimeZone('America/Belem'))->format('d/m/Y H:i');}
+function client_entitle():void {echo '<div class="panel client-empty">'.customer_icon('shield').'<strong>Ative um plano para liberar a Central</strong><p>Escolha um plano e acompanhe a aprovação na tua conta.</p><a class="btn primary" href="/?view=billing">Consultar planos</a></div>';}

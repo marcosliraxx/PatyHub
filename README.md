@@ -1,4 +1,4 @@
-# PatyHub Premium 4.0.6 — Central unificada
+# PatyHub Premium 4.0.7 — Central unificada
 
 Projeto Windows em homologação, derivado da versão 3.0 do Codex. Este canal público preserva o canal anterior ArcMod.
 
@@ -8,14 +8,14 @@ Conversas, missões, agentes, provedores, memória, metas, monitoramento, pesqui
 
 ## Uso
 - A Central abre por padrão em http://127.0.0.1:8766. Reinícios e atualizações usam o mesmo endereço; conflitos não são desviados silenciosamente.
-- Extraia o ZIP inteiro e execute somente INSTALAR.vbs. O instalador reutiliza Python e dependências, mantém backup dos dados locais e reutiliza o Ollama já disponível. Novos recursos pesados ficam opcionais na Central de Recursos.
+- Extraia o ZIP inteiro e execute somente INSTALAR.vbs. O instalador reutiliza Python e dependências, mantém backup dos dados locais e reutiliza o Ollama já disponível, ou prepara o modelo leve conforme a opção do instalador. Após confirmar a conta, a IA local é detectada e testada automaticamente. Recursos extras permanecem opcionais.
 - Feche a Central anterior antes da instalação. O computador permanece com a mesma conta Windows para acesso às credenciais protegidas.
 - Para futuras atualizações, basta clicar no botão Atualizar do cabeçalho. O código é público, não é necessário token. O canal desta edição é homologacao-3.
 - Acompanhamento móvel: servidor próprio HTTPS no cPanel, pareamento local de uso único e fila com permissões existentes. Tailscale continua disponível como opção. A Central precisa ficar em execução.
 - As funcionalidades locais e a arquitetura corporativa planejada estão detalhadas em PatyHubPremium/COMPARATIVO_PROJETO.txt e PatyHubPremium/LEIA-ME.txt. Integrações que exigem infraestrutura ou credenciais não são ativadas automaticamente.
 
 ## Assistente expansível
-- Assistente animada é a primeira tela. A Central corporativa continua acessível. O widget flutuante do Windows aparece ao lado da janela e pode ser ocultado.
+- Assistente animada é a primeira tela. Todas as configurações e ferramentas abrem no painel lateral da própria assistente. O widget flutuante do Windows aparece ao lado da janela e pode ser ocultado.
 - Central de Recursos verifica hardware e prepara Ollama, transcrição local e biblioteca de imagens mediante confirmação.
 - Visão da tela exige seleção, revisão e consentimento; o modo operador mantém autorizações existentes.
 - Transcrição offline e voz local dependem do modelo instalado e das vozes do Windows.

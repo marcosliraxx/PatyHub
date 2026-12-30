@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="paty-version" content="4.0.6">
+  <meta name="paty-version" content="4.0.7">
   <meta name="paty-token" content="__PATY_TOKEN__">
   <meta name="color-scheme" content="light">
   <title>PatyHub Premium · Empresa Digital</title>
@@ -49,9 +49,10 @@
       <header class="topbar">
         <div class="topbar-left">
           <button class="iconbutton mobile-toggle" id="menuToggle" aria-label="Abrir menu" title="Menu"></button>
-          <div class="crumb"><span>Central</span><span class="crumb-sep">/</span><strong id="breadcrumb">Visão geral</strong></div>
+          <div class="crumb"><span>PatyHub</span><span class="crumb-sep">/</span><strong id="breadcrumb">Visão geral</strong></div>
         </div>
         <div class="topbar-actions">
+          <button type="button" class="iconbutton" id="assistantSettings" data-action="nav" data-page="control" title="Configurações e ferramentas" aria-label="Configurações e ferramentas"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/><circle cx="8" cy="6" r="2"/><circle cx="16" cy="12" r="2"/><circle cx="10" cy="18" r="2"/></svg></button>
           <span id="patyClock" class="neural-clock" aria-label="Horário de Belém"></span>
           <span id="realtimeStatus" class="realtime-status" hidden></span>
           <button type="button" class="iconbutton" id="refreshButton" title="Atualizar sistema" aria-label="Atualizar sistema"></button>
@@ -74,7 +75,11 @@
       <main id="content" tabindex="-1" aria-live="off">
         <div class="loading"><span class="spinner"></span> Carregando tua empresa digital...</div>
       </main>
-      <footer class="footer"><span><span id="brandFooter">PatyHub</span> · v4.0.6</span><span class="footer-end"><span>Empresa digital · Controle por missão</span><span class="connection-dot pending" id="health" role="status" title="Conectando à Central local"><span class="pulse" aria-hidden="true"></span><span id="connection" class="sr-only">Conectando à Central local</span></span></span></footer>
+      <section id="assistantDrawer" class="assistant-drawer" aria-label="Painel lateral da Paty" hidden>
+        <header class="drawer-head"><button class="iconbutton" type="button" data-action="nav" data-page="control" title="Todas as configurações" aria-label="Todas as configurações">☰</button><div><small>PATY · CONFIGURAÇÕES</small><strong id="drawerTitle">Configurações</strong></div><button type="button" class="iconbutton" data-action="nav" data-page="chat" title="Fechar painel" aria-label="Fechar painel">×</button></header>
+        <div id="drawerContent" tabindex="-1"></div>
+      </section>
+      <footer class="footer"><span><span id="brandFooter">PatyHub</span> · v4.0.7</span><span class="footer-end"><span>Empresa digital · Controle por missão</span><span class="connection-dot pending" id="health" role="status" title="Conectando à Central local"><span class="pulse" aria-hidden="true"></span><span id="connection" class="sr-only">Conectando à Central local</span></span></span></footer>
     </div>
   </div>
   <audio id="realtimeAudio" autoplay playsinline hidden></audio>

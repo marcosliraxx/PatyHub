@@ -4,40 +4,55 @@
   if (!shell || !document.querySelector("[data-live-panel]")) return;
   let busy = false, stale = false;
   const label = document.querySelector("[data-live-status]");
-  // A periodic status update must never erase an objective being edited.
-  document.addEventListener("input", event => {
+  // Keep text and mode choices while polling. A refreshed permission state can
+  // disable the send button without erasing the user's unfinished objective.
+  function markDraft(event) {
     const composer = event.target.closest?.('[data-live-panel="composer"]');
     if (composer) composer.dataset.dirty = "1";
-  });
-  function lockComposer(message) {
-    stale = true;
-    for (const control of document.querySelectorAll('[data-live-panel="composer"] button[type="submit"]')) control.disabled = true;
-    if (label) label.textContent = message;
   }
+  document.addEventListener("input", markDraft);
+  document.addEventListener("change", markDraft);
+  function setStatus(message) { if (label) label.textContent = message; }
+  function disableSend() {
+    for (const control of document.querySelectorAll('[data-live-panel="composer"] button[type="submit"]')) control.disabled = true;
+  }
+  function lockComposer(message) { stale = true; disableSend(); setStatus(message); }
+  function replacePanel(panel, replacement) {
+    if (!panel || !replacement || panel.outerHTML === replacement.outerHTML) return;
+    const timeline = panel.dataset.livePanel === "history";
+    const scroll = timeline ? panel.scrollTop : 0;
+    const nearEnd = timeline && panel.scrollHeight - panel.clientHeight - scroll < 48;
+    const node = document.importNode(replacement, true);
+    panel.replaceWith(node);
+    if (timeline) node.scrollTop = nearEnd ? node.scrollHeight : scroll;
+  }
+  function nextPanel(next, name) { return next.querySelector('[data-live-panel="' + name + '"]'); }
+  function currentPanel(name) { return document.querySelector('[data-live-panel="' + name + '"]'); }
+  function updatePanel(next, name) { replacePanel(currentPanel(name), nextPanel(next,name)); }
   async function refresh() {
     if (busy || stale || document.hidden) return;
     busy = true;
     try {
-      // Preserve the explicit destination and the mission filter. A refresh
-      // cannot silently switch to another device, even on another tab.
-      const res = await fetch(location.pathname + location.search, { credentials: "same-origin", cache: "no-store", redirect: "error" });
+      // Exact current URL preserves device, mission filter and drawer. Never
+      // let a periodic fetch substitute a different remote target or session.
+      const res = await fetch(location.pathname + location.search, { credentials:"same-origin",cache:"no-store",redirect:"error" });
       if (!res.ok) throw new Error("indisponível");
-      const next = new DOMParser().parseFromString(await res.text(), "text/html");
+      const next = new DOMParser().parseFromString(await res.text(),"text/html");
       const nextShell = next.querySelector(".client-shell");
       if (!nextShell) throw new Error("sessão");
       if (nextShell.dataset.activeDevice !== shell.dataset.activeDevice) {
-        const dot = next.querySelector('[data-live-panel="connection"]');
-        if (dot) document.querySelector('[data-live-panel="connection"]')?.replaceWith(document.importNode(dot, true));
-        const selector = next.querySelector('[data-live-panel="device-selector"]');
-        if (selector) document.querySelector('[data-live-panel="device-selector"]')?.replaceWith(document.importNode(selector, true));
-        // On the management page an invalid previous selection becomes
-        // unselected, without stopping updates to the remaining owned cards.
-        const management = document.querySelector('[data-live-panel="device-cards"]');
-        const nextManagement = next.querySelector('[data-live-panel="device-cards"]');
+        updatePanel(next,"connection"); updatePanel(next,"device-selector");
+        if (nextShell.dataset.activeDevice === "0") {
+          updatePanel(next,"presence"); updatePanel(next,"connections"); updatePanel(next,"history");
+        }
+        // Management may continue without a selected PC after another tab
+        // revokes it. No automatic selection of a different computer.
+        const management = currentPanel("device-cards");
+        const nextManagement = nextPanel(next,"device-cards");
         if (management && nextManagement && nextShell.dataset.activeDevice === "0") {
           shell.dataset.activeDevice = "0";
-          if (!management.contains(document.activeElement) && !management.querySelector("details[open]"))
-            management.replaceWith(document.importNode(nextManagement, true));
+          if (!management.contains(document.activeElement) && !management.querySelector("details[open]")) replacePanel(management,nextManagement);
+          updatePanel(next,"composer");
           document.dispatchEvent(new window.Event("portal:live-updated"));
           return;
         }
@@ -45,13 +60,11 @@
         return;
       }
       const panels = [...document.querySelectorAll("[data-live-panel]")];
-      if (!panels.every(panel => next.querySelector('[data-live-panel="' + panel.dataset.livePanel + '"]'))) throw new Error("sessão");
+      if (!panels.every(panel => nextPanel(next,panel.dataset.livePanel))) throw new Error("sessão");
       let unavailableDraft = false;
       for (const panel of panels) {
-        const replacement = next.querySelector('[data-live-panel="' + panel.dataset.livePanel + '"]');
+        const replacement = nextPanel(next,panel.dataset.livePanel);
         if (panel.contains(document.activeElement) || panel.querySelector("details[open]") || panel.dataset.dirty === "1") {
-          // If a different session pauses access or withdraws a permission, the
-          // current draft must survive but the submit button cannot stay enabled.
           if (panel.dataset.livePanel === "composer") {
             const button = panel.querySelector('button[type="submit"]');
             const mode = panel.querySelector('[name="kind"]')?.value;
@@ -59,21 +72,19 @@
             const stillAllowed = !!replacement.querySelector('button[type="submit"]') &&
               !!nextKind && (nextKind.tagName === "SELECT" ?
                 [...nextKind.options].some(option => option.value === mode) : nextKind.value === mode);
-            if (button) {
-              button.disabled = !stillAllowed;
-              unavailableDraft = !stillAllowed;
-            }
+            if (button) { button.disabled = !stillAllowed; unavailableDraft = !stillAllowed; }
           }
           continue;
         }
-        panel.replaceWith(document.importNode(replacement, true));
+        replacePanel(panel,replacement);
       }
       document.dispatchEvent(new window.Event("portal:live-updated"));
-      if (label) label.textContent = unavailableDraft ? "Acesso indisponível ou modo não autorizado. Teu rascunho foi mantido." : "Atualizado às " + new Date().toLocaleTimeString("pt-BR");
+      setStatus(unavailableDraft ? "Acesso indisponível ou modo não autorizado. Teu rascunho foi mantido." : "Atualizado às " + new Date().toLocaleTimeString("pt-BR",{timeZone:"America/Belem"}));
     } catch {
-      if (label) label.textContent = "Atualização automática indisponível. Recarregue a página.";
+      disableSend();
+      setStatus("Atualização automática indisponível. Teu rascunho foi mantido; aguarde ou recarregue.");
     } finally { busy = false; }
   }
-  window.setInterval(refresh, 8000);
-  document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
+  window.setInterval(refresh,8000);
+  document.addEventListener("visibilitychange",() => { if (!document.hidden) refresh(); });
 })();

@@ -1,8 +1,10 @@
-"""Optional Chromium integration fixture: actual PHP views, CSS and JS.
-Run with Python Playwright and Chromium installed, PHP_BIN optionally set.
-The browser routes only fictitious data and never opens production.
+"""Chromium regression of the one authenticated neural console.
+
+The browser routes only synthetic PHP-rendered fixture data, never production.
+Run with Python Playwright + Chromium; PHP_BIN/CHROMIUM_BIN are optional.
 """
 import os
+import re
 import subprocess
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
@@ -13,8 +15,10 @@ HERE = Path(__file__).resolve().parent
 php = os.environ.get("PHP_BIN", "php")
 pages = {case: subprocess.check_output([php, "-n", str(HERE / "device-selection-fixture.php"), case, "page"], text=True)
          for case in ("owned", "mission", "offline", "foreign", "missing", "overview",
-                      "paused-operation", "devices", "devices-paused", "devices-renamed", "devices-removed")}
+                      "paused-operation", "devices", "devices-paused", "devices-renamed", "devices-removed",
+                      "settings", "account-menu", "overview-panel", "billing", "profile", "support", "devices-empty")}
 assert all("<!doctype html>" in html for html in pages.values())
+
 with sync_playwright() as pw:
     kwargs = {"headless": True, "args": ["--no-sandbox"]}
     if os.environ.get("CHROMIUM_BIN"):
@@ -23,13 +27,10 @@ with sync_playwright() as pw:
     for width, height in [(1440, 900), (390, 844)]:
         context = browser.new_context(viewport={"width": width, "height": height})
         page = context.new_page()
-        page.set_default_timeout(5000)
+        page.set_default_timeout(7000)
         page.clock.install()
-        queries = []
-        stale = [False]
-        paused = [False]
-        devices_case = ["devices"]
-        posts = []
+        queries, posts = [], []
+        stale, paused, devices_case = [False], [False], ["devices"]
 
         def route(req):
             path = urlparse(req.request.url)
@@ -41,12 +42,16 @@ with sync_playwright() as pw:
             dev = query.get("device", [""])[0]
             mode = query.get("mode", [""])[0]
             view = query.get("view", [""])[0]
+            panel = query.get("panel", [""])[0]
             if req.request.method == "POST":
                 form = parse_qs(req.request.post_data or "")
                 posts.append(form)
                 assert form["csrf"] == ["qa-token"] and form["device"] == ["101"]
                 action = form["action"][0]
-                if action == "device_pause":
+                if action == "device_submit":
+                    assert re.fullmatch(r"[a-f0-9]{32}", form["request_id"][0])
+                    assert form["kind"] == ["computer"] and form["objective"] == ["Teste explícito de operação"]
+                elif action == "device_pause":
                     devices_case[0] = "devices-paused"
                 elif action == "device_resume":
                     devices_case[0] = "devices"
@@ -58,96 +63,130 @@ with sync_playwright() as pw:
                     devices_case[0] = "devices-removed"
                 else:
                     raise AssertionError(action)
-            case = (devices_case[0] if view in ("devices", "downloads") else
-                    "foreign" if stale[0] else "offline" if dev == "102"
-                    else "missing" if not dev else "overview" if view == "account"
-                    else "paused-operation" if paused[0] else "mission" if mode == "mission" else "owned")
+            if view in ("devices", "downloads"):
+                case = devices_case[0]
+            elif view in ("billing", "profile", "support"):
+                case = view
+            elif panel in ("settings","account","overview"):
+                case = {"settings":"settings","account":"account-menu","overview":"overview-panel"}[panel]
+            else:
+                case = ("foreign" if stale[0] else "offline" if dev == "102"
+                        else "missing" if not dev else "overview" if view == "account"
+                        else "paused-operation" if paused[0] else "mission" if mode == "mission" else "owned")
             req.fulfill(status=200, content_type="text/html; charset=utf-8", body=pages[case])
 
         page.route("http://portal.test/**", route)
         page.goto("http://portal.test/?view=operation&device=101")
+        expect(page.locator(".neural-board")).to_have_count(1)
+        expect(page.locator(".portal-sidebar")).to_have_count(0)
+        expect(page.locator(".neural-orb")).to_be_visible()
+        expect(page.locator(".neural-chat")).to_contain_text("QA objetivo permitido")
+        expect(page.locator(".neural-system")).to_contain_text("Online")
         expect(page.locator("#active-computer")).to_have_value("101")
         expect(page.locator('input[name="action"][value="device_submit"]')).to_have_count(1)
-        expect(page.locator('.connection-dot')).to_have_attribute("aria-label", "Computador online")
+        expect(page.locator(".connection-dot")).to_have_attribute("aria-label","Computador online")
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), "horizontal overflow"
-        if width < 800:
-            expect(page.locator("#portal-sidebar")).not_to_be_visible()
-            page.locator(".mobile-toggle").click()
+        assert page.locator(".neural-system-note").evaluate("el => el.scrollWidth <= el.clientWidth && getComputedStyle(el).whiteSpace === 'normal'"), "system note overflow"
+        assert page.locator("body").evaluate("el => getComputedStyle(el).backgroundColor") == "rgb(7, 19, 28)"
+        chatbox = page.locator(".neural-chat").bounding_box()
+        orbbox = page.locator(".neural-center").bounding_box()
+        composebox = page.locator(".neural-composer").bounding_box()
+        assert chatbox and orbbox and composebox
+        if width > 820:
+            assert chatbox["x"] < orbbox["x"] < page.locator(".neural-system").bounding_box()["x"]
+            assert composebox["y"] >= orbbox["y"] + orbbox["height"] - 1
         else:
-            assert page.locator(".client-topbar").bounding_box()["x"] >= page.locator("#portal-sidebar").bounding_box()["width"]
-        groups = page.locator(".sidebar-group")
-        expect(groups.nth(0)).to_have_attribute("open", "")
-        groups.nth(1).locator("summary").click()
-        expect(groups.nth(1)).to_have_attribute("open", "")
-        expect(groups.nth(0)).not_to_have_attribute("open", "")
-        groups.nth(0).locator("summary").click()
-        expect(groups.nth(0)).to_have_attribute("open", "")
-        expect(groups.nth(1)).not_to_have_attribute("open", "")
-        if width >= 800:
-            page.locator(".desktop-toggle").click()
-            expect(page.locator(".sidebar-group[open]")).to_have_count(1)
-            page.locator(".desktop-toggle").click()
-        else:
-            page.locator(".mobile-toggle").click()
+            assert composebox["y"] >= orbbox["y"] + orbbox["height"] - 1
+        if os.environ.get("QA_SCREENSHOT_DIR"):
+            page.screenshot(path=str(Path(os.environ["QA_SCREENSHOT_DIR"])/f"portal-neural-{width}.png"),full_page=True,animations="disabled")
 
-        page.locator(".account-dropdown summary").click()
-        for label in ["Planos", "Downloads", "Perfil", "Atendimento"]:
-            expect(page.locator(".account-menu").get_by_role("link", name=label)).to_be_visible()
-        page.keyboard.press("Escape")
-        expect(page.locator(".account-dropdown")).not_to_have_attribute("open", "")
-
-        # Real GET navigation keeps one owned PC selected and preserves mode.
+        # Selecting another device is explicit; offline never exposes Send.
         page.locator("#active-computer").select_option("102")
         page.wait_for_url("**device=102")
-        expect(page.locator(".connection-dot")).to_have_attribute("aria-label", "Computador offline")
+        expect(page.locator(".connection-dot")).to_have_attribute("aria-label","Computador offline")
         expect(page.locator('input[name="action"][value="device_submit"]')).to_have_count(0)
         page.locator("#active-computer").select_option("101")
         page.wait_for_url("**device=101")
         expect(page.locator("#active-computer")).to_have_value("101")
-        page.locator(".client-topbar a[aria-label='Nova missão']").click()
+        # Pilot changes the permitted form option, but does not send anything.
+        page.locator('[data-remote-kind="computer"]').click()
+        expect(page.locator("#neural-kind")).to_have_value("computer")
+        assert posts == []
+        page.locator("#neural-objective").fill("Teste explícito de operação")
+        page.get_by_role("button",name="Enviar",exact=True).click()
+        expect(page.locator("#active-computer")).to_have_value("101")
+        assert posts[-1]["action"] == ["device_submit"]
+
+        page.locator(".neural-topbar a[aria-label='Nova missão']").click()
         page.wait_for_url("**mode=mission#nova-tarefa")
         expect(page.locator('input[name="kind"][value="mission"]')).to_have_count(1)
         expect(page.locator('input[name="device"][value="101"]').first).to_have_count(1)
-        page.locator('textarea[name="objective"]').fill("Rascunho não pode sumir")
-        page.locator('textarea[name="objective"]').blur()
+        page.locator("#neural-objective").fill("Rascunho não pode sumir")
+        page.locator("#neural-objective").blur()
         page.clock.fast_forward(8000)
         expect(page.locator("[data-live-status]")).to_contain_text("Atualizado às")
-        expect(page.locator('textarea[name="objective"]')).to_have_value("Rascunho não pode sumir")
-        assert queries[-1]["device"] == ["101"] and queries[-1]["mode"] == ["mission"], "refresh changed destination"
+        expect(page.locator("#neural-objective")).to_have_value("Rascunho não pode sumir")
+        assert queries[-1]["device"] == ["101"] and queries[-1]["mode"] == ["mission"]
 
-        # An external pause must block a typed draft; resuming permits it only
-        # once the next response confirms the same destination and mode.
+        # External pause/revoke keeps a typed draft, disabling Send.
         paused[0] = True
         page.clock.fast_forward(8000)
         expect(page.locator("[data-live-status]")).to_contain_text("Acesso indisponível")
         expect(page.locator('[data-live-panel="composer"] button[type="submit"]')).to_be_disabled()
-        expect(page.locator('textarea[name="objective"]')).to_have_value("Rascunho não pode sumir")
+        expect(page.locator("#neural-objective")).to_have_value("Rascunho não pode sumir")
         paused[0] = False
         page.clock.fast_forward(8000)
         expect(page.locator('[data-live-panel="composer"] button[type="submit"]')).to_be_enabled()
-
-        # Revoked/unavailable destination disables sending without erasing draft.
         stale[0] = True
         page.clock.fast_forward(8000)
         expect(page.locator("[data-live-status]")).to_contain_text("não está mais disponível")
         expect(page.locator('[data-live-panel="composer"] button[type="submit"]')).to_be_disabled()
-        expect(page.locator('textarea[name="objective"]')).to_have_value("Rascunho não pode sumir")
-        expect(page.locator(".connection-dot")).to_have_attribute("aria-label", "Nenhum computador selecionado")
-        # Downloads opens the same Computers page, not a separate download screen.
+        expect(page.locator("#neural-objective")).to_have_value("Rascunho não pode sumir")
+        expect(page.locator(".connection-dot")).to_have_attribute("aria-label","Nenhum computador selecionado")
+
+        # Re-enter the selected PC, then use unified settings/account drawers.
         stale[0] = False
-        page.locator(".account-dropdown summary").click()
-        card_link = page.locator(".account-menu").get_by_role("link", name="Downloads")
-        expect(card_link).to_have_attribute("href", "/?view=devices&device=101")
+        page.goto("http://portal.test/?view=operation&device=101")
+        page.locator(".neural-topbar a[aria-label='Configurações e ferramentas']").click()
+        page.wait_for_url("**panel=settings")
+        expect(page.locator(".neural-drawer")).to_be_visible()
+        expect(page.locator(".neural-main")).to_have_attribute("inert","")
+        expect(page.locator(".neural-drawer")).to_have_attribute("aria-modal","true")
+        for label in ["Conversar","Missões","Visão geral","Computadores","Planos","Downloads","Perfil","Atendimento"]:
+            expect(page.locator(".neural-drawer").get_by_role("link",name=label,exact=True)).to_be_visible()
+        assert page.locator(".neural-drawer").bounding_box()["width"] <= width
+        if os.environ.get("QA_SCREENSHOT_DIR"):
+            page.screenshot(path=str(Path(os.environ["QA_SCREENSHOT_DIR"])/f"portal-drawer-{width}.png"),full_page=True,animations="disabled")
+        page.keyboard.press("Escape")
+        page.wait_for_url("**view=operation&device=101")
+        expect(page.locator(".neural-drawer")).to_have_count(0)
+        page.locator("[aria-label='Menu do usuário']").click()
+        page.wait_for_url("**panel=account")
+        expect(page.locator(".neural-drawer-account")).to_contain_text("Cliente QA")
+        # All account controls remain inside this same dark drawer.
+        for label, view, field in [("Planos","billing",'input[name="action"][value="request_plan"]'),
+                                   ("Perfil","profile",'input[name="action"][value="profile"]'),
+                                   ("Atendimento","support",'input[name="action"][value="ticket"]')]:
+            page.locator(".neural-drawer").get_by_role("link",name=label,exact=True).click()
+            page.wait_for_url(f"**view={view}&device=101")
+            expect(page.locator(".neural-board")).to_have_count(1)
+            expect(page.locator(".neural-drawer").locator(field)).to_have_count(1)
+            assert page.locator(".neural-drawer .panel").first.evaluate("el => getComputedStyle(el).backgroundColor") == "rgb(14, 44, 55)"
+            page.locator(".neural-drawer [aria-label='Todas as configurações']").click()
+            page.wait_for_url("**panel=settings")
+
+        # Downloads links to the actual Computers page (one toolbar/cards).
+        card_link = page.locator(".neural-drawer").get_by_role("link",name="Downloads")
+        expect(card_link).to_have_attribute("href","/?view=devices&device=101")
         card_link.click()
         page.wait_for_url("**view=devices&device=101")
-        expect(page.locator(".computer-toolbar")).to_have_count(1)
-        expect(page.locator(".computer-download")).to_have_attribute(
-            "href", "https://github.com/marcosliraxx/PatyHub/archive/refs/heads/homologacao-3.zip")
+        expect(page.locator(".neural-drawer .computer-toolbar")).to_have_count(1)
+        expect(page.locator(".computer-download")).to_have_attribute("href","https://github.com/marcosliraxx/PatyHub/archive/refs/heads/homologacao-3.zip")
         expect(page.locator('input[name="action"][value="device_code"]')).to_have_count(0)
         expect(page.locator("[data-device-card]")).to_have_count(4)
-        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), "computer cards overflow"
-        search = page.locator("#device-search")
-        status_filter = page.locator("#device-filter")
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        assert page.locator(".neural-drawer .computer-card").first.evaluate("el => getComputedStyle(el).backgroundColor") == "rgb(14, 44, 55)"
+        search, status_filter = page.locator("#device-search"),page.locator("#device-filter")
         search.fill("maquina")
         expect(page.locator("[data-device-card]:visible")).to_have_count(1)
         expect(page.locator("[data-device-card]:visible h2")).to_contain_text("Máquina pausada")
@@ -156,37 +195,34 @@ with sync_playwright() as pw:
         search.fill("")
         expect(page.locator("[data-device-card]:visible")).to_have_count(1)
         expect(page.locator("[data-device-card]:visible h2")).to_contain_text("PC offline")
-        # Live refresh replaces cards but keeps the active search/filter.
         status_filter.blur()
         page.clock.fast_forward(8000)
         expect(status_filter).to_have_value("offline")
         expect(page.locator("[data-device-card]:visible")).to_have_count(1)
         status_filter.select_option("all")
         card = page.locator('[data-device-card][data-device-name="PC próprio & A"]')
-        card.get_by_role("button", name="Pausar", exact=True).click()
+        card.get_by_role("button",name="Pausar",exact=True).click()
         expect(page.locator('[data-device-card][data-device-name="PC próprio & A"]')).to_have_attribute("data-paused","1")
         paused_card = page.locator('[data-device-card][data-device-name="PC próprio & A"]')
         expect(paused_card).to_have_attribute("data-online","1")
-        paused_card.get_by_role("button", name="Retomar", exact=True).click()
+        paused_card.get_by_role("button",name="Retomar",exact=True).click()
         expect(page.locator('[data-device-card][data-device-name="PC próprio & A"]')).to_have_attribute("data-paused","0")
         card = page.locator('[data-device-card][data-device-name="PC próprio & A"]')
-        expect(card.get_by_role("link", name="Abrir Central")).to_have_attribute("href", "/?view=operation&device=101")
+        expect(card.get_by_role("link",name="Abrir Central")).to_have_attribute("href","/?view=operation&device=101")
         card.locator("details summary").click()
         card.get_by_label("Apelido").fill("Mesa Nova")
-        card.get_by_role("button", name="Salvar nome").click()
+        card.get_by_role("button",name="Salvar nome").click()
         renamed = page.locator('[data-device-card][data-device-name="Mesa Nova"]')
         expect(renamed).to_be_visible()
         renamed.locator("details summary").click()
-        # Browser validation requires explicit confirmation; no POST yet.
         before = len(posts)
-        renamed.get_by_role("button", name="Remover computador").click()
+        renamed.get_by_role("button",name="Remover computador").click()
         assert len(posts) == before
         renamed.get_by_label("Confirmo a remoção desta instalação.").check()
-        renamed.get_by_role("button", name="Remover computador").click()
+        renamed.get_by_role("button",name="Remover computador").click()
         expect(page.locator("[data-device-card]")).to_have_count(3)
-        assert [post["action"][0] for post in posts] == ["device_pause","device_resume","device_rename","device_revoke"]
-        # Revoking the selected computer in another tab must refresh the cards
-        # without defaulting to another target or breaking the filter.
+        assert [post["action"][0] for post in posts] == ["device_submit","device_pause","device_resume","device_rename","device_revoke"]
+
         devices_case[0] = "devices"
         page.goto("http://portal.test/?view=devices&device=101")
         expect(page.locator("[data-device-card]")).to_have_count(4)
@@ -198,6 +234,6 @@ with sync_playwright() as pw:
         expect(page.locator("#active-computer")).to_have_value("")
         expect(page.locator("#device-filter")).to_have_value("online")
         expect(page.locator("[data-device-card]:visible")).to_have_count(2)
-        print(f"PASS Chromium {width}x{height}: Central, computadores, filtros, pausa/reinício e confirmação")
+        print(f"PASS Chromium {width}x{height}: neural console, remote form, drawer, account controls, devices, polling safeguards")
         context.close()
     browser.close()

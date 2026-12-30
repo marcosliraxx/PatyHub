@@ -1,3 +1,11 @@
+PATYHUB 4.0.7
+- Uma interface da Paty: configurações, recursos, histórico e ferramentas no painel lateral.
+- Ollama detectado e testado automaticamente após autorização da conta; modo local, automático ou online.
+- Respostas instantâneas de hora, data e memória livre, sem IA.
+- Conversa contínua local por voz, somente após consentimento; microfone parado durante resposta.
+- Orb de partículas animado, cores e voz portuguesa local ajustáveis; atalho flutuante separado.
+- Acesso a computadores e celular preservado. Execução real em Windows e download de módulos ainda exigem homologação.
+
 PATYHUB 4.0.6
 - A Paty abre diretamente em console neural, com esfera animada, conversa, estado real do computador, voz, visão e piloto.
 - Widget independente de Windows visível ao lado da janela, ocultável; sem microfone automático.

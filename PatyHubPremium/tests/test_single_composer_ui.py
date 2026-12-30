@@ -46,12 +46,12 @@ item.getBoundingClientRect=()=>({top:80,bottom:180});
 c.restoreChatAnchor(log,anchor,false);assert.equal(log.scrollTop,160);
 c.restoreChatAnchor(log,anchor,true);assert.equal(log.scrollTop,1000);
 let calls=[],decision={route:'computer'},draft='Abra a calculadora';
-let p={
+let p={window:{},
   chatDraft:()=>draft,chatPreparing:false,chatJobs:new Map(),chatKey:()=>1,chat:{},chatErrors:new Map(),
   page:'chat',voiceSession:null,timedPost:async(path,body)=>{calls.push(path);return decision;},
   syncChatComposer:()=>{},syncVoiceUi:()=>{},stopDictation:()=>{},stopVoiceConversation:()=>{},
   startComputerOperation:async(...args)=>calls.push(args),render:()=>{},toast:()=>{},
-  data:{providers:[]},providerReady:()=>false,modalOpen:()=>calls.push('chat path'),note:x=>x,navigate:()=>{},
+  bootstrapInfo:{state:"needs_prepare"},data:{providers:[]},providerReady:()=>false,modalOpen:()=>calls.push('chat path'),note:x=>x,navigate:()=>{},
   modalCleanup:null
 };
 vm.createContext(p);vm.runInContext(route,p);

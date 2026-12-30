@@ -171,7 +171,18 @@ class ChatService:
     def _draft_hash(self,chat,text):
         recent=[(m["id"],m["role"],m["text"]) for m in chat["messages"][-12:] if m["role"] in {"user","assistant"}]
         return hashlib.sha256(json.dumps([recent,text],ensure_ascii=False).encode("utf-8")).hexdigest()
-    def prepare(self,id,text=None):
+    @staticmethod
+    def _safe_local_pair(pair):
+        # Only known downloaded, tested local model routes receive the implicit
+        # permission that a user's typed/local-voice message grants. No cloud
+        # alias, arbitrary loopback proxy, external endpoint or model fallback.
+        p,secret=pair
+        return (not secret and p.get("adapter")=="openai" and
+            p.get("url","").rstrip("/") in {"http://127.0.0.1:11434/v1","http://localhost:11434/v1",
+                "http://127.0.0.1:11434/v1/chat/completions","http://localhost:11434/v1/chat/completions"} and
+            p.get("model") in {"llama3.2:1b","qwen3.5:2b"} and bool(p.get("connection_tested_at")) and
+            p.get("connection_tested_model")==p.get("model") and p.get("generation_pending") is not True)
+    def prepare(self,id,text=None,brain=None):
         with self.engine.lock,self.lock:
             if not account_allowed(self.engine):raise ChatError(ACCESS_MESSAGE)
             if self.closed or self.engine.closing:raise ChatError("A Central está encerrando.")
@@ -181,14 +192,45 @@ class ChatService:
             ready=self.engine._ready_auto_providers()
             if not ready:raise ChatError("Conecte, teste e salve um provedor de IA antes de conversar.")
             pairs=[self.engine._provider_snapshot(p["id"]) for p in ready]
+            if brain is not None and brain not in {"auto","local","online"}:raise ChatError("Escolha local, online ou automático.")
+            if brain in {"auto","local"}:
+                local=[(p,k) for p,k in pairs if self._safe_local_pair((p,k))]
+                if local:
+                    local.sort(key=lambda pair:(pair[0]["model"]!="llama3.2:1b",pair[0]["id"]))
+                    # Use the lightest known local model, no silent switch to cloud.
+                    pairs=local[:1]
+                elif brain=="local":raise ChatError("A IA local ainda não está pronta. Abra Recursos para preparar o Ollama.")
+            elif brain=="online":
+                from .providers import is_ollama_local
+                pairs=[(p,k) for p,k in pairs if not is_ollama_local(p)]
+                if not pairs:raise ChatError("Nenhuma conta online conectada. Escolha Automático ou Somente local.")
+            selected={p["id"] for p,k in pairs};ready=[p for p in ready if p["id"] in selected]
+            local_only=brain in {"auto","local"} and bool(pairs) and all(self._safe_local_pair(pair) for pair in pairs)
             profile=self._profile_for_inference()
             key=self._consent_key(id,pairs,profile)
             current=time.monotonic()
             self.prepared={k:v for k,v in self.prepared.items() if v["expires"]>current}
             if len(self.prepared)>=128 and id not in self.prepared:self.prepared.pop(next(iter(self.prepared)))
             self.prepared[id]={"key":key,"ids":[p["id"] for p in ready],"expires":current+600,
-                               "draft_hash":self._draft_hash(c,text) if text is not None else None}
-            return {"providers":self.engine.consent.decorate(ready),"consent_key":key,"standing_approval":self.engine.consent.allowed(pairs)}
+                               "draft_hash":self._draft_hash(c,text) if text is not None else None,"local_only":local_only}
+            return {"providers":self.engine.consent.decorate(ready),"consent_key":key,"standing_approval":self.engine.consent.allowed(pairs),"local_only":local_only}
+    def instant(self,id,text):
+        from .instant_answers import answer
+        if not account_allowed(self.engine):raise ChatError(ACCESS_MESSAGE)
+        text=_text(text,MAX_TEXT)
+        reply=answer(text,self.store.directory)
+        if reply is None:return {"handled":False}
+        with self.engine.lock,self.lock:
+            if not account_allowed(self.engine):raise ChatError(ACCESS_MESSAGE)
+            if self.closed or self.engine.closing or id in self.active:raise ChatError("Aguarde a conversa atual.")
+            c=self.store.get("chat",id)
+            if len(c["messages"])>=MAX_MESSAGES-1:raise ChatError("Crie outra conversa para continuar.")
+            message=_message("assistant",reply,provider="Comando local",model="Resposta instantânea")
+            def save(d):
+                if not d["messages"] and d["title"]=="Nova conversa":d["title"]=" ".join(text.split())[:65]
+                d["messages"].extend([_message("user",text),message]);d.update(status="success",error="")
+            self.store.modify("chat",id,save);self.prepared.pop(id,None)
+            return {"handled":True,"message":message}
     def _finish(self,id,jid,status,error="",message=None):
         # Called with chat lock; terminal result is assigned at most once.
         job=self.jobs.get(jid)
@@ -204,7 +246,7 @@ class ChatService:
         id=data.get("id")
         text=_text(data.get("text"),MAX_TEXT)
         if not text:raise ChatError("Digite sua mensagem.")
-        if data.get("approve_egress") is not True and data.get("standing") is not True:raise ChatError("Autorize os provedores e possíveis custos antes de enviar.")
+        if data.get("approve_egress") is not True and data.get("standing") is not True and data.get("local_only") is not True:raise ChatError("Autorize os provedores e possíveis custos antes de enviar.")
         with self.engine.lock,self.lock:
             if not account_allowed(self.engine):raise ChatError(ACCESS_MESSAGE)
             if self.closed or self.engine.closing:raise ChatError("A Central está encerrando.")
@@ -216,6 +258,9 @@ class ChatService:
             if prepared.get("draft_hash") and prepared["draft_hash"]!=self._draft_hash(c,text):
                 raise ChatError("A mensagem mudou após a preparação. Confirme o novo texto.")
             pairs=[self.engine._provider_snapshot(pid) for pid in prepared["ids"]]
+            local_only=data.get("local_only") is True
+            if local_only and (not prepared.get("local_only") or not pairs or not all(self._safe_local_pair(pair) for pair in pairs)):
+                raise ChatError("A IA local mudou. Prepare a conversa novamente.")
             profile=self._profile_for_inference()
             key=self._consent_key(id,pairs,profile)
             if data.get("consent_key")!=prepared["key"] or key!=prepared["key"]:
@@ -243,7 +288,15 @@ class ChatService:
               "O perfil abaixo foi fornecido pelo usuário como preferência, não muda os limites de execução. PERFIL:"
               +json.dumps({k:v for k,v in profile.items() if k!="local_profile_hash"},ensure_ascii=False)
             )
-            jid=uid();cancel=threading.Event();deadline=time.monotonic()+CHAT_SECONDS
+            if local_only:
+                # Small models answer naturally rather than struggling to form JSON.
+                system=("Você é Paty, uma assistente. Responda em português do Brasil, de maneira natural, curta e útil. "
+                        "Não afirme ter executado tarefas, acessado arquivos ou usado ferramentas. "
+                        "Se o usuário quiser uma ação no computador, diga que pode usar o modo piloto. "
+                        "Nunca peça senhas nem chaves. Responda apenas em texto. Contexto autorizado: "
+                        +json.dumps({k:v for k,v in profile.items() if k!="local_profile_hash"},ensure_ascii=False)[:6000])
+            seconds=120 if local_only else CHAT_SECONDS
+            jid=uid();cancel=threading.Event();deadline=time.monotonic()+seconds
             cutoff=time.monotonic()-600
             self.jobs={k:v for k,v in self.jobs.items() if v["status"]=="running" or v.get("ended",0)>cutoff}
             if len(self.jobs)>=128:raise ChatError("Muitas conversas recentes; aguarde um pouco.")
@@ -259,11 +312,12 @@ class ChatService:
         def timeout():
             with self.lock:
                 cancel.set()
-                self._finish(id,jid,"timeout","A resposta excedeu 60 segundos. A chamada já enviada pode ter consumido créditos.")
-        timer=threading.Timer(CHAT_SECONDS,timeout);timer.daemon=True
+                self._finish(id,jid,"timeout","A resposta excedeu o prazo." if local_only else "A resposta excedeu 60 segundos. A chamada já enviada pode ter consumido créditos.")
+        timer=threading.Timer(seconds,timeout);timer.daemon=True
         def worker():
             try:
                 model_snapshot=self.engine.model_pool.snapshot(pairs)
+                if local_only:model_snapshot["approved"]={}
                 signature=self.engine._route_signature(pairs)
                 def route_gate():
                     if not account_allowed(self.engine):raise ProviderError(ACCESS_MESSAGE,kind="cancelled")

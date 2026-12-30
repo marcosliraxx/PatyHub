@@ -410,8 +410,10 @@ $desktop=Check 'Criar atalho na Área de Trabalho' 25 135
 $menu=Check 'Criar atalho no Menu Iniciar' 25 167
 $playwright=Check 'Instalar navegador IA (Playwright + Chromium; download maior)' 25 199
 $launch=Check 'Abrir Central assim que terminar' 25 231
-$ollama=Check 'Preparar IA local (Ollama: modelo ~1,3 GB + programa até 4 GB)' 25 263
-$ollama.Checked=$false
+$ollama=Check 'Preparar IA local sem chave (modelo ~1,3 GB; programa até 4 GB)' 25 263
+# Nova instalação: opção habilitada. Atualização: respeita opção anteriormente desmarcada.
+$script:ollamaOptOut=Join-Path $script:data 'ollama-auto.disabled'
+$ollama.Checked=!(Test-Path -LiteralPath $script:ollamaOptOut)
 $progress=New-Object Windows.Forms.ProgressBar;$progress.Location=New-Object Drawing.Point(25,297);$progress.Size=New-Object Drawing.Size(600,20)
 $box=New-Object Windows.Forms.TextBox;$box.Multiline=$true;$box.ReadOnly=$true;$box.ScrollBars='Vertical';$box.Location=New-Object Drawing.Point(25,328);$box.Size=New-Object Drawing.Size(600,137)
 $install=New-Object Windows.Forms.Button;$install.Text='Instalar agora';$install.Location=New-Object Drawing.Point(25,480);$install.Size=New-Object Drawing.Size(170,38)
@@ -824,6 +826,23 @@ function Get-OllamaSetup([string]$Target) {
 function Install-OllamaLocal([string]$Venv,[bool]$AllowDownload=$false){
     # The base Central is already committed. Failure here is explicitly nonfatal.
     try {
+        Assert-PlainUninstallPath $script:ollamaOptOut
+        if(!$AllowDownload){
+            if(!(Test-Path -LiteralPath $script:ollamaOptOut)){
+                $marker=[IO.File]::Open($script:ollamaOptOut,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
+                try{$bytes=[Text.Encoding]::UTF8.GetBytes("PatyHub: auto Ollama disabled`n");$marker.Write($bytes,0,$bytes.Length)}finally{$marker.Dispose()}
+            }
+            Status 'IA local opcional desativada. Podes preparar pela Central quando quiser.' 98
+            return
+        }
+        if(Test-Path -LiteralPath $script:ollamaOptOut){
+            # A caixa estava desmarcada pelo opt-out persistido, e só chega
+            # aqui se o usuário escolher habilitar novamente durante a instalação.
+            if(!(Test-Path -LiteralPath $script:ollamaOptOut -PathType Leaf)){throw 'Preferência da IA local inválida.'}
+            $prior=[IO.File]::ReadAllText($script:ollamaOptOut).Trim()
+            if($prior -ne 'PatyHub: auto Ollama disabled'){throw 'Preferência da IA local não reconhecida. Preserve o arquivo e configure após o login.'}
+            [IO.File]::Delete($script:ollamaOptOut)
+        }
         Status 'Verificando se o Ollama local já está disponível...' 93
         $probe=Invoke-OllamaHelper $Venv '--probe' 15 93
         $binary=Find-OllamaApp
@@ -837,14 +856,7 @@ function Install-OllamaLocal([string]$Venv,[bool]$AllowDownload=$false){
         if($probe -notin @(0,10,11)){throw 'Não foi possível identificar o Ollama local.'}
         if($probe -eq 0){
             Status 'Aproveitando o modelo local existente...' 97
-            $result=Invoke-OllamaHelper $Venv '--configure' 100 98
-            if($result -ne 0){throw 'O modelo local existente não respondeu ao teste.'}
-            return
-        }
-        # A caixa opcional, marcada por solicitação do usuário, autoriza o download
-        # de download. O instalador nunca faz um download grande não pedido.
-        if(!$AllowDownload){
-            Status 'Ollama opcional adiado. Prepare pela Central quando quiser.' 98
+            Status 'Modelo detectado. A configuração e o teste reais ocorrerão após entrar na conta PatyHub.' 98
             return
         }
         $ram=$null
@@ -878,13 +890,12 @@ function Install-OllamaLocal([string]$Venv,[bool]$AllowDownload=$false){
         if($probe -eq 10){
             Status 'Ollama: preparando modelo de IA local. O download pode demorar...' 96
             $result=Invoke-OllamaHelper $Venv '--download' 1900 97
-        }else{
-            $result=Invoke-OllamaHelper $Venv '--configure' 100 98
-        }
-        if($result -ne 0){throw 'Não foi possível confirmar o modelo Ollama. Abra o guia na Central.'}
+        }else{$result=0}
+        if($result -ne 0){throw 'Não foi possível concluir o modelo Ollama. Prepare a IA local na Central.'}
+        Status 'Ollama local disponível. Entra na tua conta PatyHub para o teste automático.' 98
     }catch{
         Status ('Ollama opcional pendente: '+$_.Exception.GetType().Name) 98
-        [void][Windows.Forms.MessageBox]::Show($form,('PatyHub foi instalado. A configuração opcional do Ollama ficou pendente.'+"`r`n"+$_.Exception.Message+"`r`nUse o guia de provedores da Central para concluir."),'Ollama local',[Windows.Forms.MessageBoxButtons]::OK,[Windows.Forms.MessageBoxIcon]::Information)
+        Status 'IA local não concluída; a Central pode preparar novamente sem chave, após o login.' 98
     }
 }
 function Create-Shortcut([string]$Directory,[string]$Name,[string]$Target,[string]$Arguments=""){
@@ -1078,7 +1089,7 @@ public class PatyInstallerWindow {
 '@
 } catch {}
 $script:installTimer=New-Object Windows.Forms.Timer
-$script:installTimer.Interval=350
+$script:installTimer.Interval=2500
 $script:installTimer.Add_Tick({
     $script:installTimer.Stop()
     $form.Refresh()

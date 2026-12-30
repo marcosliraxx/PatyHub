@@ -322,7 +322,9 @@ class Handler(BaseHTTPRequestHandler):
             if path=="/api/consent/providers":
                 self._json(200,{"providers":self.server.engine.consent.list()});return
             if path=="/api/state":
-                self._json(200,self.server.engine.public_state());return
+                engine=self.server.engine
+                engine.ollama.auto_prepare()
+                self._json(200,{**engine.public_state(),"local_bootstrap":engine.ollama.bootstrap_status()});return
             if path.startswith("/api/missions/"):
                 id=path.rsplit("/",1)[-1]
                 self._json(200,self.server.engine.mission_detail(id));return
@@ -524,7 +526,13 @@ class Handler(BaseHTTPRequestHandler):
             elif path=="/api/chat/profile":
                 value["profile"]=e.chat.profile_save(d)
             elif path=="/api/chat/prepare":
-                value.update(e.chat.prepare(d["id"],d.get("text")))
+                value.update(e.chat.prepare(d["id"],d.get("text"),d.get("brain")))
+            elif path=="/api/chat/instant":
+                value.update(e.chat.instant(d["id"],d.get("text")))
+            elif path=="/api/ollama/bootstrap":
+                if not self._origin_guard(required=True):return
+                if type(d.get("enabled")) is not bool:raise EngineError("Escolha se deseja preparar a IA automaticamente.")
+                value.update(e.ollama.set_auto_enabled(d["enabled"]))
             elif path=="/api/chat/send":
                 value["job_id"]=e.chat.send(d)
             elif path=="/api/chat/status":

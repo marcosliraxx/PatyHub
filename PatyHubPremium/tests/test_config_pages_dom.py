@@ -72,17 +72,14 @@ const select=s=>document.querySelector(s);
  await click(select("#breadcrumb"));assert(select("#accountMenu").hidden);
  await click(select("#accountChip"));await click(select('#accountMenu [data-action="remote-open"]'));
  assert(select("#accountMenu").hidden);assert.deepEqual(groups(),["config"]);
- assert.equal(select("#patyConfigPage h1").textContent,"Computadores");
- assert(select("#patyHostedCode"));assert(!select("#modal").hasAttribute("open"));
- // Verify automatic render keeps in-page input instead of regenerating it.
- select("#patyHostedCode").value="test-code";
- vm.runInContext("render(false)",context);
- assert.equal(select("#patyHostedCode").value,"test-code");
- const connect=[...select("#patyHostedBody").querySelectorAll("button")].find(x=>x.textContent==="Conectar computador");
- assert(connect, select("#patyHostedBody").textContent);
- await click(connect);assert(!calls.some(([p,b])=>p==="/api/hosted-mobile/settings"&&b?.action==="enable"));
- await click(select(".remote-confirm button.primary"));
- assert(calls.some(([p,b])=>p==="/api/hosted-mobile/settings"&&b?.action==="enable"&&b?.confirmed===true&&b?.setup_key==="test-code"));
+ assert.equal(select("#patyConfigPage h1").textContent,"Celular e computadores");
+ assert(!select("#patyHostedCode"));assert(!select("#patyHostedSetup"));assert(!select("#modal").hasAttribute("open"));
+ assert(select("#patyCopyMobile"));
+ hosted={mode:"account",enabled:true,connected:true,licensed:true,account_verified:true,device_name:"Mesa",account:{name:"Cliente Teste",email:"teste@example.org",avatar:"data:image/jpeg;base64,/9j/2Q=="}};
+ const verify=[...select("#patyHostedBody").querySelectorAll("button")].find(x=>x.textContent==="Conferir conexão");
+ assert(verify);await click(verify);
+ assert(calls.some(([p,b])=>p==="/api/hosted-mobile/settings"&&b?.action==="refresh"));
+ assert(!calls.some(([p,b])=>p==="/api/hosted-mobile/settings"&&b?.action==="enable"));
  assert(select("#patyHostedBody").textContent.includes("teste@example.org"));
  assert.equal(select("#accountAvatar").getAttribute("src"),"data:image/jpeg;base64,/9j/2Q==");
  assert(!select("#accountAvatar").hidden);assert(select("#accountInitials").hidden);
@@ -126,7 +123,7 @@ class ConfigPageDOMTests(unittest.TestCase):
         app=(ROOT/"web/app.js").read_text()
         config=(ROOT/"web/remote-settings.js").read_text()
         css=(ROOT/"web/style.css").read_text()
-        self.assertIn('config.mount($("#content"),page)',app)
+        self.assertIn('config.mount(drawerTarget(),page)',app)
         self.assertIn('data-action="security-open"',config)
         self.assertIn('const configPages=new Set(["remote-open","security-open","uninstall-open"])',config)
         self.assertNotIn("modalOpen(",config)

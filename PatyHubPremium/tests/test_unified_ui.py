@@ -29,7 +29,7 @@ class UnifiedUITest(unittest.TestCase):
         for route in ("facts","goals","watches","research","spaces","files","inbox","drafts","audit"):
             self.assertIn('"'+route+'"', app)
             self.assertIn(route+':{title:', workbench)
-        self.assertIn('workspace.mount($("#content")',app)
+        self.assertIn('workspace.mount(drawerTarget()',app)
         self.assertIn("PatyHubWorkspace.initial",app)
         self.assertIn('root.parentNode===target)return',workbench)
         self.assertIn('history.replaceState(null,"","/")',workbench)

@@ -18,7 +18,8 @@ class InstallerReuseTests(unittest.TestCase):
   self.assertIn("$process.Kill()",text)
   self.assertIn("$exitCode=[int]$process.ExitCode",text)
   self.assertIn("$info.UseShellExecute=$false",text)
-  self.assertIn("$ollama.Checked=$false",text)
+  self.assertIn("$ollama.Checked=!(Test-Path -LiteralPath $script:ollamaOptOut)",text)
+  self.assertIn("ollama-auto.disabled",text)
   self.assertIn("$python=Find-Python",text[text.index("$installResult=Invoke-Native"):])
   self.assertIn("PrependPath=0",text)
  def test_exact_probe_program_with_space_and_unicode_path(self):

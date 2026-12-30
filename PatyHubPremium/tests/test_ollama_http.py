@@ -20,7 +20,7 @@ class OllamaHTTPTests(unittest.TestCase):
      with urlopen(Request(server.origin+path,headers=h,data=json.dumps(data).encode() if data is not None else None),timeout=5) as r:self.assertEqual(r.status,code);return json.load(r)
     except HTTPError as exc:self.assertEqual(exc.code,code,exc.read());return {}
    started=threading.Event()
-   def fake_pull(progress,cancel):
+   def fake_pull(progress,cancel,**kwargs):
     progress("Ollama: camada do modelo 50%");started.set();cancel.wait(2);raise setup.SetupError("Cancelado.")
    try:
     with patch.object(setup,"installed_models",return_value=[]),patch.object(setup,"pull_model",side_effect=fake_pull) as pull,patch.object(setup,"configure") as configure:

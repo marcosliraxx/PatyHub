@@ -17,7 +17,7 @@ import urllib.request
 import webbrowser
 
 ROOT=Path(__file__).resolve().parent
-VERSION="4.0.6"
+VERSION="4.0.7"
 DEFAULT_PORT=8766
 def log(code, exc=None):
     # Deliberately no exception message, paths, URLs, API keys, prompts or tracebacks.
@@ -185,7 +185,7 @@ def main():
     log("PYTHON_OK_"+ ".".join(map(str,sys.version_info[:3])))
     required=["patyhub/store.py","patyhub/engine.py","patyhub/chat.py","patyhub/providers.py","patyhub/actions.py","patyhub/server.py","web/index.html","web/app.js","web/style.css","web/favicon.svg","patyhub/autonomy.py","patyhub/github_update.py","patyhub/github_apply.py","patyhub/ollama_inapp.py","patyhub/remote_dashboard.py","web/autonomy.js","web/update.js","web/ollama_inapp.js","web/remote-settings.js","web/remote.html","web/remote.css","web/remote.js"]
     required.extend(["patyhub/account_enrollment.py","patyhub/access_gate.py","web/access.html","web/access.js","patyhub/branding.py","web/brand-default.ico","web/brand-default.png","patyhub/desktop_window.py","web/memory.html","web/manifest.json","web/hub.js","web/hub.css","web/avatar_stage.js",
-                     "patyhub/assistant_telemetry.py","patyhub/desktop_companion/compact.py","patyhub/resource_manager.py","patyhub/vision.py","patyhub/local_voice.py","patyhub/local_voice_worker.py","web/resource-center.js","web/resource-center.css","web/local-voice.js","web/vision.js","web/vision.css","patyhub/workbench.py","patyhub/core_harness/goals_daemon.py","patyhub/sentinel_security/sentinel_daemon.py"])
+                     "patyhub/assistant_telemetry.py","patyhub/instant_answers.py","patyhub/desktop_companion/compact.py","patyhub/resource_manager.py","patyhub/vision.py","patyhub/local_voice.py","patyhub/local_voice_worker.py","web/resource-center.js","web/resource-center.css","web/local-voice.js","web/vision.js","web/vision.css","patyhub/workbench.py","patyhub/core_harness/goals_daemon.py","patyhub/sentinel_security/sentinel_daemon.py"])
     missing=[x for x in required if not (ROOT/x).is_file()]
     if missing:
         log("ARQUIVOS_INCOMPLETOS")

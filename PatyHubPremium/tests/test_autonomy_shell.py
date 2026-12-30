@@ -14,7 +14,7 @@ class AutonomyShellTest(unittest.TestCase):
         index=(WEB/"index.html").read_text(encoding="utf-8")
         self.assertIn('autonomy:"Fila de trabalho"',app)
         self.assertIn('["autonomy","activity"]',app)
-        self.assertIn('autonomy.mount($("#content"))',app)
+        self.assertIn('autonomy.mount(drawerTarget())',app)
         self.assertIn('autonomy?.deactivate()',app)
         self.assertIn('case "autonomy-open":navigate("autonomy")',app)
         self.assertIn('case "autonomy-new":window.patyAutonomy.focusTask()',app)
@@ -51,8 +51,8 @@ class Node {
  set innerHTML(v){this.replaceChildren();this.html=v}
  get innerHTML(){return this.html||''}
 }
-const root=new Node('html'),head=new Node('head'),body=new Node('body'),shell=new Node('div'),target=new Node('main');
-root.append(head,body);body.append(shell);shell.append(target);
+const root=new Node('html'),head=new Node('head'),body=new Node('body'),shell=new Node('div'),target=new Node('main'),drawer=new Node('section'),drawerContent=new Node('div');
+root.append(head,body);body.append(shell);shell.append(target,drawer);drawer.append(drawerContent);
 const document={head,body,hidden:false,createElement:t=>new Node(t),querySelector:s=>root.querySelector(s),activeElement:null};
 let ids=new Set(),seq=0,requests=[],navPages=[],deactivated=0,mounts=0;
 const api=async(path,method,payload)=>{
@@ -64,31 +64,31 @@ const api=async(path,method,payload)=>{
 };
 let c={document,window:{PatyHubWorkspace:{isPage:()=>false,mount(){mounts++},deactivate(){deactivated++}}},
  api,console, setInterval:()=>{ids.add(++seq);return seq},clearInterval:id=>ids.delete(id),
- $:s=>s==='#content'?target:s==='#shell'?shell:null,
+ $:s=>s==='#content'?target:s==='#shell'?shell:s==='#assistantDrawer'?drawer:s==='#drawerContent'?drawerContent:null,
  page:'overview',pages:{autonomy:'Fila de trabalho',overview:'Visão geral'},lastRender:'',renderNav:()=>navPages.push(c.page),
- stopVoiceConversation(){},stopDictation(){},searchTerm:'',missionFilter:'',mission:null,missionId:null,
+ stopVoiceConversation(){},stopDictation(){},realtimeSession:null,searchTerm:'',missionFilter:'',mission:null,missionId:null,
  overview:()=>'<h1>Overview</h1>',chatPage:()=>'',missionList:()=>'',agentsPage:()=>'',providersPage:()=>'',settingsPage:()=>'',detailPage:()=>'',patchChatShell:()=>false,chatKey:()=>'',chatFollow:new Set(),syncChatComposer:()=>{},
  openMission:async()=>{},setTimeout,crypto:{randomUUID:()=> 'fixture-request'}};
 vm.createContext(c);vm.runInContext(app.slice(app.indexOf('function syncPresence()'),app.indexOf('function companionHead()')),c);
-vm.runInContext(app.slice(app.indexOf('function render(force='),app.indexOf('async function refresh(')),c);
+vm.runInContext(app.slice(app.indexOf('function drawerTarget()'),app.indexOf('async function refresh(')),c);
 vm.runInContext(app.slice(app.indexOf('function navigate(p)'),app.indexOf('function providerOptions(')),c);
 vm.runInContext(queue,c);
 const settle=()=>new Promise(resolve=>setTimeout(resolve,5));
 (async()=>{
  c.navigate('autonomy');await settle();
- assert.equal(c.page,'autonomy');assert.equal(target.children.length,1);
- const screen=target.children[0];assert.equal(screen.id,'patyAutonomyPage');
+ assert.equal(c.page,'autonomy');assert.equal(drawerContent.children.length,1);
+ const screen=drawerContent.children[0];assert.equal(screen.id,'patyAutonomyPage');
  assert.equal(screen.tagName,'SECTION');assert.equal(body.children.length,1);assert.equal(ids.size,1);
  assert.equal(head.children.length,1);assert(requests.includes('/api/autonomy'));
- c.render(true);c.render();assert.equal(target.children[0],screen);assert.equal(ids.size,1);
+ c.render(true);c.render();assert.equal(drawerContent.children[0],screen);assert.equal(ids.size,1);
  c.window.patyAutonomy.focusTask();assert.equal(focused.tagName,'TEXTAREA');
  const tabs=screen.querySelectorAll('[data-workflow-tab]');assert.equal(tabs.length,3);
  tabs.find(x=>x.dataset.workflowTab==='templates').listeners.click();await settle();
  assert(requests.includes('/api/autonomy/workflows'));
  assert.equal(tabs.find(x=>x.dataset.workflowTab==='templates').attributes['aria-selected'],'true');
- c.navigate('overview');assert.equal(ids.size,0);assert.equal(screen.isConnected,false);assert.equal(target.children.length,0);
+ c.navigate('overview');assert.equal(ids.size,0);assert.equal(screen.isConnected,false);assert.equal(drawerContent.children.length,0);
  c.navigate('autonomy');await settle();
- assert.equal(target.children.length,1);assert.strictEqual(target.children[0],screen);
+ assert.equal(drawerContent.children.length,1);assert.strictEqual(drawerContent.children[0],screen);
  assert.equal(ids.size,1);assert.equal(head.children.length,1);
  c.navigate('overview');assert.equal(ids.size,0);
  assert(navPages.includes('autonomy'));assert.equal(mounts,0);

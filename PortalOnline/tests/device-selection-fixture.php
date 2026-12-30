@@ -1,10 +1,11 @@
 <?php
 declare(strict_types=1);
 // Render operation/overview under an owned, foreign, unselected or offline ID.
-$case=$argv[1]??'owned';$view=$case==='overview'?'account':(str_starts_with($case,'devices')?'devices':($case==='downloads'?'downloads':'operation'));$mode=$case==='mission'?'mission':'';
-$requested=['owned'=>101,'mission'=>101,'overview'=>101,'offline'=>102,'computer'=>103,'paused-operation'=>101,'devices'=>101,'devices-paused'=>101,'devices-filtered'=>101,'devices-renamed'=>101,'devices-removed'=>101,'downloads'=>101,'foreign'=>999,'missing'=>null,'revoked'=>104,'malformed'=>['101']][$case]??null;
+$case=$argv[1]??'owned';$view=in_array($case,['overview','overview-panel'],true)?'account':(str_starts_with($case,'devices')?'devices':(in_array($case,['downloads','billing','profile','support'],true)?$case:'operation'));$mode=$case==='mission'?'mission':'';
+$requested=['owned'=>101,'mission'=>101,'overview'=>101,'offline'=>102,'computer'=>103,'paused-operation'=>101,'devices'=>101,'devices-paused'=>101,'devices-filtered'=>101,'devices-renamed'=>101,'devices-removed'=>101,'downloads'=>101,'settings'=>101,'account-menu'=>101,'overview-panel'=>101,'billing'=>101,'profile'=>101,'support'=>101,'foreign'=>999,'missing'=>null,'revoked'=>104,'malformed'=>['101']][$case]??null;
 $u=['role'=>'client','id'=>55,'name'=>'Cliente QA','email'=>'qa@example.invalid','plan_id'=>1];
 $_GET['device']=$requested;$_SESSION=['activation_code'=>str_repeat('x',43)];
+if($case==='settings')$_GET['panel']='settings';if($case==='account-menu')$_GET['panel']='account';if($case==='overview-panel')$_GET['panel']='overview';
 if($case==='devices-filtered'){$_GET['device_search']='proprio';$_GET['device_filter']='online';}
 function e(mixed $v):string{return htmlspecialchars((string)$v,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');}
 function brand_name():string{return 'PatyHub';}
@@ -12,11 +13,15 @@ function brand_logo_url():string{return '/paty-logo.svg';}
 function brand_label():string{return 'Paty<span>Hub</span>';}
 function avatar_markup(array $u,string $c=''):string{return '<span class="user-avatar '.e($c).'" aria-hidden="true">'.portal_icon('profile').'</span>';}
 function csrf():string{return '<input type="hidden" name="csrf" value="qa-token">';}
-function entitlement(array $u):bool{return $u['role']==='client';}
+function entitlement(array $u):bool{return $u['role']==='client'&&($GLOBALS['case']??'')!=='plan-inactive';}
+function avatar_exists(int $id):bool{return false;}
+function plans():array{return [['id'=>1,'name'=>'Profissional','description'=>'QA','price_cents'=>null]];}
+function money(?string $v):string{return 'Sob consulta';}
 function acc_online(array $d):bool{return (bool)$d['active']&&!(bool)$d['revoked']&&time()-(int)$d['last_seen']<30;}
 function q(string $sql,array $p=[]):object{
   global $case;
-  if(str_contains($sql,'FROM ph_plans'))$rows=[['name'=>'Profissional','description'=>'QA','price_cents'=>null]];
+  if(str_contains($sql,'FROM ph_requests')||str_contains($sql,'FROM ph_tickets')){if($p!==[55])throw new RuntimeException('Conta indevida.');$rows=[];}
+  elseif(str_contains($sql,'FROM ph_plans'))$rows=[['name'=>'Profissional','description'=>'QA','price_cents'=>null]];
   elseif(str_contains($sql,'FROM ph_devices WHERE user_id=? AND revoked=0')){
     if($p!==[55])throw new RuntimeException('Seleção fora do usuário.');
     $base=['active'=>1,'revoked'=>0,'paused'=>0,'last_seen'=>time(),'allow_mission'=>1,'allow_computer'=>1];
@@ -34,7 +39,7 @@ function q(string $sql,array $p=[]):object{
 $index=file_get_contents(dirname(__DIR__).'/public/index.php');$a=strpos($index,'function field(');$b=strpos($index,'$internal=',$a);eval(substr($index,$a,$b-$a));
 $deviceContext=portal_devices_context($u,$requested);$selectedDeviceId=$deviceContext['id'];
 ob_start();require dirname(__DIR__).'/storage/customer-view.php';$html=ob_get_clean();
-$expected=['owned'=>101,'mission'=>101,'overview'=>101,'offline'=>102,'computer'=>103,'paused-operation'=>101,'devices'=>101,'devices-paused'=>101,'devices-filtered'=>101,'devices-renamed'=>101,'downloads'=>101][$case]??0;
+$expected=['owned'=>101,'mission'=>101,'overview'=>101,'offline'=>102,'computer'=>103,'paused-operation'=>101,'devices'=>101,'devices-paused'=>101,'devices-filtered'=>101,'devices-renamed'=>101,'downloads'=>101,'settings'=>101,'account-menu'=>101,'overview-panel'=>101,'billing'=>101,'profile'=>101,'support'=>101][$case]??0;
 if($selectedDeviceId!==$expected)throw new RuntimeException('Destino incorreto');
 if(in_array($view,['devices','downloads'],true)){
  if(substr_count($html,'class="computer-toolbar"')!==1||substr_count($html,'class="btn primary computer-download"')!==1||!str_contains($html,'https://github.com/marcosliraxx/PatyHub/archive/refs/heads/homologacao-3.zip')||str_contains($html,'device_code')||isset($_SESSION['activation_code']))throw new RuntimeException('Página única/Download incorretos ou código legado exibido');
@@ -48,25 +53,37 @@ if(in_array($view,['devices','downloads'],true)){
      if($case==='devices-filtered'&&(!str_contains($html,'1 de 4 computadores')||substr_count($html,' hidden>')!==4))throw new RuntimeException('Filtro servidor incorreto.');
      if($case==='devices-paused'&&!preg_match('/data-device-name="PC próprio &amp; A" data-online="1" data-paused="1" data-authorized="0"/',$html))throw new RuntimeException('Pausa deve distinguir saúde e autorização.');
  }
+}elseif(in_array($view,['billing','profile','support'],true)){
+ $action=['billing'=>'request_plan','profile'=>'profile','support'=>'ticket'][$view];if(!str_contains($html,'name="action" value="'.$action.'"')||!str_contains($html,'name="csrf" value="qa-token"'))throw new RuntimeException('Conta sem formulário real.');
+}elseif($case==='plan-inactive'){
+ if(str_contains($html,'device_submit')||!str_contains($html,'Ative teu plano'))throw new RuntimeException('Plano inativo não deve enviar.');
 }elseif($expected===0){
  if(!str_contains($html,'Selecione um computador')||str_contains($html,'device_submit')||str_contains($html,'QA objetivo permitido'))throw new RuntimeException('Sem seleção não pode enviar nem ver histórico.');
-}elseif($case==='overview'){
+}elseif(in_array($case,['overview','overview-panel'],true)){
  if(!str_contains($html,'PC próprio &amp; A')||!str_contains($html,'QA objetivo permitido'))throw new RuntimeException('Painel selecionado incompleto.');
 }elseif($case==='paused-operation'){
  if(str_contains($html,'device_submit')||!str_contains($html,'Acesso remoto pausado'))throw new RuntimeException('Pausa deve impedir composição de tarefa.');
 }elseif($case==='offline'){
- if(str_contains($html,'device_submit')||!str_contains($html,'Central indisponível'))throw new RuntimeException('Offline deve impedir composição de tarefa.');
+ if(str_contains($html,'device_submit')||!str_contains($html,'Computador offline'))throw new RuntimeException('Offline deve impedir composição de tarefa.');
 }else{
  if(!str_contains($html,'name="device" value="'.$expected.'"')||!str_contains($html,'name="csrf" value="qa-token"')||!str_contains($html,'device_submit'))throw new RuntimeException('Destino/CSRF não definidos na tarefa.');
  if($case==='mission'&&(!str_contains($html,'name="kind" value="mission"')||str_contains($html,'<option value="computer">')))throw new RuntimeException('Modo Missões deve ser restrito.');
  if($case==='computer'&&(str_contains($html,'<option value="mission">')||!str_contains($html,'<option value="computer">')))throw new RuntimeException('Modo não autorizado apareceu.');
 }
-if(($argv[2]??'')==='render')echo $html;
-elseif(($argv[2]??'')==='page'){
- $internal=$clientShell=true;$selectedDevice=$deviceContext['selected'];$clientTitle=in_array($view,['devices','downloads'],true)?'Computadores':($view==='account'?'Visão geral':($mode==='mission'?'Missões':'Conversar'));
- $a=strpos($index,'<?php if($clientShell):?><div class="app-shell unified-shell client-shell"');$b=strpos($index,'<?php if($error):?>',$a);ob_start();eval('?>'.substr($index,$a,$b-$a));$shell=ob_get_clean();
+if(($argv[2]??'')==='render'){echo $html;exit;}
+$internal=$clientShell=true;$selectedDevice=$deviceContext['selected'];$error=$flash='';
+ob_start();require dirname(__DIR__).'/storage/client-neural.php';$shell=ob_get_clean();
+if(substr_count($shell,'class="neural-board"')!==1||!str_contains($shell,'class="neural-orb-wrap"')||str_contains($shell,'portal-sidebar')||str_contains($shell,'view=admin_clients')||!str_contains($shell,'id="active-computer"'))throw new RuntimeException('Console neural único incorreto.');
+if($expected===0&&str_contains($shell,'name="action" value="device_submit"'))throw new RuntimeException('Console sem destino não pode enviar.');
+$drawerExpected=in_array($view,['devices','downloads','billing','profile','support'],true)||isset($_GET['panel']);
+if(str_contains($shell,'class="neural-drawer" role="dialog"')!==$drawerExpected)throw new RuntimeException('Estado do painel lateral incorreto.');
+if($drawerExpected&&(!str_contains($shell,'class="neural-main" inert')||!str_contains($shell,'data-drawer-close')))throw new RuntimeException('Painel lateral sem contexto/fechamento seguro.');
+if(in_array($case,['settings','account-menu'],true)){
+ foreach(['Planos','Downloads','Perfil','Atendimento','Computadores','Visão geral'] as $label)if(!str_contains($shell,'<strong>'.$label.'</strong>'))throw new RuntimeException('Ação do painel lateral ausente: '.$label);
+ if(!str_contains($shell,'view=devices&amp;device=101')||str_contains($shell,'view=downloads'))throw new RuntimeException('Downloads não canônico.');
+}
+if(($argv[2]??'')==='page'){
  $dir=dirname(__DIR__).'/public/';
- $css='';foreach(['portal.css','admin-layout.css','customer-layout.css','sidebar.css'] as $file)$css.=file_get_contents($dir.$file)."\n";
- $a=strpos($index,'<footer class="client-footer">');$b=strpos($index,'</footer>',$a)+strlen('</footer>');ob_start();eval('?>'.substr($index,$a,$b-$a));$footer=ob_get_clean();
- echo '<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>PatyHub QA</title><style>'.$css.'</style></head><body class="internal client-app">'.$shell.$html.'</main>'.$footer.'</div><script>'.file_get_contents($dir.'sidebar.js').'</script><script>'.file_get_contents($dir.'portal-live.js').'</script></body></html>';
+ $css='';foreach(['portal.css','admin-layout.css','customer-layout.css','sidebar.css','neural.css'] as $file)$css.=file_get_contents($dir.$file)."\n";
+ echo '<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>PatyHub QA</title><style>'.$css.'</style></head><body class="internal client-app client-neural">'.$shell.'<script>'.file_get_contents($dir.'sidebar.js').'</script><script>'.file_get_contents($dir.'neural.js').'</script><script>'.file_get_contents($dir.'portal-live.js').'</script></body></html>';
 }else echo "PASS $case\n";

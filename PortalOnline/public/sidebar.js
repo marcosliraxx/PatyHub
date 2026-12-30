@@ -3,7 +3,14 @@
  const shell = document.getElementById("portal-shell");
  if (!shell) return;
  document.documentElement.classList.add("js-sidebar");
+ // The neural console has no old sidebar, but its selector still uses
+ // this delegated listener so replacements during polling work normally.
+ shell.addEventListener("change", event => {
+   const select = event.target;
+   if (select?.id === "active-computer" && select.form) select.form.requestSubmit();
+ });
  const desktop = shell.querySelector(".desktop-toggle"), mobile = shell.querySelector(".mobile-toggle");
+ if (!desktop && !mobile) return;
  const groups = [...shell.querySelectorAll(".sidebar-group")];
  function singleOpen(group) {
    if (!group.open) return;
@@ -31,11 +38,7 @@
    const open = shell.classList.toggle("mobile-menu-open");
    mobile.setAttribute("aria-expanded", String(open));
  });
- // Event delegation also covers selector options refreshed by the live poll.
- shell.addEventListener("change", event => {
-   const select = event.target;
-   if (select?.id === "active-computer" && select.form) select.form.requestSubmit();
- });
+
 })();
 document.querySelectorAll(".account-dropdown").forEach(menu => {
  document.addEventListener("click", event => { if (menu.open && !menu.contains(event.target)) menu.open = false; });

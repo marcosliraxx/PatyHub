@@ -235,7 +235,7 @@ def run_native(directory,record):
     if not window:
         raise RuntimeError("Desktop window unavailable")
     from .desktop_companion.compact import CompanionWindow
-    companion=CompanionWindow(window,branding.asset("icon"),lambda:_still_same(directory,record))
+    companion=CompanionWindow(window,branding.asset("icon"),lambda:_still_same(directory,record),diagnostic=_diagnostic)
     _configure_navigation(edgechromium,record["url"],companion.select,companion.recovery)
     window.events.before_show += companion.install_tray
     window.events.closing += companion.closing

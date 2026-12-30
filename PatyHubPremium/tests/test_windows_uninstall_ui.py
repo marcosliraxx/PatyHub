@@ -39,7 +39,7 @@ class LaunchTests(unittest.TestCase):
         self.assertIn('case "security-open":await window.PatyRemoteSettings.localSecurity()',app)
         self.assertIn('case "uninstall-open":window.PatyRemoteSettings.uninstall()',app)
         self.assertIn('pageLayout(root,"Login local opcional"',remote)
-        self.assertIn('config.mount($("#content"),page)',app)
+        self.assertIn('config.mount(drawerTarget(),page)',app)
         self.assertNotIn('modalOpen(',remote)
         self.assertIn('state?.account_verified',remote)
         self.assertIn('identity.email',remote)

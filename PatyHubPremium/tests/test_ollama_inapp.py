@@ -53,7 +53,7 @@ class SetupInAppTests(unittest.TestCase):
             self.assertNotEqual(saved["consent_revision"],"before")
             self.assertEqual(test.call_count,1)
     def test_approved_download_and_progress(self):
-        def pull(progress,cancel):
+        def pull(progress,cancel,**kwargs):
             progress("Ollama: camada do modelo 50%")
             self.assertEqual(self.service.job["progress"],50)
             self.assertFalse(cancel.is_set())
@@ -62,7 +62,7 @@ class SetupInAppTests(unittest.TestCase):
             mocked.assert_called_once()
     def test_cancel_during_download_prevents_registration(self):
         started=threading.Event()
-        def pull(progress,cancel):
+        def pull(progress,cancel,**kwargs):
             started.set()
             cancel.wait(1)
             raise setup.SetupError("Preparação cancelada.")

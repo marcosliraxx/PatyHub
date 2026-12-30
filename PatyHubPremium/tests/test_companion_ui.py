@@ -1,5 +1,6 @@
 """Companion presentation contract; native WinForms smoke requires Windows."""
 import os
+import sys
 from pathlib import Path
 import subprocess
 import shutil
@@ -11,7 +12,7 @@ from patyhub import desktop_window
 
 ROOT=Path(__file__).resolve().parents[1]
 
-DOM_FIXTURE = 'const fs=require("fs"),vm=require("vm"),assert=require("assert");\nconst {parseHTML}=require("linkedom");\nconst {window,document}=parseHTML(fs.readFileSync("web/index.html","utf8"));\nconst delay=()=>new Promise(r=>setImmediate(r));\nlet native=[],voice=0,vision=0,stops=0,voiceState=null,visionState={active:false};\nwindow.pywebview={}; window.open=(route)=>native.push(route);\nwindow.PatyVision={open(){vision++},stop(){stops++},status:()=>visionState};\nwindow.PatyLocalVoice={open(){voice++},stop(){stops++},state:()=>voiceState};\nwindow.PatyHubWorkspace={initial:"chat",quickLinks:()=>[],isPage:()=>false,deactivate:()=>{}};\nwindow.patyAutonomy={deactivate:()=>{}};\nconst storage={getItem:()=>null,setItem:()=>{}};\nconst context=vm.createContext({window,document,console,localStorage:storage,navigator:{},location:{search:"",pathname:"/",replace:x=>native.push(x)},history:{},AbortController,URLSearchParams,\nsetTimeout:()=>0,clearTimeout:()=>{},setInterval:()=>0,clearInterval:()=>{},fetch:async(path,opts)=>{\n let data={ok:true};\n if(path==="/api/state")data={ok:true,agents:[],providers:[],catalogue:[],missions:[],chats:[],settings:{},platform:{},assistant_profile:{}};\n if(path==="/api/hosted-mobile/settings")data={ok:true,licensed:true,account_verified:true,enabled:true,connected:true,account:{id:123,name:"Teste"}};\n return {ok:true,status:200,json:async()=>data};\n}});\nfor(const name of ["web/avatar_stage.js","web/app.js"])vm.runInContext(fs.readFileSync(name,"utf8"),context,{filename:name});\nconst q=s=>document.querySelector(s),click=async action=>{\n const el=q(\'[data-action="\'+action+\'"]\');assert(el,action+" missing");\n el.dispatchEvent(new window.Event("click",{bubbles:true,cancelable:true}));await delay();\n};\n(async()=>{\n await delay();await delay();\n assert(q("#chatInput"),"normal composer");\n const shell=q("#shell"),dock=q("#companionDock");\n assert.equal(shell.dataset.companionMode,"focus");\n assert(q(".neural-system"));assert(q(".neural-orb-wrap"));assert(dock.hidden);assert.equal(voice+vision+native.length,0);\n q("#chatInput").value="rascunho";q("#chatInput").dispatchEvent(new window.Event("input",{bubbles:true}));\n await click("companion-full");assert.equal(shell.dataset.companionMode,"normal");\n await click("companion-focus");\n assert.equal(shell.dataset.companionMode,"focus");assert.equal(q("#chatInput").value,"rascunho");\n assert.equal(document.querySelectorAll("#chatInput").length,1);\n await click("companion-vision");await click("companion-local-voice");\n assert.equal(voice,1);assert.equal(vision,1);\n voiceState="recording";window.PatyCompanion.sync();assert.equal(q(\'[data-presence-value="voice"]\').textContent,"Ouvindo");\n assert.equal(q(\'[data-paty-orb]\').dataset.state,"listening");\n voiceState=null;visionState={active:true};window.PatyCompanion.sync();\n assert.equal(q(\'[data-presence-value="vision"]\').textContent,"Em análise");\n visionState={active:false};window.PatyCompanion.sync();\n await click("companion-dock");\n assert.equal(shell.dataset.companionMode,"dock");assert.equal(native.at(-1),"/?paty_companion=dock");\n assert(!dock.hidden);assert(stops>=2);\n await click("companion-expand");\n assert.equal(shell.dataset.companionMode,"focus");assert.equal(native.at(-1),"/?paty_companion=full");\n await click("companion-widget");assert.equal(shell.dataset.companionMode,"widget");assert.equal(native.at(-1),"/?paty_companion=widget");\n assert.equal(q("#chatInput").value,"rascunho");\n window.PatyCompanion.nativeSelect("dock");\n assert.equal(shell.dataset.companionMode,"dock");assert(!dock.hidden);\n await click("companion-exit");assert.equal(native.at(-1),"/?paty_companion=exit");\n vm.runInContext("lockAccountShell()",context);assert(shell.hidden);assert.equal(native.at(-1),"/access");\n console.log("Companion real DOM navigation, status, explicit capture, draft and account lock passed.");\n})().catch(e=>{console.error(e);process.exitCode=1});\n'
+DOM_FIXTURE = 'const fs=require("fs"),vm=require("vm"),assert=require("assert");\nconst {parseHTML}=require("linkedom");\nconst {window,document}=parseHTML(fs.readFileSync("web/index.html","utf8"));\nconst delay=()=>new Promise(r=>setImmediate(r));\nlet native=[],voice=0,vision=0,stops=0,voiceState=null,visionState={active:false};\nwindow.pywebview={}; window.open=(route)=>native.push(route);\nwindow.PatyVision={open(){vision++},stop(){stops++},status:()=>visionState};\nwindow.PatyLocalVoice={open(){voice++},stop(){stops++},state:()=>voiceState};\nwindow.PatyHubWorkspace={initial:"chat",quickLinks:()=>[],isPage:()=>false,deactivate:()=>{}};\nwindow.patyAutonomy={deactivate:()=>{}};\nconst storage={getItem:()=>null,setItem:()=>{}};\nconst context=vm.createContext({window,document,console,localStorage:storage,navigator:{},location:{search:"",pathname:"/",replace:x=>native.push(x)},history:{},AbortController,URLSearchParams,\nsetTimeout:()=>0,clearTimeout:()=>{},setInterval:()=>0,clearInterval:()=>{},fetch:async(path,opts)=>{\n let data={ok:true};\n if(path==="/api/state")data={ok:true,agents:[],providers:[],catalogue:[],missions:[],chats:[],settings:{},platform:{},assistant_profile:{}};\n if(path==="/api/hosted-mobile/settings")data={ok:true,licensed:true,account_verified:true,enabled:true,connected:true,account:{id:123,name:"Teste"}};\n return {ok:true,status:200,json:async()=>data};\n}});\nfor(const name of ["web/avatar_stage.js","web/app.js"])vm.runInContext(fs.readFileSync(name,"utf8"),context,{filename:name});\nconst q=s=>document.querySelector(s),click=async action=>{\n const el=q(\'[data-action="\'+action+\'"]\');assert(el,action+" missing");\n el.dispatchEvent(new window.Event("click",{bubbles:true,cancelable:true}));await delay();\n};\n(async()=>{\n await delay();await delay();\n assert(q("#chatInput"),"normal composer");\n const shell=q("#shell"),dock=q("#companionDock");\n assert.equal(shell.dataset.companionMode,"focus");\n assert(q(".neural-system"));assert(q(".neural-orb-wrap"));assert(dock.hidden);assert.equal(voice+vision+native.length,0);\n q("#chatInput").value="rascunho";q("#chatInput").dispatchEvent(new window.Event("input",{bubbles:true}));\n q("#assistantSettings").dispatchEvent(new window.Event("click",{bubbles:true,cancelable:true}));await delay();\n assert(!q("#assistantDrawer").hidden);assert(q("#drawerContent").textContent.includes("COMPANHEIRA"));assert.equal(shell.dataset.companionMode,"focus");\n q(\'#assistantDrawer [data-page="chat"]\').dispatchEvent(new window.Event("click",{bubbles:true,cancelable:true}));await delay();\n assert(q("#assistantDrawer").hidden);\n assert.equal(shell.dataset.companionMode,"focus");assert.equal(q("#chatInput").value,"rascunho");\n assert.equal(document.querySelectorAll("#chatInput").length,1);\n await click("companion-vision");await click("companion-local-voice");\n assert.equal(voice,1);assert.equal(vision,1);\n voiceState="recording";window.PatyCompanion.sync();assert.equal(q(\'[data-presence-value="voice"]\').textContent,"Ouvindo");\n assert.equal(q(\'[data-paty-orb]\').dataset.state,"listening");\n voiceState=null;visionState={active:true};window.PatyCompanion.sync();\n assert.equal(q(\'[data-presence-value="vision"]\').textContent,"Em análise");\n visionState={active:false};window.PatyCompanion.sync();\n await click("companion-dock");\n assert.equal(shell.dataset.companionMode,"dock");assert.equal(native.at(-1),"/?paty_companion=dock");\n assert(!dock.hidden);assert(stops>=2);\n await click("companion-expand");\n assert.equal(shell.dataset.companionMode,"focus");assert.equal(native.at(-1),"/?paty_companion=full");\n await click("companion-widget");assert.equal(shell.dataset.companionMode,"widget");assert.equal(native.at(-1),"/?paty_companion=widget");\n assert.equal(q("#chatInput").value,"rascunho");\n window.PatyCompanion.nativeSelect("dock");\n assert.equal(shell.dataset.companionMode,"dock");assert(!dock.hidden);\n await click("companion-exit");assert.equal(native.at(-1),"/?paty_companion=exit");\n vm.runInContext("lockAccountShell()",context);assert(shell.hidden);assert.equal(native.at(-1),"/access");\n console.log("Companion real DOM navigation, status, explicit capture, draft and account lock passed.");\n})().catch(e=>{console.error(e);process.exitCode=1});\n'
 
 class CompanionTests(unittest.TestCase):
     def test_corner_bounds(self):
@@ -49,7 +50,7 @@ class CompanionTests(unittest.TestCase):
     def test_close_behavior_and_recovery(self):
         c=CompanionWindow(None,"icon.ico",lambda:True)
         c.select=Mock()
-        self.assertTrue(c.closing());c.keep_orb=True
+        self.assertTrue(c.closing());c.keep_orb=True;c.account_ready=True
         self.assertFalse(c.closing());c.select.assert_called_once_with("dock",sync=True)
         c.mode="dock";c.recovery();self.assertFalse(c.keep_orb);c.select.assert_called_with("full",sync=False)
         c.exiting=True;self.assertTrue(c.closing())
@@ -74,6 +75,58 @@ class CompanionTests(unittest.TestCase):
         c.mode="full";c._update_orb(form);self.assertTrue(orb.Visible)
         c.recovery();self.assertFalse(orb.Visible);self.assertFalse(c.account_ready)
         c.toggle_orb();self.assertFalse(orb.Visible)
+    def test_detached_suspend_receipt_hide_reveal_and_failed_lease(self):
+        class Hook:
+            def __iadd__(self,fn):self.fn=fn;return self
+        class Timer:
+            def __init__(self):self.Tick=Hook();self.stopped=False;self.disposed=False
+            def Start(self):pass
+            def Stop(self):self.stopped=True
+            def Dispose(self):self.disposed=True
+        form=Mock(InvokeRequired=False,WindowState="Normal")
+        native=types.SimpleNamespace(native=form)
+        c=CompanionWindow(native,"icon.ico",lambda:True)
+        c.account_ready=True;c.keep_orb=True
+        c.orb=Mock(Visible=True);c.orb_timer=Mock()
+        c._update_orb=Mock()
+        form.webview.CoreWebView2.ExecuteScriptAsync.return_value=types.SimpleNamespace(IsCompleted=False,IsFaulted=False,IsCanceled=False,Result="true")
+        forms=types.SimpleNamespace(Timer=Timer,FormBorderStyle=object(),FormWindowState=types.SimpleNamespace(Normal="Normal",Minimized="Minimized",Maximized="Maximized"),Screen=object())
+        drawing=types.SimpleNamespace(Rectangle=object(),Size=object())
+        with patch.dict(sys.modules,{"System.Windows.Forms":forms,"System.Drawing":drawing}):
+            self.assertFalse(c.closing())
+            receipt=c.suspend_timer;form.Hide.assert_not_called()
+            receipt.Tick.fn(None,None);form.Hide.assert_not_called()
+            form.webview.CoreWebView2.ExecuteScriptAsync.return_value.IsCompleted=True
+            receipt.Tick.fn(None,None)
+            form.Hide.assert_called_once();self.assertTrue(c.main_hidden)
+            self.assertTrue(receipt.disposed)
+            self.assertIsNone(c.saved);self.assertEqual(c.mode,"full")
+            c.select("full",sync=True)
+            form.Show.assert_called_once();form.Activate.assert_called_once()
+            self.assertFalse(c.main_hidden)
+            self.assertIn('nativeSelect("focus")',form.webview.CoreWebView2.ExecuteScriptAsync.call_args.args[0])
+            c.select("dock");c.suspend_timer.Tick.fn(None,None)
+            self.assertTrue(c.main_hidden)
+            # Hidden native timer invokes existing authenticated lease checker.
+            c._hidden_lease_tick(form)
+            self.assertIn("checkAccountLease",form.webview.CoreWebView2.ExecuteScriptAsync.call_args.args[0])
+            c.lease_task.Result="false";c._hidden_lease_tick(form)
+            self.assertFalse(c.account_ready);self.assertFalse(c.main_hidden)
+            self.assertEqual(form.Show.call_count,2)
+            c.dispose();self.assertIsNone(c.orb);self.assertIsNone(c.orb_timer)
+    def test_failure_preserves_window_and_dark_fallback(self):
+        form=Mock(InvokeRequired=False)
+        c=CompanionWindow(types.SimpleNamespace(native=form),"icon.ico",lambda:True)
+        c.account_ready=True;c.keep_orb=True
+        c._update_orb=Mock();c._sync_renderer=Mock(return_value=True);c._apply=Mock()
+        c._hide_or_fallback(form)
+        form.Hide.assert_not_called()
+        c._apply.assert_called_once_with(form,"dock",False,compact_fallback=True)
+        c._apply.reset_mock();c._sync_renderer.return_value=False
+        c._hide_or_fallback(form)
+        c._apply.assert_called_once_with(form,"full",True)
+        c._apply.reset_mock();c.main_hidden=True;c.hide_orb()
+        c._apply.assert_called_once_with(form,"full",True)
     def test_actual_dom(self):
         node=shutil.which("node")
         if not node:self.skipTest("Node unavailable")

@@ -24,6 +24,8 @@ def command_route(text):
     from .documents import parse_document
     from .spreadsheets import parse_spreadsheet
     normalized=normalize(text)
+    from .instant_answers import kind as instant_kind
+    if instant_kind(normalized):return {"local":True,"route":"instant","objective":normalized}
     if not normalized or len(normalized)>12000:return {"local":False,"route":"chat"}
     plain="".join(ch for ch in unicodedata.normalize("NFD",normalized.lower()) if unicodedata.category(ch)!="Mn")
     # Explicitly conversational, hypothetical or negated instructions are not action requests.

@@ -16,6 +16,7 @@ from urllib.parse import urlsplit
 from urllib.request import Request, build_opener, ProxyHandler, HTTPRedirectHandler
 from . import ollama_setup as setup
 from .providers import is_ollama_local
+from .access_gate import account_allowed, MESSAGE as ACCESS_MESSAGE
 
 _MAX_JOB_SECONDS = 65 * 60
 _INSTALL_URL = "https://ollama.com/download/OllamaSetup.exe"
@@ -199,6 +200,67 @@ class OllamaInApp:
         self.lock=threading.RLock()
         self.job=None
         self.closing=False
+        self._auto_attempted=False
+        self._bootstrap={"state":"idle","message":"A IA local será verificada após entrar na tua conta.","model":None,"provider_id":None}
+
+    def bootstrap_status(self):
+        with self.lock:
+            state=dict(self._bootstrap)
+            state["enabled"]=setup.auto_enabled(self.engine.store.directory)
+            if not state["enabled"]:
+                state.update(state="disabled",message="Preparação automática da IA local desativada.")
+            elif not getattr(self.engine,"account_access_required",False) or not account_allowed(self.engine):
+                state.update(state="waiting_account",message="Entre na conta PatyHub para verificar a IA local.")
+            state["job_id"]=self.job["id"] if self.job and self.job["status"]=="running" else None
+            return state
+
+    def set_auto_enabled(self,enabled):
+        if not account_allowed(self.engine):raise ValueError(ACCESS_MESSAGE)
+        with self.lock:
+            setup.set_auto_enabled(self.engine.store.directory,enabled)
+            if not enabled:
+                if self.job and self.job.get("auto") and self.job["status"]=="running":self.job["cancel"].set()
+                self._bootstrap.update(state="disabled",message="Preparação automática da IA local desativada.")
+            else:
+                self._auto_attempted=False
+                self._bootstrap.update(state="idle",message="Verificando IA local.")
+        if enabled:self.auto_prepare()
+        return self.bootstrap_status()
+
+    def auto_prepare(self):
+        """Nonblocking, once per Central process, exclusively after entitlement."""
+        if not getattr(self.engine,"account_access_required",False) or not account_allowed(self.engine):return self.bootstrap_status()
+        with self.lock:
+            if self.closing or self._auto_attempted or not setup.auto_enabled(self.engine.store.directory):return self.bootstrap_status()
+            if self.job and self.job["status"]=="running":return self.bootstrap_status()
+            self._auto_attempted=True
+            jid=uuid.uuid4().hex
+            job={"id":jid,"status":"running","phase":"checking","message":"Detectando IA local sem chave de API.",
+                 "progress":None,"model":None,"error":None,"cancel":threading.Event(),"approve_install":False,"auto":True}
+            self.job=job
+            self._bootstrap.update(state="checking",message=job["message"],model=None,provider_id=None)
+            threading.Thread(target=self._run_auto,args=(job,),daemon=True,name="ollama-bootstrap").start()
+            return self.bootstrap_status()
+
+    def _run_auto(self,job):
+        try:
+            with self.engine.lock:
+                if not setup._untouched_seed(self.engine.store,self.engine):
+                    self._update(job,status="success",phase="done",message="Configuração de IA existente preservada.",progress=100)
+                    with self.lock:self._bootstrap.update(state="existing_provider",message="Configuração de IA existente preservada.")
+                    return
+            self._check(job,time.monotonic()+100)
+            models=setup.installed_models()
+            if not setup.auto_candidates(models):raise setup.SetupError("Nenhum modelo leve local compatível foi encontrado. Prepare a IA local em um clique.")
+            pid,model=setup.auto_configure(self.engine.store,self.engine,models,job["cancel"])
+            self._check(job,time.monotonic()+100)
+            self._update(job,status="success",phase="done",message="IA local verificada, pronta para conversar.",progress=100,model=model)
+            with self.lock:self._bootstrap.update(state="ready",message="IA local verificada, pronta para conversar.",model=model,provider_id=pid)
+        except Exception as exc:
+            cancelled=job["cancel"].is_set() or self.closing or not account_allowed(self.engine)
+            message=str(exc) if isinstance(exc,setup.SetupError) and not cancelled else "IA local ainda indisponível. Prepare em um clique, sem chave de API." if not cancelled else "Preparação interrompida."
+            self._update(job,status="cancelled" if cancelled else "failed",phase="done",message=message,error=None if cancelled else message,progress=None)
+            with self.lock:self._bootstrap.update(state="idle" if cancelled else "needs_prepare",message=message)
 
     def status(self):
         installed=find_installed() is not None
@@ -217,9 +279,10 @@ class OllamaInApp:
             active=self.job["id"] if self.job and self.job["status"]=="running" else None
         return {"state":state,"installed":installed,"models":models[:50],"model":setup.MODEL,
                 "approx_gb":1.3,"configured":configured,"active_job_id":active,
-                "can_install":os.name=="nt","install_max_gb":4,"install_min_free_gb":8}
+                "can_install":os.name=="nt","install_max_gb":4,"install_min_free_gb":8, "bootstrap":self.bootstrap_status()}
 
     def start(self,approve=False,approve_install=False):
+        if not account_allowed(self.engine):raise ValueError(ACCESS_MESSAGE)
         if approve is not True:
             raise ValueError("Autorize a preparação do Ollama local e, se necessário, o download de aproximadamente 1,3 GB.")
         with self.lock:
@@ -241,7 +304,7 @@ class OllamaInApp:
                 job.update(data)
 
     def _check(self,job,deadline):
-        if job["cancel"].is_set() or self.closing:
+        if job["cancel"].is_set() or self.closing or not account_allowed(self.engine):
             raise setup.SetupError("Preparação cancelada.")
         if time.monotonic()>=deadline:
             raise setup.SetupError("Tempo limite da preparação local excedido.")
@@ -287,9 +350,14 @@ class OllamaInApp:
                             raise setup.SetupError("Ollama instalado, mas o serviço local não respondeu. Abra o aplicativo pelo Menu Iniciar e tente novamente.")
                         job["cancel"].wait(0.5)
             self._check(job,deadline)
-            if not models:
+            # An existing model explicitly configured by the owner remains
+            # intact. Otherwise, select an exact compatible lightweight tag;
+            # arbitrary aliases are never automatically chosen, even here.
+            existing_ids={row["id"] for row in models}
+            explicit=any(is_ollama_local(p) and p.get("model") in existing_ids for p in self.engine.store.all("provider"))
+            if not setup.auto_candidates(models) and not explicit:
                 self._update(job,phase="downloading",message="Baixando llama3.2:1b (aproximadamente 1,3 GB).",progress=0)
-                setup.pull_model(lambda m:self._progress(job,m),cancel=job["cancel"])
+                setup.pull_model(lambda m:self._progress(job,m),cancel=job["cancel"],compatible_only=True)
                 self._check(job,deadline)
                 models=setup.installed_models()
             self._update(job,phase="testing",message="Verificando a configuração e testando o modelo local se necessário.",progress=None)
@@ -297,8 +365,11 @@ class OllamaInApp:
             model=setup.configure(self.engine.store,self.engine,models,cancel=job["cancel"])
             self._check(job,deadline)
             self._update(job,status="success",phase="done",message="Ollama local configurado e testado.",progress=100,model=model)
+            pid=next((p["id"] for p in self.engine.store.all("provider") if is_ollama_local(p) and p.get("model")==model and p.get("connection_tested_model")==model),None)
+            if pid:
+                with self.lock:self._bootstrap.update(state="ready",message="IA local verificada, pronta para conversar.",model=model,provider_id=pid)
         except Exception as exc:
-            cancelled=job["cancel"].is_set() or self.closing
+            cancelled=job["cancel"].is_set() or self.closing or not account_allowed(self.engine)
             msg=str(exc) if isinstance(exc,setup.SetupError) else "Não foi possível preparar o modelo local. Confira se o Ollama está aberto e tente novamente."
             self._update(job,status="cancelled" if cancelled else "failed",phase="done",
                          message="Preparação cancelada. O Ollama pode manter parte do download." if cancelled else msg,

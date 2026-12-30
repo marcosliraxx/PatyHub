@@ -7,6 +7,8 @@ The existing compact and dock presentation modes remain available.
 """
 from __future__ import annotations
 
+import time
+
 COMPACT_SIZES={"dock":(164,172),"widget":(388,590)}
 
 
@@ -25,10 +27,11 @@ def corner_bounds(work, dpi, mode):
 
 class CompanionWindow:
     """WinForms adapter; all geometry changes are on its UI thread."""
-    def __init__(self,window,icon_path,alive):
+    def __init__(self,window,icon_path,alive,diagnostic=None):
         self.window=window
         self.icon_path=str(icon_path)
         self.alive=alive
+        self.diagnostic=diagnostic or (lambda code:None)
         self.saved=None
         self.mode="full"
         self.keep_orb=False
@@ -46,6 +49,12 @@ class CompanionWindow:
         self.orb_enabled=True
         self.account_ready=False
         self.orb_frame=0
+        self.main_hidden=False
+        self.suspend_timer=None
+        self.suspend_handler=None
+        self.lease_task=None
+        self.lease_started=0
+        self.lease_next=0
 
     def _ui(self,action):
         form=getattr(self.window,"native",None)
@@ -68,38 +77,131 @@ class CompanionWindow:
             # unavailable in a WebView2 version.
             return False
 
-    def _apply(self,form,mode,sync=False):
+    def _finish_suspend(self):
+        timer=self.suspend_timer;self.suspend_timer=None
+        self.suspend_handler=None
+        if timer is not None:
+            try:timer.Stop();timer.Dispose()
+            except Exception:pass
+
+    def _begin_suspend(self,form):
+        """Suspend explicitly, then hide only after a successful JS receipt."""
+        if self.main_hidden or self.suspend_timer is not None:return
+        if not self.account_ready or not self.alive():return
+        try:
+            from System.Windows.Forms import Timer
+            task=form.webview.CoreWebView2.ExecuteScriptAsync(
+                'Boolean(window.PatyCompanion?.nativeSuspend?.())')
+            timer=Timer();timer.Interval=50
+            self.suspend_timer=timer
+            deadline=time.monotonic()+3
+            def check(sender,event):
+                if not self.account_ready or self.exiting or not self.alive():
+                    self._finish_suspend();return
+                try:
+                    if not task.IsCompleted:
+                        if time.monotonic()<deadline:return
+                        raise RuntimeError("suspend timeout")
+                    if task.IsFaulted or task.IsCanceled or str(task.Result)!="true":
+                        raise RuntimeError("suspend unavailable")
+                except Exception:
+                    # No capture-stop receipt: do not hide active media.
+                    self.diagnostic("ORB_SUSPENSAO_NAO_CONFIRMADA")
+                    self._finish_suspend()
+                    self._apply(form,"full",True)
+                    return
+                self._finish_suspend()
+                self._hide_or_fallback(form)
+            self.suspend_handler=check
+            timer.Tick+=check;timer.Start()
+        except Exception:
+            self._finish_suspend()
+            self._apply(form,"full",True)
+
+    def _hide_or_fallback(self,form):
+        # Never remove the taskbar entry without a real clickable standalone orb.
+        if not self.account_ready or not self.alive() or self.exiting:return
+        self.orb_enabled=True;self.keep_orb=True
+        if self.mode!="full":self._apply(form,"full",False)
+        self._update_orb(form)
+        try:
+            if self.orb is not None and self.orb.Visible and self.orb_timer is not None:
+                # The main form keeps exactly its geometry and conversation;
+                # only the separate native shortcut remains.
+                form.Hide();self.main_hidden=True
+                self.diagnostic("ORB_AVULSO_ATIVO")
+                self.lease_next=0
+                return
+        except Exception:
+            pass
+        # Detachment failed: use the existing compact surface, with a dark
+        # native background and explicitly selected dark renderer. Do not hide.
+        self.main_hidden=False
+        self.diagnostic("ORB_COMPACTO_RESERVA")
+        if not self._sync_renderer(form,"dock"):
+            self._apply(form,"full",True);return
+        self._apply(form,"dock",False,compact_fallback=True)
+
+    def _hidden_lease_tick(self,form):
+        # Chromium may throttle hidden-document timers. Request the same
+        # bounded account lease check explicitly, without accessing any data.
+        if not self.main_hidden:return
+        now=time.monotonic()
+        try:
+            if self.lease_task is not None:
+                task=self.lease_task
+                if not task.IsCompleted:
+                    if now-self.lease_started>5:raise RuntimeError("lease renderer timeout")
+                    return
+                if task.IsFaulted or task.IsCanceled or str(task.Result)!="true":
+                    raise RuntimeError("lease renderer unavailable")
+                self.lease_task=None;self.lease_next=now+3
+            if now>=self.lease_next:
+                self.lease_started=now
+                self.lease_task=form.webview.CoreWebView2.ExecuteScriptAsync(
+                    'Boolean(window.checkAccountLease && (window.checkAccountLease(),true))')
+        except Exception:
+            # Do not strand a hidden window when secure checking is unavailable.
+            self.diagnostic("ORB_VALIDACAO_REABRIR")
+            self.recovery()
+
+    def _apply(self,form,mode,sync=False,compact_fallback=False):
         from System.Windows.Forms import FormBorderStyle,FormWindowState,Screen
         from System.Drawing import Rectangle,Size
         if mode=="exit":
-            self.exiting=True;self.keep_orb=False
+            self._finish_suspend();self.exiting=True;self.keep_orb=False
             self._update_orb(form)
             form.Close()
             return
         if mode=="full":
+            self._finish_suspend()
+            was_hidden=self.main_hidden;self.main_hidden=False;self.lease_task=None
             if self.saved is not None:
-                bounds,border,minimum,top,taskbar,state=self.saved;self.saved=None
+                bounds,border,minimum,top,taskbar,state,background=self.saved;self.saved=None
                 form.WindowState=FormWindowState.Normal
                 form.FormBorderStyle=border;form.MinimumSize=minimum
-                form.TopMost=top;form.ShowInTaskbar=taskbar;form.Bounds=bounds
+                form.TopMost=top;form.ShowInTaskbar=taskbar;form.Bounds=bounds;form.BackColor=background
                 if state==FormWindowState.Maximized:form.WindowState=state
             elif form.WindowState==FormWindowState.Minimized:
                 form.WindowState=FormWindowState.Normal
             self.mode="full"
             if sync and self.account_ready:self._sync_renderer(form,"focus")
-            if sync:
+            if sync or was_hidden:
                 try:form.Show();form.Activate()
                 except Exception:pass
             self._update_orb(form)
             return
         if mode not in COMPACT_SIZES:return
+        if mode=="dock" and not compact_fallback:
+            self._begin_suspend(form);return
+        if self.main_hidden:self._apply(form,"full",False)
         if sync and not self._sync_renderer(form,mode):return
         screen=Screen.FromControl(form).WorkingArea
         dpi=int(getattr(form,"DeviceDpi",96) or 96)
         if self.saved is None:
             state=form.WindowState
             bounds=form.Bounds if state==FormWindowState.Normal else form.RestoreBounds
-            self.saved=(bounds,form.FormBorderStyle,form.MinimumSize,form.TopMost,form.ShowInTaskbar,state)
+            self.saved=(bounds,form.FormBorderStyle,form.MinimumSize,form.TopMost,form.ShowInTaskbar,state,form.BackColor)
         form.WindowState=FormWindowState.Normal
         form.MinimumSize=Size(1,1)
         # pythonnet's enum members may use a reserved Python identifier.
@@ -107,6 +209,9 @@ class CompanionWindow:
         form.TopMost=True;form.ShowInTaskbar=mode!="dock"
         coords=corner_bounds((screen.X,screen.Y,screen.Width,screen.Height),dpi,mode)
         form.Bounds=Rectangle(*coords)
+        if compact_fallback:
+            from System.Drawing import Color
+            form.BackColor=Color.FromArgb(8,26,43)
         self.mode=mode;self.keep_orb=True
         self._update_orb(form)
 
@@ -119,13 +224,13 @@ class CompanionWindow:
         self.account_ready=False
         self.keep_orb=False
         self._ui(self._update_orb)
-        if self.mode!="full":self.select("full",sync=False)
+        if self.mode!="full" or self.main_hidden or self.suspend_timer is not None:self.select("full",sync=False)
 
     def closing(self,*args):
         # An explicit orb close or retirement of the server always exits.
         # Otherwise, opting in to the widget keeps it on-screen instead of
         # leaving a hidden microphone or an orphan background UI.
-        if self.exiting or not self.alive() or not self.keep_orb or self.mode=="dock":return True
+        if self.exiting or not self.alive() or not self.keep_orb or not self.account_ready or self.mode=="dock":return True
         try:
             self.select("dock",sync=True)
             return False
@@ -149,25 +254,28 @@ class CompanionWindow:
                 restore=lambda sender,event:self.select("full",sync=True)
                 self.tray_handlers.append(restore);self.tray.DoubleClick += restore
                 self.tray.ContextMenuStrip=self.tray_menu;self.tray.Visible=True
-            except Exception:self.dispose()
+            except Exception:self._dispose_tray()
         try:self._ui(install)
         except Exception:pass
 
     def account_loaded(self,verified):
         """Only the loaded authenticated Central shell qualifies. No secrets."""
         self.account_ready=verified is True
-        if not self.account_ready:self.keep_orb=False
-        elif self.orb_enabled:self.keep_orb=True
+        if not self.account_ready:
+            self.recovery();return
+        if self.orb_enabled:self.keep_orb=True
         self._ui(self._update_orb)
 
     def toggle_orb(self):
         if not self.account_ready:return
         self.orb_enabled=not self.orb_enabled
         self.keep_orb=self.orb_enabled
+        if not self.orb_enabled and self.main_hidden:self.select("full",sync=True)
         self._ui(self._update_orb)
 
     def hide_orb(self):
         self.orb_enabled=False;self.keep_orb=False
+        if self.main_hidden:self.select("full",sync=True)
         self._ui(self._update_orb)
 
     def _update_orb(self,form):
@@ -182,11 +290,19 @@ class CompanionWindow:
         if self.orb is None:
             try:self._create_orb(form)
             except Exception:
+                self.diagnostic("ORB_NATIVO_CRIACAO_FALHOU")
                 self._dispose_orb()
                 return
         if self.orb is not None and not self.orb.Visible:
-            self._place_orb(form)
-            self.orb.Show()
+            try:
+                self._place_orb(form)
+                self.orb.Show()
+                self.diagnostic("ORB_NATIVO_VISIVEL")
+            except Exception:
+                self.diagnostic("ORB_NATIVO_EXIBICAO_FALHOU")
+                self._dispose_orb()
+                if self.main_hidden:self._apply(form,"full",True)
+                return
             # Restore the original foreground window after first display.
             # The independent shortcut is not owned by the main form and
             # consequently stays displayed when the owner is minimized.
@@ -265,6 +381,7 @@ class CompanionWindow:
         def tick(sender,event):
             if not self.account_ready or not self.alive():
                 self._update_orb(form);return
+            self._hidden_lease_tick(form)
             self.orb_frame=(self.orb_frame+1)%100000;main.Invalidate()
         def closing(sender,event):
             if not self.exiting:
@@ -288,9 +405,7 @@ class CompanionWindow:
             except Exception:pass
         self.orb_regions.clear();self.orb_handlers.clear()
 
-    def dispose(self):
-        self.exiting=True
-        self._dispose_orb()
+    def _dispose_tray(self):
         for name in ("tray","tray_menu","tray_icon"):
             item=getattr(self,name,None)
             try:
@@ -300,3 +415,8 @@ class CompanionWindow:
             except Exception:pass
             setattr(self,name,None)
         self.tray_handlers.clear();self.tray_dock=None
+
+    def dispose(self):
+        self.exiting=True
+        self._finish_suspend();self.lease_task=None
+        self._dispose_orb();self._dispose_tray()
