@@ -7,9 +7,9 @@ const autoSize=()=>{text.style.height='0px';text.style.height=Math.min(110,Math.
 const resize=()=>{const h=window.visualViewport?.height||window.innerHeight;app.style.setProperty('--chat-height',Math.round(h)+'px');};window.visualViewport?.addEventListener('resize',resize);window.addEventListener('resize',resize);resize();autoSize();scrollEnd();
 const url=()=>new URL(app.dataset.canonical,location.origin);const notice=s=>{const n=app.querySelector('[data-part="notice"]');if(n)n.textContent=s;};
 function canonicalize(){const u=url();if(u.origin===location.origin&&u.pathname==='/mobile/chat.php'&&u.href!==location.href)history.replaceState(null,'',u.pathname+u.search);}
-canonicalize();
+if(app.dataset.openUpdates==='1'&&dialog.showModal)dialog.showModal();canonicalize();
 function allowed(){send.disabled=busy||blocked||app.dataset.ready!=='1';}
-function lock(msg,clear=false){blocked=true;allowed();notice(msg);if(clear){anchor().replaceChildren();dialog.querySelector('.catalog').replaceChildren();if(dialog.open)dialog.close();}}
+function lock(msg,clear=false){blocked=true;allowed();notice(msg);if(clear){anchor().replaceChildren();dialog.querySelector('.catalog').replaceChildren();dialog.querySelector('[data-part=update]')?.replaceChildren();if(dialog.open)dialog.close();}}
 function changePart(next,name){const a=app.querySelector('[data-part="'+name+'"]'),b=next.querySelector('[data-part="'+name+'"]');if(a&&b&&a.innerHTML!==b.innerHTML)a.replaceWith(document.importNode(b,true));}
 function apply(doc,{afterSend=false}={}){
  const next=doc.querySelector('#mobile-chat');if(!next||next.dataset.device!==app.dataset.device){lock('A sessão ou o computador não está mais disponível. Volta aos computadores.',true);return false;}
@@ -21,7 +21,7 @@ function apply(doc,{afterSend=false}={}){
  const sameReceipt=oldHistory===nextHistory&&!oldChat&&!!nextChat&&url().searchParams.has('request');
  const preserve=!!text.value&&!afterSend&&changed&&!sameReceipt;
  const old=anchor(),near=old.scrollHeight-old.scrollTop-old.clientHeight<48,scroll=old.scrollTop;
- changePart(next,'header');changePart(next,'messages');changePart(next,'catalog');
+ changePart(next,'header');changePart(next,'messages');changePart(next,'catalog');if(!app.querySelector('[data-part=update] details[open]'))changePart(next,'update');
  const newScroll=anchor();newScroll.scrollTop=(near||afterSend||changed)?newScroll.scrollHeight:scroll;
  if(!preserve){app.dataset.chat=nextChat;app.dataset.history=nextHistory;app.dataset.canonical=next.dataset.canonical;form.setAttribute('action',url().href);canonicalize();for(const key of ['csrf','chat_id','sync_chat','request_id']){const v=next.querySelector('[name="'+key+'"]');if(v&&(!networkRetry||key!=='request_id'))form.elements[key].value=v.value;}}
  app.dataset.ready=next.dataset.ready;app.dataset.pending=next.dataset.pending;blocked=preserve;allowed();

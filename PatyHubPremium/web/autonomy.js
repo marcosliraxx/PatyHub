@@ -125,11 +125,14 @@
     }
     configPane.append(el("hr"),el("h3","Enquanto estiver fora"),el("p","A Central precisa estar rodando; desligar o computador para toda execução. O Windows bloqueado ainda permite missões de arquivos, mas não cliques/digitação.","small muted"));
     const awake=check("Manter Windows acordado enquanto há tarefas na fila",!!ws.keep_awake);
-    const startup=check("Iniciar PatyHub ao entrar no Windows, sem abrir navegador",!!ws.start_at_login);
-    awake.input.disabled=startup.input.disabled=!ws.windows;
-    configPane.append(awake.box,startup.box,el("p","Não altera o plano de energia nem desbloqueia o computador; atua apenas durante a execução da Central.","small muted"),
+    const startup=check("Iniciar PatyHub ao entrar no Windows, em segundo plano",!!ws.start_at_login);
+    awake.input.disabled=!ws.windows;
+    startup.input.disabled=!ws.startup_available;
+    configPane.append(awake.box,startup.box,el("p",ws.startup_message||"O computador precisa estar ligado e com o usuário do Windows conectado.","small muted"),el("p","Não altera o plano de energia nem desbloqueia o computador; atua apenas durante a execução da Central.","small muted"),
       btn("Salvar preferências do Windows",async()=>{
-        await call("/api/autonomy/workstation",{approve:true,keep_awake:awake.input.checked,start_at_login:startup.input.checked});
+        const prefs={approve:true,keep_awake:awake.input.checked};
+        if(!startup.input.disabled)prefs.start_at_login=startup.input.checked;
+        await call("/api/autonomy/workstation",prefs);
         report("Preferências salvas.");await getConfig();await refresh();
       }));
   }

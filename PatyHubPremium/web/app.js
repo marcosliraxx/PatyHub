@@ -30,7 +30,7 @@ const icons={
   sparkle:'<path d="m12 2 2.7 7.3L22 12l-7.3 2.7L12 22l-2.7-7.3L2 12l7.3-2.7L12 2Z"/>'
 };
 function ico(name){return '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">'+(icons[name]||icons.info)+'</svg>'}
-const VERSION = document.querySelector("meta[name=paty-version]")?.content||"4.0.16";
+const VERSION = document.querySelector("meta[name=paty-version]")?.content||"4.0.17";
 const TOKEN = $('meta[name="paty-token"]').content;
 let data={providers:[],catalogue:[],agents:[],missions:[],settings:{},platform:{},chats:[],assistant_profile:{}}, mission=null, page=window.PatyHubWorkspace.initial||"chat", missionId=null, missionTab="runs";
 const chatFollow=new Set(),deletedChats=new Set();
@@ -379,7 +379,7 @@ async function refresh(force=false,showError=false){
 async function openMission(id,tab=null){
   const m=await api("/api/missions/"+encodeURIComponent(id));mission=m;missionId=id;missionTab=tab||(m.status==="falhou"?"events":"runs");page="detail";render(true);drawerTarget().scrollTop=0;$("#shell").classList.remove("menu-open");
 }
-function navigate(p){if(window.PatyOverlay?.isOpen())window.PatyOverlay.close();if(p!=="chat"){window.PatyLocalVoice?.stop?.();window.PatyVision?.stop?.();stopVoiceConversation();stopDictation();if(realtimeSession)realtimeStop();}page=Object.hasOwn(pages,p)?p:"chat";if(p!=="missions"){searchTerm="";missionFilter=""}mission=null;missionId=null;lastRender="";$("#shell").classList.remove("menu-open");render(true);if(["chat","providers","settings"].includes(page))refresh(true,true);drawerTarget().scrollTop=0;}
+function navigate(p){if(window.PatyOverlay?.isOpen())window.PatyOverlay.close();if(p!=="chat"){window.PatyLocalVoice?.stop?.();window.PatyVision?.stop?.();stopVoiceConversation();stopDictation();if(realtimeSession)realtimeStop();}page=Object.hasOwn(pages,p)?p:"chat";if(p!=="missions"){searchTerm="";missionFilter=""}mission=null;missionId=null;lastRender="";$("#shell").classList.remove("menu-open");render(true);if(page==="control")loadStartupPreference();if(["chat","providers","settings"].includes(page))refresh(true,true);drawerTarget().scrollTop=0;}
 function providerOptions(selected=null,inherit=false){return (inherit?'<option value="">Escolha automática</option>':'<option value="" disabled'+(selected==null?" selected":"")+'>Selecione o provedor</option>')+data.providers.map(p=>'<option value="'+esc(p.id)+'"'+(String(p.id)===String(selected)?" selected":"")+(!providerReady(p)&&String(p.id)!==String(selected)?" disabled":"")+'>'+esc(p.name)+' · '+esc(modelLabel(p))+(providerReady(p)?"":" · pendente")+'</option>').join("")}
 function field(label,name,value="",type="text",attrs="",hint="",full=false){return '<label class="field'+(full?" full":"")+'"><span>'+esc(label)+'</span><input type="'+esc(type)+'" name="'+esc(name)+'" value="'+esc(value)+'" '+attrs+'>'+(hint?'<span class="hint">'+esc(hint)+'</span>':"")+'</label>'}
 function select(label,name,options,attrs="",hint="",full=false){return '<label class="field'+(full?" full":"")+'"><span>'+esc(label)+'</span><select name="'+esc(name)+'" '+attrs+'>'+options+'</select>'+(hint?'<span class="hint">'+esc(hint)+'</span>':"")+'</label>'}
@@ -813,6 +813,28 @@ function companionState(){
 function syncPresence(){window.PatyCompanion?.sync?.();if(typeof paintNeuralTelemetry==="function")paintNeuralTelemetry()}
 let brainMode="local";try{const saved=localStorage.getItem("patyhub-brain-mode");if(["auto","local","online"].includes(saved))brainMode=saved}catch(e){}
 let bootstrapInfo={};
+let startupPreference=null,startupLoading=false,startupEpoch=0;
+async function loadStartupPreference(){
+  const epoch=++startupEpoch;startupLoading=true;startupPreference=null;
+  if(page==="control")render(true);
+  try{
+    const config=await api("/api/autonomy/configuration");
+    if(epoch!==startupEpoch)return;
+    startupPreference=config.workstation||{};
+  }catch(e){
+    if(epoch===startupEpoch)startupPreference={startup_available:false,startup_message:"Não foi possível consultar a inicialização do Windows."};
+  }finally{
+    if(epoch===startupEpoch){startupLoading=false;if(page==="control")render(true);}
+  }
+}
+function windowsStartupPanel(){
+  const prefs=startupPreference;
+  if(startupLoading||!prefs)return '<section class="drawer-section"><h2>WINDOWS</h2><p class="small muted" role="status">Verificando inicialização automática…</p></section>';
+  const enabled=prefs.start_at_login===true,available=prefs.startup_available===true;
+  const label=enabled?"Desativar início automático":"Iniciar PatyHub com o Windows";
+  return '<section class="drawer-section"><h2>WINDOWS</h2><p class="small muted">Inicia a Central em segundo plano ao entrar no Windows. Este computador precisa permanecer ligado e o usuário conectado. Nenhuma autorização ou login será ignorado.</p><button type="button" class="drawer-choice '+(enabled?'active':'')+'" data-action="windows-startup-toggle" aria-pressed="'+String(enabled)+'"'+(!available?' disabled':'')+'><strong>'+esc(label)+'</strong><small>'+esc(prefs.startup_message||"Preferência de inicialização indisponível.")+'</small></button></section>';
+}
+
 const localVoiceOptions=[["pf_dora","Dora · feminina"],["pm_alex","Alex · masculina"],["pm_santa","Santa · masculina"]];
 const realtimeVoiceOptions=["marin","cedar","alloy","ash","ballad","coral","echo","sage","shimmer","verse"].map(v=>[v,v[0].toUpperCase()+v.slice(1)]);
 const voiceStyleOptions=[["natural","Natural"],["warm","Acolhedora"],["calm","Calma"],["direct","Direta"],["energetic","Animada"]];
@@ -840,7 +862,7 @@ function controlPage(){
   const brains=[["auto","Automático","IA local primeiro; online só com autorização"],["local","Somente local","Usa modelos preparados no computador"],["online","Online","Usa as contas que tu conectou"]];
   const brain=brains.map(([v,label,desc])=>'<button type="button" class="drawer-choice '+(brainMode===v?'active':'')+'" data-action="brain-mode" data-mode="'+v+'" aria-pressed="'+(brainMode===v)+'"><strong>'+label+'</strong><small>'+desc+'</small></button>').join("");
   const groups=[["Assistente", [["history","clock","Conversas"],["resources","download","Recursos"],["providers","providers","Provedores de IA"],["facts","layers","Memória"],["settings","shield","Permissões e piloto"],["remote-open","network","Conversa pelo portal"]]],["Trabalho",[["overview","dashboard","Visão geral"],["missions","missions","Missões"],["agents","team","Agentes"],["autonomy","activity","Fila de trabalho"],["goals","activity","Metas"],["watches","clock","Monitoramento"],["inbox","chat","Entrada"]]],["Arquivos e conhecimento",[["research","search","Pesquisa"],["spaces","folder","Espaços"],["files","file","Arquivos"],["storage","folder","Armazenamento"],["drafts","check","Aprovações"],["audit","shield","Auditoria"]]],["Conta",[["security-open","shield","Segurança local"],["uninstall-open","settings","Desinstalar"]]]];
-  return '<div class="drawer-settings"><section class="drawer-section"><h2>COMPANHEIRA</h2><p class="muted">Escolhe como a Paty conversa contigo.</p><div class="drawer-choice-list">'+brain+'</div><div class="local-bootstrap" role="status"><strong>IA local</strong><span id="bootstrapMessage">'+esc(bootstrapInfo.message||"Verificando o Ollama…")+'</span><button type="button" class="secondary compact" data-action="bootstrap-toggle">'+(bootstrapInfo.enabled===false?"Ativar preparação automática":"Desativar preparação automática")+'</button></div><div class="drawer-tile-grid"><button type="button" class="drawer-tile" data-action="chat-profile">'+ico("user")+'<span>Personalizar Paty</span>'+ico("arrow")+'</button></div></section>'+appearancePanel()+groups.map(([label,items])=>'<section class="drawer-section"><h2>'+label.toUpperCase()+'</h2><div class="drawer-tile-grid">'+items.filter(([id])=>Object.hasOwn(pages,id)).map(([id,icon,t])=>'<button type="button" class="drawer-tile" data-action="nav" data-page="'+id+'">'+ico(icon)+'<span>'+esc(t)+'</span>'+ico("arrow")+'</button>').join("")+'</div></section>').join("")+'</div>';
+  return '<div class="drawer-settings"><section class="drawer-section"><h2>COMPANHEIRA</h2><p class="muted">Escolhe como a Paty conversa contigo.</p><div class="drawer-choice-list">'+brain+'</div><div class="local-bootstrap" role="status"><strong>IA local</strong><span id="bootstrapMessage">'+esc(bootstrapInfo.message||"Verificando o Ollama…")+'</span><button type="button" class="secondary compact" data-action="bootstrap-toggle">'+(bootstrapInfo.enabled===false?"Ativar preparação automática":"Desativar preparação automática")+'</button></div><div class="drawer-tile-grid"><button type="button" class="drawer-tile" data-action="chat-profile">'+ico("user")+'<span>Personalizar Paty</span>'+ico("arrow")+'</button></div></section>'+appearancePanel()+windowsStartupPanel()+groups.map(([label,items])=>'<section class="drawer-section"><h2>'+label.toUpperCase()+'</h2><div class="drawer-tile-grid">'+items.filter(([id])=>Object.hasOwn(pages,id)).map(([id,icon,t])=>'<button type="button" class="drawer-tile" data-action="nav" data-page="'+id+'">'+ico(icon)+'<span>'+esc(t)+'</span>'+ico("arrow")+'</button>').join("")+'</div></section>').join("")+'</div>';
 }
 function companionHead(){
   const companion=window.PatyCompanion,mode=companion?.mode?.()||"normal",presence=companionState();
@@ -1231,6 +1253,18 @@ async function handle(btn){
        appearance.voiceMode=btn.dataset.mode;saveAppearance();render(true);syncLocalVoiceControl();
      }break;
    case "voice-preview":if(window.PatyLocalVoice?.busy?.()||realtimeSession){toast("Encerre a conversa antes de ouvir outra voz.",true);break;}if(appearance.voiceMode==="realtime"){await realtimeToggle(true);break;}if(window.PatyLocalVoice?.preview)await window.PatyLocalVoice.preview();else navigate("resources");break;
+   case "windows-startup-toggle":{
+     if(startupLoading||startupPreference?.startup_available!==true)break;
+     const enable=startupPreference.start_at_login!==true;
+     const apply=async()=>{
+       startupLoading=true;++startupEpoch;
+       try{startupPreference=await api("/api/autonomy/workstation","POST",{approve:true,start_at_login:enable});toast(startupPreference.startup_message||"Preferência salva.");}
+       finally{startupLoading=false;if(page==="control")render(true);}
+     };
+     if(enable)confirm("Iniciar PatyHub com o Windows?","A Central ficará disponível em segundo plano após entrar no Windows. O computador precisa estar ligado e a tua conta licenciada continua obrigatória. Tu pode desativar pela Configuração a qualquer momento.",apply,"Ativar",false);
+     else await apply();
+     break;
+   }
    case "bootstrap-toggle":bootstrapInfo=await api("/api/ollama/bootstrap","POST",{enabled:bootstrapInfo.enabled===false});render(true);break;
    case "brain-mode":if(["auto","local","online"].includes(btn.dataset.mode)){brainMode=btn.dataset.mode;try{localStorage.setItem("patyhub-brain-mode",brainMode)}catch(e){}render(true)}break;
    case "companion-realtime":if(page!=="chat")navigate("chat");window.PatyLocalVoice?.stop?.();await realtimeToggle();break;

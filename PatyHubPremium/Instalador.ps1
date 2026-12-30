@@ -72,6 +72,24 @@ function Get-RegisteredRuntime($Paths) {
     Assert-PlainUninstallPath (Join-Path $dir 'Scripts\python.exe')
     return $runtime
 }
+function Get-PatyStartupState($Paths) {
+    $startupName='PatyHubPremiumAutonomy'
+    $p=Get-ItemProperty -LiteralPath $Paths.Startup -Name $startupName -ErrorAction SilentlyContinue
+    if(!$p){return [pscustomobject]@{Present=$false;Owned=$false}}
+    $value=$p.$startupName
+    try{$key=Get-Item -LiteralPath $Paths.Startup -ErrorAction Stop;$kind=$key.GetValueKind($startupName)}
+    catch{return [pscustomobject]@{Present=$true;Owned=$false}}
+    if($value -isnot [string] -or $kind -ne [Microsoft.Win32.RegistryValueKind]::String){return [pscustomobject]@{Present=$true;Owned=$false}}
+    # Accept only the historical explicit --data-dir and the new headless
+    # startup command, using this user's private install paths. No arbitrary
+    # command, additional switches, program, or other registry value.
+    $runtime=[regex]::Escape($Paths.Data)+'\\runtime(?:-[a-fA-F0-9]{32})?\\Scripts\\pythonw?\.exe'
+    $app=[regex]::Escape((Join-Path $Paths.App 'app.py'))
+    $data=[regex]::Escape($Paths.Data)
+    $pattern='^(?:"'+$runtime+'"|'+$runtime+')\s+(?:"'+$app+'"|'+$app+')\s+(?:--start-at-login\s+--no-browser|--no-browser\s+--data-dir\s+(?:"'+$data+'"|'+$data+'))$'
+    return [pscustomobject]@{Present=$true;Owned=($value -match $pattern)}
+}
+
 function Read-UninstallInventory($Paths) {
     Assert-PlainUninstallPath $Paths.Inventory
     if(!(Test-Path -LiteralPath $Paths.Inventory -PathType Leaf)){return $null}
@@ -293,22 +311,11 @@ function Invoke-PatyHubUninstall([switch]$DryRun) {
                 else{$runtimeItems=$null;$runtimeLeft=$true}
             }catch{$runtimeItems=$null;$runtimeLeft=$true}
         }else{$runtimeItems=$null}
-        # Remover somente o valor de inicialização pertencente a esta instalação.
+        # Remover somente a entrada exata de inicialização pertencente a
+        # esta instalação, inclusive o runtime privado anterior.
         $startupName='PatyHubPremiumAutonomy'
-        $startup=Get-ItemProperty -LiteralPath $p.Startup -Name $startupName -ErrorAction SilentlyContinue
-        if($startup){
-            $value=[string]$startup.$startupName
-            $appEntry=Join-Path $p.App 'app.py'
-            $runtimeName=[string]$record.runtime
-            if($runtimeName -match '^runtime(?:-[a-fA-F0-9]{32})?$'){
-                $root=Join-Path $p.Data $runtimeName
-                foreach($leaf in @('python.exe','pythonw.exe')){
-                    $exe=Join-Path $root ('Scripts\'+$leaf)
-                    $pattern='^(?:"'+[regex]::Escape($exe)+'"|'+[regex]::Escape($exe)+')\s+(?:"'+[regex]::Escape($appEntry)+'"|'+[regex]::Escape($appEntry)+')(?:\s|$)'
-                    if($value -match $pattern){Remove-ItemProperty -LiteralPath $p.Startup -Name $startupName -ErrorAction Stop;break}
-                }
-            }
-        }
+        $startupState=Get-PatyStartupState $p
+        if($startupState.Owned){Remove-ItemProperty -LiteralPath $p.Startup -Name $startupName -ErrorAction Stop}
         foreach($folder in @([Environment]::GetFolderPath('DesktopDirectory'),[Environment]::GetFolderPath('Programs'))){
             foreach($name in @('PatyHub Premium.lnk','Encerrar PatyHub Premium.lnk','Desinstalar PatyHub Premium.lnk')){
                 try{Remove-VerifiedShortcut (Join-Path $folder $name) $p $record}catch{}
@@ -398,7 +405,7 @@ if ([IO.File]::Exists($script:log) -and (Get-Item -LiteralPath $script:log).Leng
 }
 $form=New-Object Windows.Forms.Form
 $form.Text='PatyHub Premium | Instalador'
-$form.StartPosition='CenterScreen';$form.Size=New-Object Drawing.Size(660,580)
+$form.StartPosition='CenterScreen';$form.Size=New-Object Drawing.Size(660,612)
 $form.FormBorderStyle='FixedDialog';$form.MaximizeBox=$false
 $form.Font=New-Object Drawing.Font('Segoe UI',10)
 $form.BackColor=[Drawing.Color]::FromArgb(245,248,253)
@@ -414,12 +421,17 @@ $ollama=Check 'IA local + voz + visão (até ~4,5 GB; Ollama até 4 GB)' 25 263
 # Nova instalação: opção habilitada. Atualização: respeita opção anteriormente desmarcada.
 $script:ollamaOptOut=Join-Path $script:data 'ollama-auto.disabled'
 $ollama.Checked=!(Test-Path -LiteralPath $script:ollamaOptOut)
-$progress=New-Object Windows.Forms.ProgressBar;$progress.Location=New-Object Drawing.Point(25,297);$progress.Size=New-Object Drawing.Size(600,20)
-$box=New-Object Windows.Forms.TextBox;$box.Multiline=$true;$box.ReadOnly=$true;$box.ScrollBars='Vertical';$box.Location=New-Object Drawing.Point(25,328);$box.Size=New-Object Drawing.Size(600,137)
-$install=New-Object Windows.Forms.Button;$install.Text='Instalar agora';$install.Location=New-Object Drawing.Point(25,480);$install.Size=New-Object Drawing.Size(170,38)
-$close=New-Object Windows.Forms.Button;$close.Text='Fechar';$close.Location=New-Object Drawing.Point(505,480);$close.Size=New-Object Drawing.Size(120,38)
+$startupBefore=Get-PatyStartupState (Get-UninstallPaths)
+$startup=Check 'Iniciar PatyHub com o Windows (em segundo plano, após entrar)' 25 295
+# Fresh installs are explicit opt-in; upgrades preserve a previous choice.
+$startup.Checked=[bool]$startupBefore.Owned
+if($startupBefore.Present -and !$startupBefore.Owned){$startup.Enabled=$false;$startup.Text='Inicialização: existe outra entrada; preservada sem alterações.'}
+$progress=New-Object Windows.Forms.ProgressBar;$progress.Location=New-Object Drawing.Point(25,329);$progress.Size=New-Object Drawing.Size(600,20)
+$box=New-Object Windows.Forms.TextBox;$box.Multiline=$true;$box.ReadOnly=$true;$box.ScrollBars='Vertical';$box.Location=New-Object Drawing.Point(25,360);$box.Size=New-Object Drawing.Size(600,137)
+$install=New-Object Windows.Forms.Button;$install.Text='Instalar agora';$install.Location=New-Object Drawing.Point(25,512);$install.Size=New-Object Drawing.Size(170,38)
+$close=New-Object Windows.Forms.Button;$close.Text='Fechar';$close.Location=New-Object Drawing.Point(505,512);$close.Size=New-Object Drawing.Size(120,38)
 $close.Add_Click({$form.Close()})
-foreach($control in @($title,$desc,$desktop,$menu,$playwright,$launch,$ollama,$progress,$box,$install,$close)){$form.Controls.Add($control)}
+foreach($control in @($title,$desc,$desktop,$menu,$playwright,$launch,$ollama,$startup,$progress,$box,$install,$close)){$form.Controls.Add($control)}
 $script:busy=$false
 $script:exitCode=0
 $form.Add_FormClosing({param($sender,$e) if($script:busy){$e.Cancel=$true}})
@@ -910,6 +922,8 @@ function Create-Shortcut([string]$Directory,[string]$Name,[string]$Target,[strin
 }
 $install.Add_Click({
     if($script:busy){return}
+    $startupActionAvailable=[bool]$startup.Enabled;$startupSelected=[bool]$startup.Checked
+    $startup.Enabled=$false
     $script:busy=$true;foreach($c in @($install,$close,$desktop,$menu,$playwright,$launch,$ollama)){$c.Enabled=$false}
     $stage=$null;$backup=$null;$committed=$false;$success=$false
     try{
@@ -1057,6 +1071,10 @@ $install.Add_Click({
             if(!$resourceReady){Status 'Alguns recursos locais ficaram pendentes. A Central oferece o download direto ao usar cada recurso.' 98}
         }
         Set-Content -LiteralPath (Join-Path $script:data 'runtime-current.txt') -Value $runtimeName -Encoding ASCII
+        # Repair a previously opted-in registration across runtime upgrades.
+        # The module never creates an entry in repair mode.
+        $startupHelper=Join-Path $script:app 'patyhub\windows_startup.py'
+        try{Run-Step $venv @($startupHelper,'--repair') 'Verificação da inicialização do Windows' 20}catch{}
         Status 'Registrando a opção de desinstalação no Windows...' 98
         try{
             $registryTool=Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe'
@@ -1068,6 +1086,10 @@ $install.Add_Click({
             $script:exitCode=1
             Status 'Arquivos instalados, autorização pendente. Abra a Central para concluir a conexão; não há uso sem licença ativa.' 99
             return
+        }
+        if(!$AutoInstall -and $startupActionAvailable){
+            $startupChoice=if($startupSelected){'--enable'}else{'--disable'}
+            try{Run-Step $venv @($startupHelper,$startupChoice) 'Preferência de inicialização do Windows' 20}catch{Status 'Inicialização automática pendente; confira nas Configurações da PatyHub.' 99}
         }
         if($resourceReady){Status 'Instalação concluída. Conta licenciada e Central verificadas.' 100}else{Status 'Central instalada. Alguns recursos locais ainda precisam de download.' 100}
         if($launch.Checked){Start-Process -FilePath $pythonw -ArgumentList $entryArgs}
@@ -1085,6 +1107,7 @@ $install.Add_Click({
     }finally{
         if($stage -and (Test-Path -LiteralPath $stage)){Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue}
         $script:busy=$false;foreach($c in @($install,$close,$desktop,$menu,$playwright,$launch,$ollama)){$c.Enabled=$true}
+        $startup.Enabled=$startupActionAvailable
         if($AutoInstall -and $success){$form.Close()}
     }
 })

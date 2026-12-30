@@ -17,7 +17,7 @@ import urllib.request
 import webbrowser
 
 ROOT=Path(__file__).resolve().parent
-VERSION="4.0.16"
+VERSION="4.0.17"
 DEFAULT_PORT=8766
 def log(code, exc=None):
     # Deliberately no exception message, paths, URLs, API keys, prompts or tracebacks.
@@ -172,6 +172,7 @@ def main():
         return 1
     parser=argparse.ArgumentParser(description="PATY HUB Premium")
     parser.add_argument("--no-browser",action="store_true",help="Inicia o servidor sem abrir interface")
+    parser.add_argument("--start-at-login",action="store_true",help=argparse.SUPPRESS)
     parser.add_argument("--browser",action="store_true",help="Abre explicitamente a Central no navegador padrão")
     parser.add_argument("--desktop-window",action="store_true",help=argparse.SUPPRESS)
     parser.add_argument("--stop",action="store_true",help="Encerra a Central local quando não há trabalho ativo")
@@ -180,6 +181,7 @@ def main():
     parser.add_argument("--check-browser",action="store_true",help="Verifica Chromium instalado sem internet")
     parser.add_argument("--check",action="store_true",help="Teste isolado de inicializacao, sem alterar missoes")
     args=parser.parse_args()
+    if args.start_at_login:args.no_browser=True
     port=args.port if args.port is not None else (0 if args.check else DEFAULT_PORT)
     if not 0<=port<=65535:parser.error("Porta deve estar entre 0 e 65535.")
     log("PYTHON_OK_"+ ".".join(map(str,sys.version_info[:3])))
@@ -219,6 +221,7 @@ def main():
         try:
             lock=InstanceLock(directory)
         except StoreError:
+            if args.start_at_login:return 0
             if not args.check and reopen(directory,show_browser=not args.no_browser,force_browser=args.browser):return 0
             raise
         service=os.getenv("PATY_PG_SERVICE")
@@ -319,6 +322,7 @@ def main():
         for marker in ("stop.request","stop.denied"):
             try:(directory/marker).unlink()
             except OSError:pass
+        engine.remote_update_ready=True
         print("\nPATY HUB Premium - Central local\nServidor local: "+server.origin+"\n",flush=True)
         if not args.no_browser:
             threading.Thread(target=launch_central,args=(server.origin,directory,args.browser),daemon=True).start()

@@ -59,6 +59,8 @@ class HubServer(ThreadingHTTPServer):
             autonomy=getattr(engine,"autonomy",None)
             return bool(autonomy and any(j.get("status") in {"dispatching","running","paused","cancelling"} for j in autonomy.status().get("jobs",[])))
         self.github_update=GitHubUpdater(engine,self.web_dir.parent,self.server_port,busy_extra=busy_extra)
+        engine.github_update=self.github_update
+        engine.remote_update_ready=False
         # All normal supported entrypoints require online entitlement. A
         # verifier argument is a dependency-injection seam for isolated tests,
         # not a command-line setting or an externally callable bypass.

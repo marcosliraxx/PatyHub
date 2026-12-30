@@ -5,6 +5,7 @@ declare(strict_types=1);
 require dirname(__DIR__,2).'/storage/portal.php';
 require dirname(__DIR__,2).'/storage/account-devices.php';
 require_once dirname(__DIR__,2).'/storage/customer-helpers.php';
+require_once dirname(__DIR__,2).'/storage/device-update-view.php';
 portal_headers();
 function mobile_chat_url(int $device,string $chat='',string $request='',?int $before=null):string{
     return '/mobile/chat.php?device='.$device.($chat!==''?'&chat='.rawurlencode($chat):'').($request!==''?'&request='.rawurlencode($request):'').($before!==null?'&before='.$before:'');
@@ -18,7 +19,7 @@ try{
     if(!entitlement($u))mobile_deny(403,'A Central está disponível para clientes com plano ativo.');
     $requested=$_GET['device']??null;$selectedDeviceId=is_string($requested)?filter_var($requested,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]):false;
     if(!$selectedDeviceId){header('Location: /mobile/',true,303);exit;}
-    $selectedDevice=q('SELECT id,name,generation,active,revoked,paused,last_seen,allow_chat,allow_history,client_version FROM ph_devices WHERE user_id=? AND id=? AND revoked=0',[(int)$u['id'],$selectedDeviceId])->fetch();
+    $selectedDevice=q('SELECT id,name,generation,active,revoked,paused,last_seen,allow_chat,allow_history,allow_update,client_version FROM ph_devices WHERE user_id=? AND id=? AND revoked=0',[(int)$u['id'],$selectedDeviceId])->fetch();
     if(!$selectedDevice)mobile_deny(404,'Computador indisponível nesta conta.');
     $entitled=true;$mode='';$connected=acc_online($selectedDevice);$paused=!empty($selectedDevice['paused']);$ready=$connected&&!$paused&&!empty($selectedDevice['allow_chat']);$error='';$failedDraft='';
     require dirname(__DIR__,2).'/storage/client-history.php';
@@ -29,22 +30,22 @@ try{
     $before=isset($_GET['before'])&&is_string($_GET['before'])?filter_var($_GET['before'],FILTER_VALIDATE_INT,['options'=>['min_range'=>0,'max_range'=>100000]]):false;
     $canonical=mobile_chat_url($selectedDeviceId,$viewChat,$viewRequest,$before===false?null:$before);
     if($method==='POST'){
-        if(($_POST['action']??null)!=='device_submit'||($_POST['kind']??null)!=='chat'||($_POST['device']??null)!==(string)$selectedDeviceId)mobile_deny(405,'Ação indisponível.');
+        if(!in_array($_POST['action']??null,['device_submit','device_update','device_update_cancel'],true)||(($_POST['action']??null)==='device_submit'&&($_POST['kind']??null)!=='chat')||($_POST['device']??null)!==(string)$selectedDeviceId)mobile_deny(405,'Ação indisponível.');
         // The production process rechecks CSRF/account/ownership/authorization
         // transactionally, as it does on the normal portal. Only adapt its
         // successful same-device redirect to this mobile presentation.
-        $failedDraft=is_string($_POST['objective']??null)?acc_str($_POST['objective'],24000):'';
-        header_register_callback(static function()use($selectedDeviceId):void{
+        $mobileAction=$_POST['action'];$failedDraft=$mobileAction==='device_submit'&&is_string($_POST['objective']??null)?acc_str($_POST['objective'],24000):'';
+        header_register_callback(static function()use($selectedDeviceId,$mobileAction,$canonical):void{
             foreach(headers_list() as $h){if(!str_starts_with(strtolower($h),'location: '))continue;
                 $parts=parse_url(substr($h,10));if(!$parts||isset($parts['host'])||($parts['path']??null)!=='/')continue;
                 parse_str($parts['query']??'',$p);if(($p['view']??null)!=='operation'||($p['device']??null)!==(string)$selectedDeviceId)continue;
                 $chat=history_id($p['chat']??null)?$p['chat']:'';$request=history_id($p['request']??null)?$p['request']:'';
-                header('Location: '.mobile_chat_url($selectedDeviceId,$chat,$request),true,303);break;
+                header('Location: '.($mobileAction==='device_submit'?mobile_chat_url($selectedDeviceId,$chat,$request):$canonical.'&updates=1'),true,303);break;
             }
         });
-        try{if(!$ready||($_POST['chat_id']??null)!==$activeChat)throw new DomainException('A conversa ou a autorização mudou. Escolhe novamente antes de enviar.');process('device_submit');}catch(DomainException $ex){$error=$ex->getMessage();http_response_code(422);}
+        try{if($mobileAction==='device_submit'&&(!$ready||($_POST['chat_id']??null)!==$activeChat))throw new DomainException('A conversa ou a autorização mudou. Escolhe novamente antes de enviar.');process($mobileAction);}catch(DomainException $ex){$error=$ex->getMessage();http_response_code(422);}
     }
-    $legacyRows=[];$recent=[];
+    $updateJob=update_device_status($u,$selectedDevice);$updateBusy=update_device_busy($updateJob);$legacyRows=[];$recent=[];
     if(!$historyOn){
         // On old/no-history clients show only text chat receipts for this device
         // and current generation, never claim these are complete local history.

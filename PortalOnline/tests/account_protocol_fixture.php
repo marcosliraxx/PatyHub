@@ -9,6 +9,7 @@ declare(strict_types=1);
 final class Redirected extends RuntimeException {}
 final class Result {
     public function __construct(private mixed $value=false){}
+    public function rowCount():int{return (int)$this->value;}
     public function fetchAll(): array {return is_array($this->value)?$this->value:[];}
     public function fetch(): mixed {return $this->value;}
     public function fetchColumn(): mixed {return $this->value;}
@@ -105,26 +106,29 @@ function q(string $sql,array $p=[]): Result {
     if(str_starts_with($s,'insert into ph_devices')){
         $id=++$d->last;
         $d->devices[$id]=['id'=>$id,'user_id'=>(int)$p[0],'name'=>$p[1],'token_hash'=>$p[2],'generation'=>$p[3],
-            'active'=>0,'revoked'=>0,'paused'=>0,'last_seen'=>0,'allow_mission'=>0,'allow_computer'=>0,'allow_chat'=>0,'allow_history'=>0,'client_version'=>''];
+            'active'=>0,'revoked'=>0,'paused'=>0,'last_seen'=>0,'allow_mission'=>0,'allow_computer'=>0,'allow_chat'=>0,'allow_history'=>0,'allow_update'=>0,'client_version'=>''];
         return new Result;
     }
     if(str_starts_with($s,'update ph_devices set active=0')){
-        $id=(int)$p[0];$v=['active'=>0,'last_seen'=>0,'allow_mission'=>0,'allow_computer'=>0,'allow_chat'=>0,'allow_history'=>0,'client_version'=>'','generation'=>''];
+        $id=(int)$p[0];$v=['active'=>0,'last_seen'=>0,'allow_mission'=>0,'allow_computer'=>0,'allow_chat'=>0,'allow_history'=>0,'allow_update'=>0,'client_version'=>'','generation'=>''];
         if(str_contains($s,'revoked=1'))$v['revoked']=1;
         $d->devices[$id]=array_replace($d->devices[$id],$v);return new Result;
     }
     if(str_starts_with($s,'update ph_devices set generation=?,active=1')){
-        $id=(int)$p[2];$d->devices[$id]=array_replace($d->devices[$id],['generation'=>$p[0],'active'=>1,'last_seen'=>$p[1],'allow_mission'=>0,'allow_computer'=>0,'allow_chat'=>0,'allow_history'=>0,'client_version'=>'']);return new Result;
+        $id=(int)$p[2];$d->devices[$id]=array_replace($d->devices[$id],['generation'=>$p[0],'active'=>1,'last_seen'=>$p[1],'allow_mission'=>0,'allow_computer'=>0,'allow_chat'=>0,'allow_history'=>0,'allow_update'=>0,'client_version'=>'']);return new Result;
     }
     if(str_starts_with($s,'update ph_devices set last_seen=?')){
         $id=(int)$p[5];$d->devices[$id]=array_replace($d->devices[$id],['last_seen'=>$p[0],'allow_mission'=>$p[1],'allow_computer'=>$p[2],'allow_chat'=>$p[3],'client_version'=>$p[4]]);return new Result;
     }
+    if(str_starts_with($s,'update ph_devices set allow_update=?')){$d->devices[(int)$p[1]]['allow_update']=$p[0];return new Result;}
     if(str_starts_with($s,'update ph_devices set name=?')){
         $d->devices[(int)$p[1]]['name']=$p[0];return new Result;
     }
     if(str_starts_with($s,'select ')&&str_contains($s,'from ph_device_jobs where id=? and device_id=?')){
         $r=$d->jobs[$p[0]]??null;if(str_starts_with($s,'select chat_id '))return new Result($r&&$r['device_id']==(int)$p[1]&&$r['generation']===$p[2]?($r['chat_id']??false):false);return new Result($r&&$r['device_id']==(int)$p[1]?$r:false);
     }
+    if(str_starts_with($s,'select id,delivery,job_status from ph_device_jobs where device_id=?')){ $r=array_values(array_filter($d->jobs,fn($j)=>$j['device_id']===(int)$p[0]&&$j['generation']===$p[1]&&$j['kind']==='update'&&in_array($j['delivery'],['pending','sent','accepted'],true)));usort($r,fn($a,$b)=>[$b['created'],$b['id']]<=>[$a['created'],$a['id']]);return new Result($r[0]??false); }
+    if(str_starts_with($s,'update ph_device_jobs set delivery=cancelled,message=atualização cancelada')){ $j=$d->jobs[$p[0]]??null;if($j&&$j['device_id']===(int)$p[1]&&$j['generation']===$p[2]&&$j['kind']==='update'&&$j['delivery']==='pending'){$d->jobs[$p[0]]['delivery']='cancelled';return new Result(1);}return new Result(0); }
     if(str_starts_with($s,'update ph_device_jobs set delivery=cancelled')){
         foreach($d->jobs as &$j)if($j['device_id']==(int)$p[0]&&in_array($j['delivery'],['pending','sent'],true))$j['delivery']='cancelled';
         unset($j);return new Result;
@@ -286,6 +290,26 @@ $partial=$h;$partial['chat_sync']=['catalog'=>[],'catalog_complete'=>false];devi
 $del=$h;$del['chat_sync']=['catalog'=>[],'catalog_complete'=>false,'deleted'=>[$cid]];device($ta,$ga,'poll',['snapshot'=>$del]);check(count($db->chats)===1&&count($db->messages)===1,'explicit deletion prunes only owned device history');
 device($ta,$ga,'poll',['snapshot'=>$h]);$complete=$h;$complete['chat_sync']=['catalog'=>[],'catalog_complete'=>true];device($ta,$ga,'poll',['snapshot'=>$complete]);check(count($db->chats)===1,'full catalog deletes departed chats only on current device');
 device($ta,$ga,'poll',['snapshot'=>$h]);device($ta,$ga,'poll',$policy);check(count($db->chats)===1&&count($db->messages)===1&&!$db->devices[$ida]['allow_history'],'history opt-out purges synced contents');
+// Dedicated updater: only a fixed verb, per-device explicit permission and exact request ID.
+$up=str_repeat('b',32);$up2=str_repeat('c',32);$up3=str_repeat('d',32);$up4=str_repeat('e',32);
+function update_request(array $u,int $id,string $rid,bool $confirm=true):void{$_POST=['device'=>(string)$id,'request_id'=>$rid,'objective'=>'https://evil.invalid/payload','confirm_update'=>$confirm?'1':'0'];try{acc_web_action('device_update',$u);}catch(Redirected $e){if($e->getMessage()!=='operation')throw $e;}}
+function cancel_update(array $u,int $id,string $rid):void{$_POST=['device'=>(string)$id,'job'=>$rid];try{acc_web_action('device_update_cancel',$u);}catch(Redirected $e){if($e->getMessage()!=='operation')throw $e;}}
+rejects(fn()=>update_request($a,$ida,$up),'legacy client never authorizes update');
+$upol=['snapshot'=>['policy'=>['update'=>true,'mission'=>true],'client_version'=>'v4.0.17']];device($ta,$ga,'poll',$upol);
+check($db->devices[$ida]['allow_update']===1,'explicit local updater permission recorded');
+rejects(fn()=>submit($a,$ida,$up,'update','arbitrary verb'),'generic submit cannot issue update');
+rejects(fn()=>update_request($a,$ida,$up,false),'explicit update confirmation required');
+rejects(fn()=>update_request($b,$ida,$up),'foreign client cannot update device');
+update_request($a,$ida,$up);update_request($a,$ida,$up);check($db->jobs[$up]['objective']==='update'&&$db->jobs[$up]['kind']==='update','same request idempotent, server ignores untrusted objective');
+rejects(fn()=>update_request($a,$ida,$up2),'duplicate pending update denied');
+rejects(fn()=>cancel_update($b,$ida,$up),'foreign update cancellation denied');
+cancel_update($a,$ida,$up);check($db->jobs[$up]['delivery']==='cancelled','pending update cancelled');
+update_request($a,$ida,$up2);$command=device($ta,$ga,'poll',$upol)['command'];check($command===['id'=>$up2,'kind'=>'update','objective'=>'update','generation'=>$ga],'fixed four-key command sent to selected PC');
+rejects(fn()=>cancel_update($a,$ida,$up2),'delivered update cannot be cancelled remotely');
+device($ta,$ga,'ack',['ack'=>['id'=>$up2,'accepted'=>true]]);device($ta,$ga,'poll',['snapshot'=>['policy'=>['update'=>true],'jobs'=>[['request_id'=>$up2,'kind'=>'update','status'=>'installing','progress'=>'Aplicando pacote']]]]);check($db->jobs[$up2]['job_status']==='installing','actual progress recorded');
+rejects(fn()=>update_request($a,$ida,$up3),'installing update blocks another request');
+device($ta,$ga,'poll',['snapshot'=>['policy'=>['update'=>true],'client_version'=>'v4.0.18','jobs'=>[['request_id'=>$up2,'kind'=>'update','status'=>'completed','result'=>'Versão confirmada']]]]);check($db->jobs[$up2]['job_status']==='completed'&&$db->devices[$ida]['client_version']==='v4.0.18','completion and version separately reported');
+update_request($a,$ida,$up3);check(device($ta,$ga,'poll',$policy)['command']===null&&!$db->devices[$ida]['allow_update']&&$db->jobs[$up3]['delivery']==='rejected','withdrawn permission prevents update dispatch');
 $rid3=str_repeat('3',32);submit($a,$ida,$rid3);
 device($ta,$gc,'activate');
 check($db->jobs[$rid3]['delivery']==='cancelled','generation change retires pending tasks');

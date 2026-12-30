@@ -4,6 +4,7 @@ declare(strict_types=1);
 // local hardware metrics or internal chats. These are real remote task receipts.
 if(!isset($u)||!is_array($u)||($u['role']??null)!=='client'){http_response_code(403);return;}
 require_once __DIR__.'/customer-helpers.php';
+require_once __DIR__.'/device-update-view.php';
 $entitled=entitlement($u);
 $deviceContext=$deviceContext??portal_devices_context($u,$_GET['device']??null);
 $selectedDevice=$deviceContext['selected'];$selectedDeviceId=$deviceContext['id'];
@@ -17,7 +18,7 @@ $ready=$entitled&&$connected&&!$paused&&($hasMission||($mode!=='mission'&&($hasC
 require __DIR__.'/client-history.php';
 $jobs=[];
 if($entitled&&$selectedDeviceId>0){
-    $jobs=q('SELECT j.id,j.kind,j.objective,j.delivery,j.created,j.message,j.job_status,j.progress,j.result,j.error,d.id AS device_id,d.name AS device FROM ph_device_jobs j JOIN ph_devices d ON d.id=j.device_id WHERE d.user_id=? AND d.id=? AND d.revoked=0'.($mode==='mission'?" AND j.kind='mission'":($historyOn?" AND j.kind<>'chat'":'')).' ORDER BY j.created DESC,j.id DESC LIMIT 50',[$u['id'],$selectedDeviceId])->fetchAll();
+    $jobs=q('SELECT j.id,j.kind,j.objective,j.delivery,j.created,j.message,j.job_status,j.progress,j.result,j.error,d.id AS device_id,d.name AS device FROM ph_device_jobs j JOIN ph_devices d ON d.id=j.device_id WHERE d.user_id=? AND d.id=? AND d.revoked=0 AND j.kind<>\'update\''.($mode==='mission'?" AND j.kind='mission'":($historyOn?" AND j.kind<>'chat'":'')).' ORDER BY j.created DESC,j.id DESC LIMIT 50',[$u['id'],$selectedDeviceId])->fetchAll();
 }
 $waiting=count(array_filter($jobs,fn($j)=>in_array($j['delivery'],['pending','sent'],true)));
 $accepted=count(array_filter($jobs,fn($j)=>$j['delivery']==='accepted'));
@@ -83,6 +84,7 @@ $missionUrl=portal_view_url('operation',$selectedDeviceId,'mission');
     <dt>ÚLTIMO CONTATO</dt><dd><?=$selectedDevice?e(customer_date((int)$selectedDevice['last_seen'])):'—'?></dd>
     <dt>ACESSO REMOTO</dt><dd><?=$selectedDevice?($paused?'Pausado':(device_authorized($selectedDevice)?'Autorizado':'Não autorizado')):'—'?></dd>
   </dl>
+  <?php if($selectedDevice&&$entitled):?><?php render_device_update($u,$selectedDevice,update_device_status($u,$selectedDevice));?><?php endif?>
   <h2>ATIVIDADE · PERMISSÕES LOCAIS</h2><p class="neural-history-status">Histórico: <?=!empty($selectedDevice['allow_history'])?'sincronização autorizada':'ative no computador'?></p>
   <div class="neural-indicators"><span class="<?=$hasChat?'enabled':''?>"><?=portal_icon('chat')?>Texto <small><?=$hasChat?'Autorizado':'Não autorizado'?></small></span><span>Voz <small>Somente local</small></span><span>Visão <small>Somente local</small></span><span class="<?=$hasMission?'enabled':''?>"><?=portal_icon('tasks')?>Missões <small><?=$hasMission?'Autorizadas':($selectedDevice?'Não autorizadas':'—')?></small></span><span class="<?=$hasComputer?'enabled':''?>"><?=portal_icon('computer')?>Piloto <small><?=$hasComputer?'Autorizado':($selectedDevice?'Não autorizado':'—')?></small></span></div>
   <h2 class="neural-activity-head">ATIVIDADE RECENTE</h2>

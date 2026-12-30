@@ -1,3 +1,9 @@
+PATYHUB 4.0.17
+- Atualização da Central selecionada pelo portal e pelo celular, após autorização local específica. Somente o canal GitHub oficial; nenhum comando, arquivo ou URL do portal é executado.
+- Solicitação persistente e idempotente: aguarda atividades, verifica e instala pacote oficial, informa andamento e confirma o resultado após reinício.
+- Configurações > Windows: opção de iniciar a Central automaticamente em segundo plano quando o usuário entrar no Windows; pode ser desativada. Não altera login nem funciona com o computador desligado.
+- Mantém histórico autorizado durante reinício e preserva dados da instalação. Teste físico de Windows e atualização remota ponta a ponta ainda devem ser feitos no equipamento.
+
 PATYHUB 4.0.16
 - Contexto adaptativo para turnos comuns e inferência local mantida quente por até cinco minutos, sem limitar silenciosamente respostas longas.
 - Histórico em lotes com confirmação explícita de aceitação; exclusões em lotes e manutenção do vínculo mesmo se um lote for recusado.

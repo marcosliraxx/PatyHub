@@ -21,7 +21,7 @@ NATIVE_TOKEN = DEFAULT_ORIGIN + "/index.php?device_token=1"
 NATIVE_VERIFICATION = DEFAULT_ORIGIN + "/?view=native_authorize&request="
 NATIVE_CLIENT = "patyhub-windows"
 NATIVE_GRANT = "urn:ietf:params:oauth:grant-type:device_code"
-NATIVE_UA = "PatyHubPremium/4.0.16 (native device authorization)"
+NATIVE_UA = "PatyHubPremium/4.0.17 (native device authorization)"
 
 
 def account_mode(rec):
@@ -74,6 +74,8 @@ class HostedMobile:
         self.seal=seal; self.unseal=unseal; self.lock=threading.RLock();self.oauth_request=oauth_request or self._oauth_request
         self.stop=threading.Event();self.wake=threading.Event();self.connected=False;self.identity_confirmed=False;self.licensed=False
         self.message="Computador não conectado.";self.last=0;self.chat_mirror=ChatMirror()
+        from .remote_update import RemoteUpdates
+        self.remote_updates=RemoteUpdates(self)
         self.thread=threading.Thread(target=self._loop,name="PatyHub-HostedMobile",daemon=True)
         if start:self.thread.start()
 
@@ -399,7 +401,7 @@ class HostedMobile:
                     "verification_url":pending["url"] if pending and pending["expires"]>time.time() else "",
                     "account_verified":bool(rec.get("enabled") and self.connected and self.identity_confirmed and time.monotonic()-self.last<30 and self._identity(rec) and (not self._required() or self.access_verified())),
                     "connected":bool(rec.get("enabled") and self.connected and time.monotonic()-self.last<30),
-                    "message":self.message,"raw_screen":False,"remote_chat":self._chat_allowed(rec),"sync_history":self._history_allowed(rec)}
+                    "message":self.message,"raw_screen":False,"remote_chat":self._chat_allowed(rec),"sync_history":self._history_allowed(rec),"remote_update":self.remote_updates.granted(rec),"remote_update_supported":self.remote_updates.supported()}
 
     def enroll_account(self,email,password,name):
         """Bind this installation using one explicit Windows installer login.
@@ -477,6 +479,11 @@ class HostedMobile:
         with self.lock:
             rec=self._record()
             if action=="refresh":return self.settings()
+            if action=="remote_update":
+                from .github_update import UpdateError
+                try:self.remote_updates.configure(rec,data)
+                except UpdateError as exc:raise RemoteError(str(exc)) from None
+                return self.settings()
             if action=="remote_chat":
                 on=data.get("enabled");history=data.get("sync_history",False)
                 if type(history) is not bool:raise RemoteError("Informe se deseja sincronizar o histórico.")
@@ -495,6 +502,7 @@ class HostedMobile:
                 self._write(rec);self.wake.set()
                 return self.settings()
             if action=="disable":
+                self.remote_updates.revoke(rec)
                 self._cancel_remote_chat(rec)
                 rec["remote_chat_enabled"]=False;rec["sync_history"]=False;self.chat_mirror.reset();rec["chat_generation"]="";rec["remote_chats"]={};rec["portal_chat_id"]=""
                 # Local revocation is immediate even when the relay is offline.
@@ -584,6 +592,7 @@ class HostedMobile:
                 self._call(rec,"pair_code",generation=rec["generation"],digest=hashlib.sha256(code.encode()).hexdigest())
                 return {**self.settings(),"pairing_code":code}
             if action=="revoke":
+                self.remote_updates.revoke(rec)
                 self._cancel_remote_chat(rec)
                 rec["remote_chat_enabled"]=False;rec["sync_history"]=False;self.chat_mirror.reset();rec["chat_generation"]="";rec["remote_chats"]={};rec["portal_chat_id"]=""
                 if not rec.get("enabled"):raise RemoteError("Acesso próprio desativado.")
@@ -598,16 +607,17 @@ class HostedMobile:
                 return self.settings()
             raise RemoteError("Operação inválida.")
 
-    def _chat_allowed(self,rec):
-        # Never inherit authorization across account enrollments/generations,
-        # and never offer this mode to the historical unauthenticated relay.
+    def _chat_granted(self,rec):
         return bool(account_mode(rec) and rec.get("enabled") and rec.get("remote_chat_enabled") is True and rec.get("generation")
-                    and rec.get("chat_generation")==rec.get("generation")
-                    and not getattr(self.engine,"closing",False)
-                    and self.access_verified())
+                    and rec.get("chat_generation")==rec.get("generation") and self.access_verified())
+
+    def _chat_allowed(self,rec):
+        return self._chat_granted(rec) and not getattr(self.engine,"closing",False)
 
     def _history_allowed(self,rec):
-        return self._chat_allowed(rec) and rec.get("sync_history") is True
+        # A short updater restart is not a history opt-out; keep the mirror
+        # present until the user actually revokes the account/grant.
+        return self._chat_granted(rec) and rec.get("sync_history") is True
 
     def _cancel_remote_chat(self,rec):
         for entry in rec.get("remote_chats",{}).values():
@@ -697,7 +707,7 @@ class HostedMobile:
         # Report active work before terminal receipts, and balance the two
         # categories so a long chat never starves mission updates.
         ordered=[x for pair in zip_longest(reversed(chats),reversed(jobs)) for x in pair if x is not None]
-        active={"queued","running","prepared","pending","accepted","starting"}
+        active={"queued","running","prepared","pending","accepted","starting","checking","installing","restarting"}
         return ([j for j in ordered if j["status"] in active]+[j for j in ordered if j["status"] not in active])[:30]
 
     def _snapshot(self,rec):
@@ -719,9 +729,10 @@ class HostedMobile:
         if account_mode(rec):
             from . import __version__
             chats=self._chat_snapshot(rec)
+            updates=self.remote_updates.snapshot(rec)
             history=self._history_allowed(rec)
-            snapshot={"policy":{"mission":enabled and _submit_allowed(policy,"mission"),"computer":enabled and _submit_allowed(policy,"computer"),"chat":self._chat_allowed(rec),"history":history},
-                      "client_version":__version__,"jobs":self._mixed_jobs(chats,jobs)}
+            snapshot={"policy":{"mission":enabled and _submit_allowed(policy,"mission"),"computer":enabled and _submit_allowed(policy,"computer"),"chat":self._chat_allowed(rec),"history":history,"update":self.remote_updates.allowed(rec)},
+                      "client_version":__version__,"jobs":self._mixed_jobs(chats,jobs)[:max(0,30-len(updates))]+updates}
             if history:snapshot["chat_sync"]=self.chat_mirror.build(self.store,rec["generation"])
             else:self.chat_mirror.reset()
             return snapshot
@@ -735,6 +746,7 @@ class HostedMobile:
         rid=command["id"];kind=command["kind"];obj=command["objective"]
         if not isinstance(rid,str) or not RID.fullmatch(rid) or command["generation"]!=rec["generation"]:
             return None
+        if kind=="update":return self.remote_updates.accept(rec,rid,obj)
         if kind not in ("mission","computer","chat") or not isinstance(obj,str) or not 1<=len(obj.strip())<=(24000 if kind=="chat" else 12000):
             return {"id":rid,"accepted":False,"message":"Tarefa inválida."}
         if kind=="chat":return self._process_chat(rec,rid,obj.strip(),command.get("chat_id") if "chat_id" in command else None)
@@ -775,6 +787,7 @@ class HostedMobile:
                 if command:
                     ack=self._process(rec,command)
                     if ack:self._call(rec,"ack",generation=rec["generation"],ack=ack)
+                self.remote_updates.advance(rec)
             except RemoteError as exc:
                 self.connected=False;self.identity_confirmed=False;self.licensed=False;self.message=str(exc)
             except Exception:
@@ -785,6 +798,8 @@ class HostedMobile:
         # allowed to handle conversations. Offline/server failures back off.
         with self.lock:
             rec=self._record()
+            if self.connected and any(isinstance(e,dict) and e.get("status") in {"queued","checking","starting","installing","restarting"} for e in rec.get("remote_updates",{}).values()):
+                return 1.0
             if self.connected and self._chat_allowed(rec):
                 active=any(isinstance(e,dict) and e.get("status") in {"starting","running"}
                            for e in rec.get("remote_chats",{}).values())

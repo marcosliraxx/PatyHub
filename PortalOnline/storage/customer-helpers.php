@@ -3,7 +3,7 @@ declare(strict_types=1);
 function customer_icon(string $key): string{return portal_icon($key);}
 function device_status(array $d): string {return acc_online($d)?'<span class="badge active">Online</span>':'<span class="badge closed">Offline</span>';}
 function device_paused(array $d): bool{return !empty($d['paused']);}
-function device_authorized(array $d): bool{return !device_paused($d)&&(!empty($d['allow_mission'])||!empty($d['allow_computer'])||!empty($d['allow_chat']));}
+function device_authorized(array $d): bool{return !device_paused($d)&&(!empty($d['allow_mission'])||!empty($d['allow_computer'])||!empty($d['allow_chat'])||!empty($d['allow_update']));}
 function device_search_normalize(string $s):string{
  // Match the no-script fallback to the accent-insensitive client search.
  $s=strtr($s,['Á'=>'a','À'=>'a','Â'=>'a','Ã'=>'a','Ä'=>'a','á'=>'a','à'=>'a','â'=>'a','ã'=>'a','ä'=>'a','É'=>'e','È'=>'e','Ê'=>'e','Ë'=>'e','é'=>'e','è'=>'e','ê'=>'e','ë'=>'e','Í'=>'i','Ì'=>'i','Î'=>'i','Ï'=>'i','í'=>'i','ì'=>'i','î'=>'i','ï'=>'i','Ó'=>'o','Ò'=>'o','Ô'=>'o','Õ'=>'o','Ö'=>'o','ó'=>'o','ò'=>'o','ô'=>'o','õ'=>'o','ö'=>'o','Ú'=>'u','Ù'=>'u','Û'=>'u','Ü'=>'u','ú'=>'u','ù'=>'u','û'=>'u','ü'=>'u','Ç'=>'c','ç'=>'c']);

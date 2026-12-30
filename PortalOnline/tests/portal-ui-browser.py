@@ -14,7 +14,7 @@ from playwright.sync_api import sync_playwright, expect
 HERE = Path(__file__).resolve().parent
 php = os.environ.get("PHP_BIN", "php")
 pages = {case: subprocess.check_output([php, "-n", str(HERE / "device-selection-fixture.php"), case, "page"], text=True)
-         for case in ("owned", "history", "history-foreign", "mission", "offline", "foreign", "missing", "overview",
+         for case in ("owned", "update", "update-running", "update-old", "history", "history-foreign", "mission", "offline", "foreign", "missing", "overview",
                       "paused-operation", "devices", "devices-paused", "devices-renamed", "devices-removed",
                       "settings", "account-menu", "overview-panel", "billing", "profile", "support", "devices-empty")}
 assert all("<!doctype html>" in html for html in pages.values())
@@ -67,7 +67,9 @@ with sync_playwright() as pw:
                     devices_case[0] = "devices-removed"
                 else:
                     raise AssertionError(action)
-            if view=="operation" and query.get("chat") and history_enabled[0]:
+            if view=="operation" and query.get("qa_update"):
+                case=query["qa_update"][0]
+            elif view=="operation" and query.get("chat") and history_enabled[0]:
                 case="history" if query.get("chat")==["c"*32] else "history-foreign"
             elif view in ("devices", "downloads"):
                 case = devices_case[0]
@@ -108,6 +110,18 @@ with sync_playwright() as pw:
             assert composebox["y"] >= orbbox["y"] + orbbox["height"] - 1
         if os.environ.get("QA_SCREENSHOT_DIR"):
             page.screenshot(path=str(Path(os.environ["QA_SCREENSHOT_DIR"])/f"portal-neural-{width}.png"),full_page=True,animations="disabled")
+
+        # Dedicated update controls never dispatch before confirmation and never
+        # offer a duplicate while installing or an old client lacks permission.
+        page.goto("http://portal.test/?view=operation&device=101&qa_update=update")
+        expect(page.locator(".device-update")).to_contain_text("v4.0.17")
+        page.locator(".update-confirm summary").click()
+        expect(page.get_by_role("button",name="Confirmar atualização")).to_be_visible();assert not posts
+        page.goto("http://portal.test/?view=operation&device=101&qa_update=update-running")
+        expect(page.locator(".device-update")).to_contain_text("Instalando pacote oficial");expect(page.get_by_role("button",name="Confirmar atualização")).to_have_count(0)
+        page.goto("http://portal.test/?view=operation&device=101&qa_update=update-old")
+        expect(page.locator(".device-update")).to_contain_text("Autorize atualizações remotas");expect(page.get_by_role("button",name="Confirmar atualização")).to_have_count(0)
+        page.goto("http://portal.test/?view=operation&device=101")
 
         # Selecting another device is explicit; offline never exposes Send.
         page.locator("#active-computer").select_option("102")

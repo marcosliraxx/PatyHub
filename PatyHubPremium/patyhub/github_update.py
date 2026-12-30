@@ -505,8 +505,9 @@ class GitHubUpdater:
                     "files": len(release["files"]), "challenge": challenge,
                     "url": "https://github.com/" + REPOSITORY + "/commit/" + commit}
 
-    def install(self, data):
+    def install(self, data, *, authorize=None):
         with self.lock:
+            if authorize is not None:authorize()
             if self.active:
                 raise UpdateError("Já existe uma atualização em andamento.")
             if not installed_root_ok(self.root, self.directory):
@@ -526,14 +527,14 @@ class GitHubUpdater:
             self._set("download", "Preparando atualização...", version=pending["release"]["version"],
                       commit=pending["commit"], progress=0)
             try:
-                threading.Thread(target=self._prepare, args=(client, pending), daemon=True).start()
+                threading.Thread(target=self._prepare, args=(client,pending) if authorize is None else (client,pending,authorize), daemon=True).start()
             except (OSError, RuntimeError):
                 self.active=False
                 self._set("failed", "Não foi possível iniciar a preparação da versão.", progress=0)
                 raise UpdateError("Não foi possível iniciar a preparação da versão.") from None
             return {"started": True}
 
-    def _prepare(self, client, pending):
+    def _prepare(self, client, pending, authorize=None):
         version, commit = pending["release"]["version"], pending["commit"]
         files = pending["release"]["files"]
         stage = self.root.parent / ("PatyHub-update-stage-" + secrets.token_hex(16))
@@ -541,6 +542,7 @@ class GitHubUpdater:
         handed_off = False
         operation = "criação da pasta temporária"
         try:
+            if authorize is not None:authorize()
             retry_io(lambda: stage.mkdir(mode=0o700))
             # Exactly one ZIP request regardless of the number of source files:
             # anonymous API limits would prevent per-file fetching on large releases.
@@ -570,6 +572,7 @@ class GitHubUpdater:
             operation = "preparação do atualizador"
             atomic_bytes(worker, retry_io(Path(__file__).with_name("github_apply.py").read_bytes), expected_new=True)
             with self.engine.lock:
+                if authorize is not None:authorize()
                 if busy_engine(self.engine) or self.busy_extra():
                     raise UpdateError("Uma atividade começou durante o download. Termine-a e tente novamente.")
                 record = read_json(self.directory / "running.json", {})

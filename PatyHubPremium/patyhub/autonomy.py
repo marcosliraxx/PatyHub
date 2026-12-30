@@ -10,8 +10,6 @@ import datetime as dt
 import hmac
 import os
 import re
-import subprocess
-import sys
 from pathlib import Path
 import threading
 import time
@@ -19,10 +17,10 @@ import time
 from .engine import Cancelled, EngineError
 from .access_gate import account_allowed,MESSAGE as ACCESS_MESSAGE
 from .store import StoreError, now, uid
+from .windows_startup import WindowsStartup, StartupError, STARTUP_NAME
 
 POLICY_ID = "unattended-work"
 WORKSTATION_ID = "unattended-workstation"
-STARTUP_NAME = "PatyHubPremiumAutonomy"
 KIND = "autonomy_job"
 MAX_PENDING = 30
 MAX_HISTORY = 100
@@ -110,6 +108,10 @@ class AutonomyService:
         self.desktop_probe = desktop_probe
         self.thread = None
         self.awake_active = False
+        self.startup=WindowsStartup(Path(__file__).resolve().parents[1],self.store.directory)
+        # A previous explicit opt-in may point at an older private runtime.
+        # Repair that exact owned entry only; absence is an intentional opt-out.
+        self.startup.repair_enabled()
         with engine.lock:
             self._recover()
         if autostart:self.start()
@@ -138,50 +140,36 @@ class AutonomyService:
         except StoreError:return {"id":WORKSTATION_ID,"keep_awake":False}
 
     def _startup_command(self):
-        executable=Path(sys.executable)
-        if os.name=="nt" and executable.with_name("pythonw.exe").is_file():executable=executable.with_name("pythonw.exe")
-        return subprocess.list2cmdline([str(executable), str(Path(__file__).resolve().parents[1]/"app.py"),
-                                       "--no-browser","--data-dir",str(self.store.directory.resolve())])
+        return self.startup.command()
 
     def _startup_enabled(self):
-        if os.name!="nt":return False
-        try:
-            import winreg
-            with winreg.OpenKey(winreg.HKEY_CURRENT_USER,r"Software\Microsoft\Windows\CurrentVersion\Run") as key:
-                value,kind=winreg.QueryValueEx(key,STARTUP_NAME)
-                return kind==winreg.REG_SZ and value==self._startup_command()
-        except OSError:return False
+        return bool(self.startup.summary().get("start_at_login"))
 
     def workstation(self,data):
         if data.get("approve") is not True:
             raise EngineError("Confirme a preferência local de funcionamento do computador.")
-        if type(data.get("keep_awake")) is not bool or type(data.get("start_at_login")) is not bool:
+        # Allow the Settings drawer to modify just startup, without silently
+        # changing the previously authorized keep-awake policy. The older
+        # autonomy page may still save both switches together.
+        requested={k:data[k] for k in ("keep_awake","start_at_login") if k in data}
+        if not requested or any(type(value) is not bool for value in requested.values()):
             raise EngineError("Selecione as preferências de funcionamento.")
-        if os.name!="nt" and (data["start_at_login"] or data["keep_awake"]):
+        if os.name!="nt" and any(requested.values()):
             raise EngineError("Inicialização automática e prevenção de suspensão disponíveis somente no Windows.")
         with self.engine.lock:
-            if os.name=="nt":
-                import winreg
-                try:
-                    with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER,r"Software\Microsoft\Windows\CurrentVersion\Run",0,winreg.KEY_SET_VALUE) as key:
-                        if data["start_at_login"]:
-                            command=self._startup_command()
-                            if len(command)>259:
-                                raise EngineError("Caminho da instalação longo demais para inicialização automática.")
-                            winreg.SetValueEx(key,STARTUP_NAME,0,winreg.REG_SZ,command)
-                        else:
-                            try:winreg.DeleteValue(key,STARTUP_NAME)
-                            except FileNotFoundError:pass
-                except OSError:
-                    raise EngineError("O Windows não permitiu ajustar a inicialização automática.") from None
-            try:self.store.modify("consent",WORKSTATION_ID,lambda d:d.update(keep_awake=data["keep_awake"]))
-            except StoreError:self.store.create("consent",{"id":WORKSTATION_ID,"keep_awake":data["keep_awake"]})
+            if "start_at_login" in requested:
+                try:self.startup.set(requested["start_at_login"])
+                except StartupError as exc:raise EngineError(str(exc)) from None
+            if "keep_awake" in requested:
+                keep_awake=requested["keep_awake"]
+                try:self.store.modify("consent",WORKSTATION_ID,lambda d:d.update(keep_awake=keep_awake))
+                except StoreError:self.store.create("consent",{"id":WORKSTATION_ID,"keep_awake":keep_awake})
             self.wake.set()
             return self._workstation_summary()
 
     def _workstation_summary(self):
-        return {"windows":os.name=="nt","keep_awake":bool(self._workstation().get("keep_awake")),
-                "awake_active":self.awake_active,"start_at_login":self._startup_enabled()}
+        return {**self.startup.summary(),"keep_awake":bool(self._workstation().get("keep_awake")),
+                "awake_active":self.awake_active}
 
     def _update_awake(self):
         p=self._policy()

@@ -6,6 +6,7 @@ function entitlement(array $u): bool {return ($u['status']??'')==='active'&&(($u
 function acc_secret(mixed $v): bool {return is_string($v)&&preg_match('/^[A-Za-z0-9_-]{32,128}$/D',$v)===1;}
 function acc_id(mixed $v): bool {return is_string($v)&&preg_match('/^[a-f0-9]{32}$/D',$v)===1;}
 function acc_str(mixed $v,int $max): string {if(!is_string($v)||!preg_match('//u',$v))return ''; $v=substr($v,0,$max);while($v!==''&&!preg_match('//u',$v))$v=substr($v,0,-1);return $v;}
+function acc_update_terminal(array $j):bool {return in_array($j['delivery']??'', ['rejected','expired','cancelled'],true)||in_array($j['job_status']??'', ['completed','success','up_to_date','failed','error','cancelled','interrupted','interrompida','rejected'],true);}
 function acc_online(array $d): bool {return (bool)$d['active']&&!(bool)$d['revoked']&&time()-(int)$d['last_seen']<30;}
 function acc_tx(callable $cb): mixed { $p=db();$p->beginTransaction();try{$out=$cb();$p->commit();return $out;}catch(Throwable $e){$p->rollBack();throw $e;} }
 function acc_lock_user(int $id): array {
@@ -30,7 +31,7 @@ function acc_identity(array $u,array $p=[]): array {
     return $out;
 }
 function acc_owned(int $uid,int $id,bool $lock=false): array {
-    $d=q('SELECT id,user_id,name,generation,active,revoked,paused,last_seen,allow_mission,allow_computer,allow_chat,allow_history,client_version FROM ph_devices WHERE id=? AND user_id=?'.($lock?' FOR UPDATE':''),[$id,$uid])->fetch();
+    $d=q('SELECT id,user_id,name,generation,active,revoked,paused,last_seen,allow_mission,allow_computer,allow_chat,allow_history,allow_update,client_version FROM ph_devices WHERE id=? AND user_id=?'.($lock?' FOR UPDATE':''),[$id,$uid])->fetch();
     if(!$d)throw new DomainException('Computador não encontrado.');return $d;
 }
 function acc_retire(int $id): void {
@@ -54,7 +55,7 @@ function acc_web_action(string $a,array $u): never {
     if($a!=='device_revoke'&&!entitlement($u))throw new DomainException('Ative um plano antes de usar a Central.');
     $id=(int)txt('device',20);
     if($a==='device_revoke'){
-        acc_tx(function()use($u,$id){q('SELECT id FROM ph_users WHERE id=? FOR UPDATE',[$u['id']]);acc_owned((int)$u['id'],$id,true);q('UPDATE ph_devices SET active=0,revoked=1,last_seen=0,allow_mission=0,allow_computer=0,allow_chat=0,allow_history=0,client_version="",generation="" WHERE id=?',[$id]);acc_retire($id);history_clear($id);});
+        acc_tx(function()use($u,$id){q('SELECT id FROM ph_users WHERE id=? FOR UPDATE',[$u['id']]);acc_owned((int)$u['id'],$id,true);q('UPDATE ph_devices SET active=0,revoked=1,last_seen=0,allow_mission=0,allow_computer=0,allow_chat=0,allow_history=0,allow_update=0,client_version="",generation="" WHERE id=?',[$id]);acc_retire($id);history_clear($id);});
         notice('Computador desconectado. Tarefas já recebidas devem ser gerenciadas na Central.');go('devices');
     }
     if($a==='device_pause'||$a==='device_resume'){
@@ -69,6 +70,26 @@ function acc_web_action(string $a,array $u): never {
     if($a==='device_rename'){
         $name=txt('name',120);acc_tx(function()use($u,$id,$name){acc_lock_user((int)$u['id']);$d=acc_owned((int)$u['id'],$id,true);if($d['revoked'])throw new DomainException('Computador desconectado.');q('UPDATE ph_devices SET name=? WHERE id=?',[$name,$id]);});
         notice('Nome atualizado.');go('devices');
+    }
+    if($a==='device_update'||$a==='device_update_cancel'){
+        $rid=txt($a==='device_update'?'request_id':'job',32);if(!acc_id($rid))throw new DomainException('Atualização inválida.');
+        if($a==='device_update'&&($_POST['confirm_update']??null)!=='1')throw new DomainException('Confirme que a Central pode reiniciar durante a atualização.');
+        acc_tx(function()use($a,$u,$id,$rid){
+            acc_lock_user((int)$u['id']);$d=acc_owned((int)$u['id'],$id,true);
+            if($d['revoked'])throw new DomainException('Computador desconectado.');
+            if($a==='device_update_cancel'){
+                $row=q("UPDATE ph_device_jobs SET delivery='cancelled',message='Atualização cancelada antes da entrega.' WHERE id=? AND device_id=? AND generation=? AND kind='update' AND delivery='pending'",[$rid,$id,$d['generation']]);
+                if(!$row->rowCount())throw new DomainException('Atualização já entregue ou concluída; confira a Central.');return;
+            }
+            if(!acc_online($d)||!empty($d['paused'])||empty($d['allow_update']))throw new DomainException('Conecte o computador e autorize atualizações remotas na Central.');
+            $existing=q('SELECT id,kind,generation,delivery FROM ph_device_jobs WHERE id=? AND device_id=?',[$rid,$id])->fetch();
+            if($existing){if($existing['kind']!=='update'||$existing['generation']!==$d['generation'])throw new DomainException('Identificador inválido.');return;}
+            q("UPDATE ph_device_jobs SET delivery='expired',message='Sem confirmação; confira a Central.' WHERE device_id=? AND delivery IN ('pending','sent') AND created<?",[$id,time()-90]);
+            $active=q("SELECT id,delivery,job_status FROM ph_device_jobs WHERE device_id=? AND generation=? AND kind='update' AND delivery IN ('pending','sent','accepted') ORDER BY created DESC,id DESC LIMIT 1",[$id,$d['generation']])->fetch();
+            if($active&&!acc_update_terminal($active))throw new DomainException('Já existe uma atualização em andamento neste computador.');
+            q('INSERT INTO ph_device_jobs (id,device_id,generation,kind,objective,created) VALUES (?,?,?,?,?,?)',[$rid,$id,$d['generation'],'update','update',time()]);
+        });
+        notice($a==='device_update'?'Atualização solicitada ao computador. Acompanhe o estado real.':'Atualização cancelada antes do envio.');go('operation',$id);
     }
     if($a==='device_cancel'){
         $rid=txt('job',32);if(!acc_id($rid))throw new DomainException('Tarefa inválida.');
@@ -172,13 +193,13 @@ function acc_device(array $p): array {
         if(!$d||$d['revoked'])throw new DomainException('Dispositivo não autorizado.');
         $id=(int)$d['id'];$g=$p['generation']??null;
         if($a==='disable'){
-            q('UPDATE ph_devices SET active=0,last_seen=0,allow_mission=0,allow_computer=0,allow_chat=0,allow_history=0,client_version="",generation="" WHERE id=?',[$id]);acc_retire($id);history_clear($id);return ['ok'=>true];
+            q('UPDATE ph_devices SET active=0,last_seen=0,allow_mission=0,allow_computer=0,allow_chat=0,allow_history=0,allow_update=0,client_version="",generation="" WHERE id=?',[$id]);acc_retire($id);history_clear($id);return ['ok'=>true];
         }
         if(!acc_id($g))throw new DomainException('Solicitação recusada.');
         if($a==='activate'){
             if($d['generation']!==$g||!$d['active']){
                 acc_retire($id);history_clear($id);
-                q('UPDATE ph_devices SET generation=?,active=1,last_seen=?,allow_mission=0,allow_computer=0,allow_chat=0,allow_history=0,client_version="" WHERE id=?',[$g,time(),$id]);
+                q('UPDATE ph_devices SET generation=?,active=1,last_seen=?,allow_mission=0,allow_computer=0,allow_chat=0,allow_history=0,allow_update=0,client_version="" WHERE id=?',[$g,time(),$id]);
             }
             return ['ok'=>true,'licensed'=>true,'account'=>$account];
         }
@@ -194,6 +215,7 @@ function acc_device(array $p): array {
         $pol=$s['policy']??[];if(!is_array($pol))$pol=[];
         $version=$s['client_version']??'';$version=is_string($version)&&preg_match('/^v?\d+\.\d+\.\d+(?:[-+][a-zA-Z0-9.-]{1,20})?$/D',$version)&&strlen($version)<=32?$version:'';
         q('UPDATE ph_devices SET last_seen=?,allow_mission=?,allow_computer=?,allow_chat=?,client_version=? WHERE id=?',[time(),($pol['mission']??false)===true?1:0,($pol['computer']??false)===true?1:0,($pol['chat']??false)===true?1:0,$version,$id]);
+        $update=($pol['update']??false)===true;if($update!==!empty($d['allow_update']))q('UPDATE ph_devices SET allow_update=? WHERE id=?',[$update?1:0,$id]);
         $history=($pol['history']??false)===true;
         if($history!==!empty($d['allow_history']))q('UPDATE ph_devices SET allow_history=? WHERE id=?',[$history?1:0,$id]);
         if(!$history){if(!empty($d['allow_history']))history_clear($id);}

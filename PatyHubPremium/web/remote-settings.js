@@ -129,6 +129,12 @@
         grant.type="button";grant.disabled=!d.sync_history&&!d.licensed;
         grant.onclick=async()=>{if(busy)return;busy=true;grant.disabled=true;try{render(await timedPost("/api/hosted-mobile/settings",{action:"remote_chat",enabled:!d.sync_history,sync_history:!d.sync_history,confirmed:true},30000));}catch(e){addPageError(root,e)}finally{busy=false;grant.disabled=false}};
         share.append(grant);target.append(share);
+        const update=el("div",null,"config-status");
+        update.append(el("strong","Atualizar pelo portal"),el("p",d.remote_update?"Atualização remota autorizada":"Atualização remota desativada","small"),el("p","Permite que tua conta solicite a instalação da versão oficial pelo portal quando a Central estiver livre. O computador precisa ficar ligado; a Central será reiniciada e teus dados preservados.","small muted"));
+        const permit=el("button",d.remote_update?"Desativar atualização remota":"Permitir atualização pelo portal",d.remote_update?"secondary compact":"primary compact");
+        permit.type="button";permit.disabled=!d.remote_update&&(!d.licensed||!d.remote_update_supported);
+        permit.onclick=async()=>{if(busy)return;busy=true;permit.disabled=true;try{render(await timedPost("/api/hosted-mobile/settings",{action:"remote_update",enabled:!d.remote_update,confirmed:true},30000));}catch(e){addPageError(root,e)}finally{busy=false;permit.disabled=false}};
+        update.append(permit);target.append(update);
       }
       const group=el("div",null,"buttonset"),refresh=el("button","Conferir conexão","secondary compact");
       refresh.type="button";group.append(refresh);target.append(group);
