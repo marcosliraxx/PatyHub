@@ -833,6 +833,10 @@ $install.Add_Click({
             try {Run-Step $venv @('-m','pip','--isolated','install','--index-url','https://pypi.org/simple','aiortc>=1.10,<2','pyee>=13,<14','cryptography>=42') 'Vídeo privado e cofre'}
             catch {Status 'WebRTC/cofre opcional pendente; painel privado de tarefas continua disponível.' 64}
         }
+        if(!(Invoke-PythonProbe $venv 'import importlib.metadata as m; assert m.version("pywebview") == "6.2.1"')){
+            try {Run-Step $venv @('-m','pip','--isolated','install','--index-url','https://pypi.org/simple','pywebview==6.2.1','pythonnet>=3.1,<4') 'Janela própria do Windows' 120}
+            catch {Status 'Janela própria pendente; a Central tentará abrir novamente após a instalação.' 64}
+        }
         Status 'Encerrando a Central anterior, se estiver aberta...' 66
         Run-Step $venv @((Join-Path $PSScriptRoot 'app.py'),'--stop') 'Encerramento da Central anterior'
         Run-Step $venv @((Join-Path $PSScriptRoot 'patyhub\storage\backup.py'),$script:data) 'Backup SQLite verificado'

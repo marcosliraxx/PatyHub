@@ -17,7 +17,7 @@ import urllib.request
 import webbrowser
 
 ROOT=Path(__file__).resolve().parent
-VERSION="3.2.2"
+VERSION="3.2.3"
 DEFAULT_PORT=8766
 def log(code, exc=None):
     # Deliberately no exception message, paths, URLs, API keys, prompts or tracebacks.
@@ -72,7 +72,7 @@ def run_record(directory):
         return rec
     except (OSError,ValueError,TypeError):return None
 
-def reopen(directory,show_browser=True):
+def reopen(directory,show_browser=True,force_browser=False):
     rec=run_record(directory)
     if not rec:return False
     try:
@@ -80,7 +80,7 @@ def reopen(directory,show_browser=True):
         with client.open(rec["url"],timeout=2) as response:
             body=response.read(200000)
             if response.status!=200 or not (b"paty-token" in body or b"paty-login-page" in body):return False
-        if show_browser:open_browser(rec["url"])
+        if show_browser:launch_central(rec["url"],directory,force_browser)
         return True
     except Exception:return False
 
@@ -128,6 +128,21 @@ def open_browser(url):
     print("Nao foi possivel abrir automaticamente. Copie o endereco local mostrado acima.",flush=True)
     if sys.stdout is None:dialog("Não foi possível abrir o navegador. Copie este endereço: "+url)
 
+def launch_central(url,directory,force_browser=False):
+    """Default to the independent native desktop shell on Windows."""
+    if os.name!="nt" or force_browser:
+        open_browser(url)
+        return
+    try:
+        # Separate process keeps the Central working after closing the GUI,
+        # and allows the native UI to run on its own main thread.
+        return subprocess.Popen([sys.executable,str(ROOT/"app.py"),"--desktop-window","--data-dir",str(directory)],
+            cwd=str(directory),stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,
+            creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
+    except OSError as exc:
+        log("JANELA_AUTO_FALHOU",exc)
+        dialog("Não foi possível abrir a janela própria. Use o atalho do PatyHub novamente ou execute Iniciar.cmd --browser para abrir temporariamente no navegador.")
+
 def register_uninstall(root,directory):
     """Repair current-user Windows Apps registration after verified auto-updates."""
     if os.name!="nt":return
@@ -156,7 +171,9 @@ def main():
         print("PATY HUB requer Python 3.11 ou superior.",flush=True)
         return 1
     parser=argparse.ArgumentParser(description="PATY HUB Premium")
-    parser.add_argument("--no-browser",action="store_true")
+    parser.add_argument("--no-browser",action="store_true",help="Inicia o servidor sem abrir interface")
+    parser.add_argument("--browser",action="store_true",help="Abre explicitamente a Central no navegador padrão")
+    parser.add_argument("--desktop-window",action="store_true",help=argparse.SUPPRESS)
     parser.add_argument("--stop",action="store_true",help="Encerra a Central local quando não há trabalho ativo")
     parser.add_argument("--data-dir",type=Path)
     parser.add_argument("--port",type=int,default=None,help="Porta local (8766 por padrão; 0 somente para porta dinâmica)")
@@ -167,7 +184,7 @@ def main():
     if not 0<=port<=65535:parser.error("Porta deve estar entre 0 e 65535.")
     log("PYTHON_OK_"+ ".".join(map(str,sys.version_info[:3])))
     required=["patyhub/store.py","patyhub/engine.py","patyhub/chat.py","patyhub/providers.py","patyhub/actions.py","patyhub/server.py","web/index.html","web/app.js","web/style.css","web/favicon.svg","patyhub/autonomy.py","patyhub/github_update.py","patyhub/github_apply.py","patyhub/ollama_inapp.py","patyhub/remote_dashboard.py","web/autonomy.js","web/update.js","web/ollama_inapp.js","web/remote-settings.js","web/remote.html","web/remote.css","web/remote.js"]
-    required.extend(["web/memory.html","web/manifest.json","web/hub.js","web/hub.css","web/avatar_stage.js",
+    required.extend(["patyhub/desktop_window.py","web/memory.html","web/manifest.json","web/hub.js","web/hub.css","web/avatar_stage.js",
                      "patyhub/workbench.py","patyhub/core_harness/goals_daemon.py","patyhub/sentinel_security/sentinel_daemon.py"])
     missing=[x for x in required if not (ROOT/x).is_file()]
     if missing:
@@ -188,6 +205,10 @@ def main():
         return 3
     directory=args.data_dir or default_dir()
     if args.stop:return stop_existing(directory,InstanceLock,StoreError)
+    if args.desktop_window:
+        if os.name!="nt":return 2
+        from patyhub.desktop_window import main as desktop_main
+        return desktop_main(directory)
     if os.name=="nt":
         os.environ.setdefault("PLAYWRIGHT_BROWSERS_PATH",str(default_dir()/"browsers"))
     temp=None; lock=None; server=None; engine=None; thread=None; remote=None; hosted=None; phase="DADOS";nonce=None
@@ -198,7 +219,7 @@ def main():
         try:
             lock=InstanceLock(directory)
         except StoreError:
-            if not args.check and reopen(directory,show_browser=not args.no_browser):return 0
+            if not args.check and reopen(directory,show_browser=not args.no_browser,force_browser=args.browser):return 0
             raise
         service=os.getenv("PATY_PG_SERVICE")
         if service and not args.check:
@@ -282,9 +303,9 @@ def main():
         for marker in ("stop.request","stop.denied"):
             try:(directory/marker).unlink()
             except OSError:pass
-        print("\nPATY HUB Premium - Central local\nAbra este endereco: "+server.origin+"\n",flush=True)
+        print("\nPATY HUB Premium - Central local\nServidor local: "+server.origin+"\n",flush=True)
         if not args.no_browser:
-            threading.Thread(target=open_browser,args=(server.origin,),daemon=True).start()
+            threading.Thread(target=launch_central,args=(server.origin,directory,args.browser),daemon=True).start()
         while thread.is_alive():
             thread.join(.25)
             if nonce:

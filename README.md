@@ -1,8 +1,9 @@
-# PatyHub Premium 3.2.2 — Central unificada
+# PatyHub Premium 3.2.3 — Central unificada
 
 Projeto Windows em homologação, derivado da versão 3.0 do Codex. Este canal público preserva o canal anterior ArcMod.
 
 ## Uma única Central
+A interface padrão no Windows usa janela de aplicativo própria; se o WebView2 não estiver disponível, a Central tenta uma janela de aplicativo Edge independente. O navegador padrão é preservado para as tarefas externas.
 Conversas, missões, agentes, provedores, memória, metas, monitoramento, pesquisa e dados, espaços, Estúdio, entrada, aprovações e auditoria usam o mesmo menu e a mesma interface, sem a janela separada Painel 3.0.
 
 ## Uso
