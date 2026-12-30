@@ -240,8 +240,14 @@ def run_native(directory,record):
     window.events.before_show += companion.install_tray
     window.events.closing += companion.closing
     def mark_native(*args):
-        try:window.run_js("window.__patyNativeWindow=true;window.PatyCompanion?.sync?.()")
-        except Exception:pass
+        try:
+            window.run_js("window.__patyNativeWindow=true;window.PatyCompanion?.sync?.()")
+            # At "/" the server may serve the recovery screen instead of Central.
+            # Verify that the authenticated shell actually loaded before showing
+            # the independent native shortcut; no access token crosses here.
+            ready=window.evaluate_js("Boolean(window.PatyCompanion && document.querySelector('#shell:not([hidden])'))")
+            companion.account_loaded(ready is True)
+        except Exception:companion.account_loaded(False)
     window.events.loaded += mark_native
     finished=threading.Event()
     failed=threading.Event()

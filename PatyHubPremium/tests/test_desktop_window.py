@@ -68,6 +68,9 @@ class DesktopWindowTests(unittest.TestCase):
         for color in ('#15364f','#007f98','#f4f6f8','#ffffff'):
             self.assertIn(color,css)
         self.assertIn('color-scheme:light',css)
-        self.assertNotIn('gradient(',css)
+        corporate, neural = css.split('/* PATY · neural console.',1)
+        self.assertNotIn('gradient(',corporate)
+        self.assertIn('gradient(',neural)
+        self.assertIn('#shell[data-companion-mode=focus]',neural)
         self.assertIn('pywebview==6.2.1',(Path(app.ROOT)/'Instalador.ps1').read_text('utf-8-sig'))
         self.assertIn('color-scheme" content="light"',(p/'index.html').read_text())

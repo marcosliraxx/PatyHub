@@ -1,4 +1,4 @@
-# PatyHub Premium 4.0.5 — Central unificada
+# PatyHub Premium 4.0.6 — Central unificada
 
 Projeto Windows em homologação, derivado da versão 3.0 do Codex. Este canal público preserva o canal anterior ArcMod.
 
@@ -15,7 +15,7 @@ Conversas, missões, agentes, provedores, memória, metas, monitoramento, pesqui
 - As funcionalidades locais e a arquitetura corporativa planejada estão detalhadas em PatyHubPremium/COMPARATIVO_PROJETO.txt e PatyHubPremium/LEIA-ME.txt. Integrações que exigem infraestrutura ou credenciais não são ativadas automaticamente.
 
 ## Assistente expansível
-- Esfera animada, modo assistente e widget compacto opcional no canto do Windows.
+- Assistente animada é a primeira tela. A Central corporativa continua acessível. O widget flutuante do Windows aparece ao lado da janela e pode ser ocultado.
 - Central de Recursos verifica hardware e prepara Ollama, transcrição local e biblioteca de imagens mediante confirmação.
 - Visão da tela exige seleção, revisão e consentimento; o modo operador mantém autorizações existentes.
 - Transcrição offline e voz local dependem do modelo instalado e das vozes do Windows.

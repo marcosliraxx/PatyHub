@@ -1,3 +1,8 @@
+PATYHUB 4.0.6
+- A Paty abre diretamente em console neural, com esfera animada, conversa, estado real do computador, voz, visão e piloto.
+- Widget independente de Windows visível ao lado da janela, ocultável; sem microfone automático.
+- A Central corporativa continua disponível e o login obrigatório permanece.
+
 PATYHUB 4.0.5
 - Central de Recursos com compatibilidade e preparacao opcional, sem downloads automaticos.
 - Assistente animada e modo compacto no Windows.

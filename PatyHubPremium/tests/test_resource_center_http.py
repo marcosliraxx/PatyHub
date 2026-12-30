@@ -33,12 +33,12 @@ class ResourceHTTPTests(unittest.TestCase):
             resp=con.getresponse();b=resp.read();return resp.status,json.loads(b) if "json" in resp.getheader("Content-Type","") else b.decode()
         finally:con.close()
     def test_new_features_require_verified_account_and_csrf(self):
-        for path in ("/api/resources/status","/api/vision/routes","/api/local-voice/status","/resource-center.js","/local-voice.js","/vision.js"):
+        for path in ("/api/assistant/telemetry","/api/resources/status","/api/vision/routes","/api/local-voice/status","/resource-center.js","/local-voice.js","/vision.js"):
             status,body=self.req(path);self.assertEqual(status,403,path);self.assertTrue(body["account_required"])
         for p in ("/api/resources/start","/api/resources/cancel","/api/local-voice/transcribe","/api/local-voice/cancel","/api/vision/prepare","/api/vision/analyze","/api/vision/cancel"):
             self.assertEqual(self.req(p,{})[0],403,p)
         self.valid=True
-        for p in ("/api/resources/status","/api/vision/routes","/api/local-voice/status"):
+        for p in ("/api/assistant/telemetry","/api/resources/status","/api/vision/routes","/api/local-voice/status"):
             self.assertEqual(self.req(p,token=False)[0],403,p)
         for p in ("/api/resources/start","/api/resources/cancel","/api/local-voice/transcribe","/api/local-voice/cancel","/api/vision/prepare","/api/vision/analyze","/api/vision/cancel"):
             self.assertEqual(self.req(p,{},origin=False)[0],403,p)
@@ -49,6 +49,7 @@ class ResourceHTTPTests(unittest.TestCase):
             self.assertEqual(status,200);self.assertEqual({x["id"] for x in d["resources"]},{"ollama","faster-whisper","vision"})
             self.assertIn("cpu",d["hardware"]);self.assertIsNone(d["job"])
             self.assertEqual(self.req("/api/resources/start",{"id":"vision","approve":False})[0],400)
+        status,metrics=self.req("/api/assistant/telemetry");self.assertEqual(status,200);self.assertIn("ram_bytes",metrics);self.assertIn("cpu_percent",metrics)
         self.assertEqual(self.req("/api/local-voice/status")[0],200)
         self.assertEqual(self.req("/api/vision/routes")[0],200)
         status,s=self.req("/")

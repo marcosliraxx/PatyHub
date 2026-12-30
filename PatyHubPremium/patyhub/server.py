@@ -305,6 +305,9 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(200,self.server.engine.autonomy.configuration());return
             if path=="/api/autonomy/workflows":
                 self._json(200,self.server.engine.autonomy.workflows());return
+            if path=="/api/assistant/telemetry":
+                from .assistant_telemetry import snapshot
+                self._json(200,{"ok":True,**snapshot(self.server.engine.store.directory)});return
             if path=="/api/resources/status":
                 self._json(200,{"ok":True,**self.server.engine.resources.status()});return
             if path=="/api/vision/routes":
