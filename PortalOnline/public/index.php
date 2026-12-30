@@ -60,7 +60,7 @@ function portal_devices_context(array $u,mixed $requested):array{
  // The selector is a page-local context, never a session-global target.
  // Only devices from the authenticated client's own, active-entitlement list
  // can be selected. Invalid/foreign/revoked IDs never choose another computer.
- $devices=entitlement($u)?q('SELECT id,name,active,revoked,paused,last_seen,allow_mission,allow_computer,created_at FROM ph_devices WHERE user_id=? AND revoked=0 ORDER BY id DESC',[$u['id']])->fetchAll():[];
+ $devices=entitlement($u)?q('SELECT id,name,active,revoked,paused,last_seen,allow_mission,allow_computer,allow_chat,client_version,created_at FROM ph_devices WHERE user_id=? AND revoked=0 ORDER BY id DESC',[$u['id']])->fetchAll():[];
  $id=(is_string($requested)||is_int($requested))?filter_var($requested,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]):false;
  $selected=null;foreach($devices as $d)if($id!==false&&(int)$d['id']===$id){$selected=$d;break;}
  return ['devices'=>$devices,'selected'=>$selected,'id'=>$selected?(int)$selected['id']:0];
@@ -83,10 +83,10 @@ if($clientShell)try{$deviceContext=portal_devices_context($u,$_GET['device']??nu
 $selectedDevice=$deviceContext['selected'];$selectedDeviceId=$deviceContext['id'];
 $mode=$view==='operation'&&($_GET['mode']??null)==='mission'?'mission':'';
 ?><!doctype html>
-<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title><?=e(brand_name())?> | Gestão e automação inteligente</title><meta name="description" content="<?=e(brand_name())?>: gestão de tarefas, automação do computador e trabalho inteligente em um só lugar."><link rel="stylesheet" href="/portal.css?v=4"><link rel="stylesheet" href="/admin-layout.css?v=4"><link rel="stylesheet" href="/customer-layout.css?v=6"><link rel="stylesheet" href="/sidebar.css?v=3"><link rel="icon" href="/?brand=ico&v=<?=e(brand_config()['version'])?>" type="image/x-icon"><link rel="apple-touch-icon" href="<?=e(brand_logo_url())?>"><link rel="manifest" href="/?manifest=1"><meta name="theme-color" content="<?=$clientShell?'#07131c':'#15364f'?>"><script src="/pwa.js?v=1" defer></script><?php if($clientShell):?><link rel="stylesheet" href="/neural.css?v=1"><?php endif?></head>
+<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title><?=e(brand_name())?> | Gestão e automação inteligente</title><meta name="description" content="<?=e(brand_name())?>: gestão de tarefas, automação do computador e trabalho inteligente em um só lugar."><link rel="stylesheet" href="/portal.css?v=4"><link rel="stylesheet" href="/admin-layout.css?v=4"><link rel="stylesheet" href="/customer-layout.css?v=6"><link rel="stylesheet" href="/sidebar.css?v=3"><link rel="icon" href="/?brand=ico&v=<?=e(brand_config()['version'])?>" type="image/x-icon"><link rel="apple-touch-icon" href="<?=e(brand_logo_url())?>"><link rel="manifest" href="/?manifest=1"><meta name="theme-color" content="<?=$clientShell?'#07131c':'#15364f'?>"><script src="/pwa.js?v=1" defer></script><?php if($clientShell):?><link rel="stylesheet" href="/neural.css?v=412"><?php endif?></head>
 <body class="<?=$clientShell?'internal client-app client-neural':($internal?'internal':'public-site')?>">
 <?php if($clientShell):?>
-<script src="/sidebar.js?v=4" defer></script><script src="/neural.js?v=1" defer></script><script src="/portal-live.js?v=7" defer></script>
+<script src="/sidebar.js?v=4" defer></script><script src="/neural-orb.js?v=412" defer></script><script src="/neural-render.js?v=412" defer></script><script src="/neural.js?v=412" defer></script><script src="/portal-live.js?v=7" defer></script>
 <?php require dirname(__DIR__).'/storage/client-neural.php';?>
 </body></html><?php exit;endif?>
 <?php if($internal):?><script src="/sidebar.js?v=4" defer></script><?php endif?>

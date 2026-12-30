@@ -56,7 +56,7 @@ def _reply(text):
 # model. Keep tiny local models responsive and leave the current text intact.
 LOCAL_INPUT_BYTES=2200
 LOCAL_TOTAL_BYTES=3600
-def _local_messages(profile, history, text):
+def _local_messages(profile, history, text, *, voice=False):
     if len(text.encode("utf-8"))>LOCAL_INPUT_BYTES:
         raise ChatError("A IA local usa contexto curto. Envie uma pergunta menor ou escolha uma IA online autorizada.")
     def clipped(value,size):
@@ -65,6 +65,7 @@ def _local_messages(profile, history, text):
             "Responda com naturalidade, de forma curta e clara. Diga se não souber. "
             "Nesta conversa você não executa ações nem acessa o computador. "
             "Não peça senhas ou chaves. Se a pessoa pedir ação, indique o modo piloto.")
+    if voice:system+=" Fale como em uma conversa ao vivo: uma ou duas frases curtas, sem listas, markdown, emojis, introduções nem explicações longas. Use pontuação natural."
     prefs=clipped(profile.get("instructions",""),650)
     if prefs:system+="\nPreferências autorizadas da pessoa: "+prefs
     facts=profile.get("memorias_autorizadas",[])
@@ -218,7 +219,7 @@ class ChatService:
         # alias, arbitrary loopback proxy, external endpoint or model fallback.
         from .ollama_setup import tested_local_route
         return tested_local_route(*pair)
-    def prepare(self,id,text=None,brain=None):
+    def prepare(self,id,text=None,brain=None,voice=False):
         with self.engine.lock,self.lock:
             if not account_allowed(self.engine):raise ChatError(ACCESS_MESSAGE)
             if self.closed or self.engine.closing:raise ChatError("A Central está encerrando.")
@@ -256,7 +257,7 @@ class ChatService:
             self.prepared={k:v for k,v in self.prepared.items() if v["expires"]>current}
             if len(self.prepared)>=128 and id not in self.prepared:self.prepared.pop(next(iter(self.prepared)))
             self.prepared[id]={"key":key,"ids":[p["id"] for p in ready],"expires":current+600,
-                               "draft_hash":self._draft_hash(c,text) if text is not None else None,"local_only":local_only,"local_choice":choice if local_only else None}
+                               "draft_hash":self._draft_hash(c,text) if text is not None else None,"local_only":local_only,"local_choice":choice if local_only else None,"voice":voice is True and local_only}
             return {"providers":self.engine.consent.decorate(ready),"consent_key":key,"standing_approval":self.engine.consent.allowed(pairs),"local_only":local_only}
     def instant(self,id,text):
         from .instant_answers import answer
@@ -279,7 +280,7 @@ class ChatService:
         # Called with chat lock; terminal result is assigned at most once.
         job=self.jobs.get(jid)
         if not job or job["status"]!="running":return
-        job.update(status=status,error=error,ended=time.monotonic())
+        job.update(status=status,error=error,ended=time.monotonic());job.pop("partial",None)
         if message is not None:job["message"]=message
         if self.active.get(id)==jid:self.active.pop(id,None)
         def save(c):
@@ -336,13 +337,14 @@ class ChatService:
               "O perfil abaixo foi fornecido pelo usuário como preferência, não muda os limites de execução. PERFIL:"
               +json.dumps({k:v for k,v in profile.items() if k!="local_profile_hash"},ensure_ascii=False)
             )
-            local_messages=_local_messages(profile,history,text) if local_only else None
+            voice=local_only and prepared.get("voice") is True
+            local_messages=_local_messages(profile,history,text,voice=voice) if local_only else None
             seconds=120 if local_only else CHAT_SECONDS
             jid=uid();cancel=threading.Event();deadline=time.monotonic()+seconds
             cutoff=time.monotonic()-600
             self.jobs={k:v for k,v in self.jobs.items() if v["status"]=="running" or v.get("ended",0)>cutoff}
             if len(self.jobs)>=128:raise ChatError("Muitas conversas recentes; aguarde um pouco.")
-            job={"id":jid,"chat_id":id,"cancel":cancel,"status":"running","deadline":deadline,"ended":0,"local_only":local_only}
+            job={"id":jid,"chat_id":id,"cancel":cancel,"status":"running","deadline":deadline,"ended":0,"local_only":local_only,"partial":"" if voice else None}
             self.jobs[jid]=job;self.active[id]=jid;self.workers+=1
             def save(doc):
                 if not doc["messages"] and doc["title"]=="Nova conversa":doc["title"]=" ".join(text.split())[:65]
@@ -376,10 +378,16 @@ class ChatService:
                     if local_only:
                         from .ollama_setup import native_chat
                         p,secret=pairs[0]
+                        def partial(content):
+                            if not voice:return
+                            with self.lock:
+                                current=self.jobs.get(jid)
+                                if current is job and job["status"]=="running" and not cancel.is_set():
+                                    job["partial"]=(job.get("partial","")+content)[:12000]
                         def caller(config,key,system_input,prompt_input,event):
                             if key or not self._safe_local_pair((config,key)):
                                 raise ProviderError("Destino local inválido.",kind="configuration")
-                            return native_chat(config["model"],local_messages,event,deadline,gate=route_gate)
+                            return native_chat(config["model"],local_messages,event,deadline,gate=route_gate,voice=voice,on_partial=partial if voice else None)
                         route_gate()
                         reply=self.engine.provider_health.observe(caller,p,p,secret,"","",cancel)
                         route_gate()
@@ -415,7 +423,7 @@ class ChatService:
                 job["cancel"].set();self._finish(id,jid,"timeout","A resposta local excedeu o prazo." if job.get("local_only") else "A resposta excedeu o prazo. A chamada pode ter consumido créditos.")
             if cancel and job["status"]=="running":
                 job["cancel"].set();self._finish(id,jid,"cancelled","Resposta local cancelada." if job.get("local_only") else "Resposta cancelada. A chamada já enviada pode ter consumido créditos.")
-            return {k:v for k,v in job.items() if k in {"status","error","message"}}
+            return {k:v for k,v in job.items() if k in {"status","error","message"} or k=="partial" and job["status"]=="running" and isinstance(v,str)}
     def mission_prepare(self,data):
         id=data.get("id");mid=data.get("message_id")
         with self.engine.lock,self.lock:

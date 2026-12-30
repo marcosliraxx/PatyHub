@@ -30,7 +30,7 @@ const icons={
   sparkle:'<path d="m12 2 2.7 7.3L22 12l-7.3 2.7L12 22l-2.7-7.3L2 12l7.3-2.7L12 2Z"/>'
 };
 function ico(name){return '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">'+(icons[name]||icons.info)+'</svg>'}
-const VERSION = document.querySelector("meta[name=paty-version]")?.content||"4.0.11";
+const VERSION = document.querySelector("meta[name=paty-version]")?.content||"4.0.12";
 const TOKEN = $('meta[name="paty-token"]').content;
 let data={providers:[],catalogue:[],agents:[],missions:[],settings:{},platform:{},chats:[],assistant_profile:{}}, mission=null, page=window.PatyHubWorkspace.initial||"chat", missionId=null, missionTab="runs";
 const chatFollow=new Set(),deletedChats=new Set();
@@ -40,7 +40,7 @@ let providerGrants=[],grantsLoaded=false,realtimeSession=null,realtimeSequence=0
 let pilotMode=false,pilotChanging=false;
 let searchTerm="", missionFilter="", busy=false, online=false, lastRender="", modalSubmit=null, interval=null;
 let neuralTelemetryBusy=false,neuralTelemetry=null;
-const pages={chat:"Conversar",control:"Configurações",history:"Histórico",overview:"Visão geral",missions:"Missões",agents:"Agentes",providers:"Provedores",resources:"Central de Recursos",settings:"Permissões",autonomy:"Fila de trabalho","remote-open":"Computadores","security-open":"Login local opcional","uninstall-open":"Desinstalar",...Object.fromEntries(window.PatyHubWorkspace.quickLinks().map(x=>[x.id,x.title]))};
+const pages={chat:"Conversar",control:"Configurações",history:"Histórico",overview:"Visão geral",missions:"Missões",agents:"Agentes",providers:"Provedores",resources:"Central de Recursos",settings:"Permissões",autonomy:"Fila de trabalho","remote-open":"Conversa pelo portal","security-open":"Login local opcional","uninstall-open":"Desinstalar",...Object.fromEntries(window.PatyHubWorkspace.quickLinks().map(x=>[x.id,x.title]))};
 const statusMap={
   rascunho:["Rascunho",""],planejando:["Planejando","active"],executando:["Executando","active"],sintetizando:["Sintetizando","active"],aplicando:["Aplicando","active"],
   pausada:["Pausada","paused"],cancelando:["Cancelando","pending"],cancelada:["Cancelada","bad"],interrompida:["Interrompida","pending"],aguardando_acoes:["Aguardando ações","pending"],
@@ -825,7 +825,7 @@ function getBrainMode(){return brainMode;}
 function controlPage(){
   const brains=[["auto","Automático","IA local primeiro; online só com autorização"],["local","Somente local","Usa modelos preparados no computador"],["online","Online","Usa as contas que tu conectou"]];
   const brain=brains.map(([v,label,desc])=>'<button type="button" class="drawer-choice '+(brainMode===v?'active':'')+'" data-action="brain-mode" data-mode="'+v+'" aria-pressed="'+(brainMode===v)+'"><strong>'+label+'</strong><small>'+desc+'</small></button>').join("");
-  const groups=[["Assistente", [["history","clock","Conversas"],["resources","download","Recursos"],["providers","providers","Provedores de IA"],["facts","layers","Memória"],["settings","shield","Permissões e piloto"]]],["Trabalho",[["overview","dashboard","Visão geral"],["missions","missions","Missões"],["agents","team","Agentes"],["autonomy","activity","Fila de trabalho"],["goals","activity","Metas"],["watches","clock","Monitoramento"],["inbox","chat","Entrada"]]],["Arquivos e conhecimento",[["research","search","Pesquisa"],["spaces","folder","Espaços"],["files","file","Arquivos"],["storage","folder","Armazenamento"],["drafts","check","Aprovações"],["audit","shield","Auditoria"]]],["Conta",[["security-open","shield","Segurança local"],["uninstall-open","settings","Desinstalar"]]]];
+  const groups=[["Assistente", [["history","clock","Conversas"],["resources","download","Recursos"],["providers","providers","Provedores de IA"],["facts","layers","Memória"],["settings","shield","Permissões e piloto"],["remote-open","network","Conversa pelo portal"]]],["Trabalho",[["overview","dashboard","Visão geral"],["missions","missions","Missões"],["agents","team","Agentes"],["autonomy","activity","Fila de trabalho"],["goals","activity","Metas"],["watches","clock","Monitoramento"],["inbox","chat","Entrada"]]],["Arquivos e conhecimento",[["research","search","Pesquisa"],["spaces","folder","Espaços"],["files","file","Arquivos"],["storage","folder","Armazenamento"],["drafts","check","Aprovações"],["audit","shield","Auditoria"]]],["Conta",[["security-open","shield","Segurança local"],["uninstall-open","settings","Desinstalar"]]]];
   return '<div class="drawer-settings"><section class="drawer-section"><h2>COMPANHEIRA</h2><p class="muted">Escolhe como a Paty conversa contigo.</p><div class="drawer-choice-list">'+brain+'</div><div class="local-bootstrap" role="status"><strong>IA local</strong><span id="bootstrapMessage">'+esc(bootstrapInfo.message||"Verificando o Ollama…")+'</span><button type="button" class="secondary compact" data-action="bootstrap-toggle">'+(bootstrapInfo.enabled===false?"Ativar preparação automática":"Desativar preparação automática")+'</button></div><div class="drawer-tile-grid"><button type="button" class="drawer-tile" data-action="chat-profile">'+ico("user")+'<span>Personalizar Paty</span>'+ico("arrow")+'</button><button type="button" class="drawer-tile" data-action="companion-local-conversation">'+ico("mic")+'<span>Conversa por voz neural</span>'+ico("arrow")+'</button><button type="button" class="drawer-tile" data-action="companion-realtime">'+ico("speaker")+'<span>Ligação em tempo real</span>'+ico("arrow")+'</button></div></section>'+appearancePanel()+groups.map(([label,items])=>'<section class="drawer-section"><h2>'+label.toUpperCase()+'</h2><div class="drawer-tile-grid">'+items.filter(([id])=>Object.hasOwn(pages,id)).map(([id,icon,t])=>'<button type="button" class="drawer-tile" data-action="nav" data-page="'+id+'">'+ico(icon)+'<span>'+esc(t)+'</span>'+ico("arrow")+'</button>').join("")+'</div></section>').join("")+'</div>';
 }
 function companionHead(){
@@ -859,7 +859,7 @@ function chatPage(){
   const messages=safeData(chat?.messages),running=chat?.status==="running"||(chatJobs.has(chatKey())&&chat?.status!=="success");
   const error=chatErrors.get(chatKey())||chat?.error||"";
   const microphone=Boolean(window.SpeechRecognition||window.webkitSpeechRecognition),voiceCapable=microphone&&("speechSynthesis" in window);
-  return '<div class="chat-layout">'+chatHistory()+'<section class="chat-board">'+companionHead()+'<div class="chat-log" id="chatLog" data-chat="'+esc(chatKey())+'" role="log" aria-live="polite" aria-label="Conversa">'+chatTimeline(messages,safeData(chat?.operators))+(running||chatPreparing?'<div data-entry="working" class="chat-working"><span class="spinner"></span><span>'+esc(chatPreparing?"Preparando a conversa…":assistantName()+" está pensando…")+'</span></div>':"")+(error?'<div data-entry="error" class="chat-error" role="alert">'+ico("alert")+'<span>'+esc(error)+'</span></div>':"")+'</div><div class="chat-compose-shell"><div class="chat-composer"><div id="voiceStatus" class="voice-status-slot">'+voiceStatusMarkup()+'</div><textarea id="chatInput" aria-label="Mensagem para a assistente" rows="2" maxlength="12000" placeholder="'+(pilotMode?"Diga o que quer que eu faça…":"Fala comigo…")+'"'+(voiceSession?" readonly":"")+'>'+esc(chatDraft())+'</textarea><div class="chat-compose-actions"><span class="sr-only">Enter envia · Shift+Enter quebra linha</span><div class="buttonset">'+ib(window.PatyLocalVoice?.busy?.()?"Encerrar conversa":"Conversar por voz",window.PatyLocalVoice?.busy?.()?"stop":"mic","companion-local-conversation")+(running&&!window.PatyLocalVoice?.busy?.()?button("Parar resposta","stop","chat-cancel","secondary compact"):'<button id="chatSend" class="primary compact" type="button" data-action="chat-send"'+(voiceSession||!chatDraft().trim()||chatPreparing?' disabled':'')+' title="Enviar" aria-label="Enviar">'+ico("send")+'</button>')+'</div></div></div><p class="chat-privacy sr-only">'+ico("shield")+' Não envie senhas. A conversa usa apenas IA autorizada.'+'</p></div></section></div>';
+  return '<div class="chat-layout">'+chatHistory()+'<section class="chat-board">'+companionHead()+'<div class="chat-log" id="chatLog" data-chat="'+esc(chatKey())+'" role="log" aria-live="polite" aria-label="Conversa">'+chatTimeline(messages,safeData(chat?.operators))+(running||chatPreparing?'<div data-entry="working" class="chat-working"><span class="spinner"></span><span>'+esc(chatJobs.get(chatKey())?.voicePartial|| (chatPreparing?"Preparando a conversa…":assistantName()+" está pensando…"))+'</span></div>':"")+(error?'<div data-entry="error" class="chat-error" role="alert">'+ico("alert")+'<span>'+esc(error)+'</span></div>':"")+'</div><div class="chat-compose-shell"><div class="chat-composer"><div id="voiceStatus" class="voice-status-slot">'+voiceStatusMarkup()+'</div><textarea id="chatInput" aria-label="Mensagem para a assistente" rows="2" maxlength="12000" placeholder="'+(pilotMode?"Diga o que quer que eu faça…":"Fala comigo…")+'"'+(voiceSession?" readonly":"")+'>'+esc(chatDraft())+'</textarea><div class="chat-compose-actions"><span class="sr-only">Enter envia · Shift+Enter quebra linha</span><div class="buttonset">'+ib(window.PatyLocalVoice?.busy?.()?"Encerrar conversa":"Conversar por voz",window.PatyLocalVoice?.busy?.()?"stop":"mic","companion-local-conversation")+(running&&!window.PatyLocalVoice?.busy?.()?button("Parar resposta","stop","chat-cancel","secondary compact"):'<button id="chatSend" class="primary compact" type="button" data-action="chat-send"'+(voiceSession||!chatDraft().trim()||chatPreparing?' disabled':'')+' title="Enviar" aria-label="Enviar">'+ico("send")+'</button>')+'</div></div></div><p class="chat-privacy sr-only">'+ico("shield")+' Não envie senhas. A conversa usa apenas IA autorizada.'+'</p></div></section></div>';
 }
 async function openChat(id){
   if(deletedChats.has(String(id)))return;
@@ -1340,7 +1340,7 @@ function updatePatyClock(){
  if(n)n.textContent=new Intl.DateTimeFormat("pt-BR",{timeZone:"America/Belem",hour:"2-digit",minute:"2-digit",hour12:false}).format(new Date());
 }
 updatePatyClock();setInterval(updatePatyClock,1000);
-window.PatyLocalVoiceTransport={async send(text,{active,onChat,onJob,signal}={}){
+window.PatyLocalVoiceTransport={async send(text,{active,onChat,onJob,onPartial,signal}={}){
  const check=()=>{if(typeof active!=="function"||!active()||signal?.aborted||page!=="chat")throw Error("Conversa por voz encerrada.");};
  check();text=String(text||"").trim();if(!text)throw Error("Não ouvi a mensagem.");
  if(chatPreparing||chatJobs.has(chatKey())||chat?.status==="running")throw Error("Aguarde a resposta atual.");
@@ -1351,7 +1351,7 @@ window.PatyLocalVoiceTransport={async send(text,{active,onChat,onJob,signal}={})
   const instant=await timedPost("/api/chat/instant",{id,text},8000);check();
   if(instant.handled){clearAccepted();chatFollow.add(chatKey(id));await refresh(true);return String(instant.message?.text||"");}
   const voiceBrain=brainMode==="online"?"online":"local";
-  const prepared=await timedPost("/api/chat/prepare",{id,text,brain:voiceBrain},65000);check();
+  const prepared=await timedPost("/api/chat/prepare",{id,text,brain:voiceBrain,voice:true},65000);check();
   if(voiceBrain==="local"&&prepared.local_only!==true)throw Error("Nenhuma IA local pronta. Prepare o recurso IA local ou escolha o modo online.");
   const providers=safeData(prepared.providers),key=String(prepared.consent_key||"");
   if(!providers.length||!key)throw Error("A Paty ainda não tem uma IA pronta.");
@@ -1375,13 +1375,15 @@ window.PatyLocalVoiceTransport={async send(text,{active,onChat,onJob,signal}={})
   const deadline=Date.now()+180000;
   while(Date.now()<deadline){
     check();const r=await timedPost("/api/chat/status",{id,job_id:result.job_id},12000);check();
+    if(r.status==="running"&&localOnly&&typeof r.partial==="string"&&r.partial.length<=12000&&r.partial!==job.voicePartial){job.voicePartial=r.partial;onPartial?.(r.partial);render(false);}
     if(r.status==="success"){
+      delete job.voicePartial;
       let reply=typeof r.message==="string"?r.message:r.message?.text;
       if(!reply)throw Error("Resposta vazia.");
       await refresh(true);return String(reply);
     }
     if(r.status!=="running")throw Error(r.error||"A resposta não foi concluída.");
-    await sleep(800);
+    await sleep(localOnly?220:800);
   }
   throw Error("A resposta demorou demais.");
  }catch(e){if(id!=null&&job)try{await timedPost("/api/chat/cancel",{id,job_id:job.id},5000)}catch(_){}throw e;}

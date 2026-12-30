@@ -325,7 +325,7 @@
           const threshold=Math.max(.012,Math.min(.045,v.noise*3));
           if(rms>=threshold){v.voiceMs+=ms;v.silenceMs=0}
           else{v.silenceMs+=ms;if(v.voiceMs<120)v.noise=.94*v.noise+.06*rms}
-          if(v.voiceMs>=120&&v.silenceMs>=1250){transcribe(v);return}
+          if(v.voiceMs>=120&&v.silenceMs>=850){transcribe(v);return}
           if(v.voiceMs<120&&v.elapsedMs>=12000){stopConversation("Nenhuma fala detectada. Inicie outra conversa quando quiser.");return}
         }
         if(v.total>=Math.floor(v.rate*MAX_SECONDS)){
@@ -345,10 +345,13 @@
     // Only the exact recognized text is passed to the text-only transport.
     // No command router, computer actions or audio leave the local service.
     setChatDraft(text.slice(0,12000),false);setStatus("Microfone desligado. Preparando a resposta…");
+    const queue=speechQueue(v);
+    v.timer=setTimeout(()=>{if(conversation===s&&op===v)stopConversation("A conversa excedeu o tempo de espera.")},240000);
     try{
       const response=await window.PatyLocalVoiceTransport.send(text,{
         active:()=>alive(s)&&op===v,
         signal:s.abort.signal,
+        onPartial:partial=>queue.push(partial),
         onChat:key=>{if(conversation===s){s.key=key;v.key=key}},
         onJob:(id,job_id)=>{
           if(alive(s)&&op===v)s.job={id,job_id};
@@ -356,7 +359,10 @@
         }
       });
       if(!alive(s)||op!==v){if(conversation===s)stopConversation();return}
-      s.job=null; speakReply(v,response);
+      s.job=null;await queue.finish(response);
+      if(!alive(s)||op!==v)return;
+      clearTimeout(v.timer);op=null;s.state="checking";setStatus("Preparando o próximo turno de voz…");
+      s.nextTimer=setTimeout(()=>{if(alive(s))beginRecord(s)},300);
     }catch(error){if(conversation===s){stopConversation(error.message||"Não foi possível concluir a conversa.");}}
   }
   function speechChunks(text){
@@ -397,17 +403,63 @@
       });
     }
   }
-  async function speakReply(v,text){
-    const s=v.session;
-    if(!alive(s)||op!==v)return;
-    try{
-      v.timer=setTimeout(()=>{if(conversation===s&&op===v)stopConversation("A voz neural excedeu o tempo de espera.")},240000);
-      await playSpeech(v,text);
-      if(!alive(s)||op!==v)return;
-      clearTimeout(v.timer);op=null;s.state="checking";
-      setStatus("Preparando o próximo turno de voz…");
-      s.nextTimer=setTimeout(()=>{if(alive(s))beginRecord(s)},400);
-    }catch(error){if(conversation===s&&op===v)stopConversation(error.message||"A voz neural não conseguiu reproduzir a resposta.")}
+  // Cumulative, monotonic text from the authenticated native local chat.
+  // Speak complete sentences (or natural clauses), once each, while the model
+  // continues generating. Never accept tool/reasoning fields or execute text.
+  function speechQueue(v){
+    let raw="",cursor=0,tail=Promise.resolve(),failure=null,queued=0,finished=false;
+    const active=()=>op===v&&alive(v.session)&&!failure;
+    function add(part){
+      if(!part.trim())return;
+      queued++;
+      tail=tail.then(async()=>{if(active())await playSpeech(v,part)}).catch(error=>{
+        failure=error;
+        if(op===v&&conversation===v.session)stopConversation(error.message||"A voz neural não conseguiu reproduzir a resposta.");
+      }).finally(()=>{
+        queued--;
+        if(!queued&&!finished&&active()){v.state="processing";v.session.state="processing";setStatus("Paty está preparando a resposta…");}
+      });
+    }
+    function push(value,final=false){
+      if(!active())return;
+      if(typeof value!=="string"||value.length>12000){if(final)throw Error("Resposta inválida para voz.");return;}
+      const next=value.trimStart();
+      if(final){
+        const consumed=raw.slice(0,cursor).trimEnd();
+        if(cursor&&(!next.startsWith(consumed)))throw Error("A resposta foi alterada durante a fala.");
+      }else if(!next.startsWith(raw)){
+        // Ignore a stale or contradictory snapshot; terminal result is authoritative.
+        return;
+      }
+      raw=next;
+      // Defer unusual structured replies until the final text normalizer.
+      if(!cursor&&/^[`{\[]/.test(raw)&&!final)return;
+      if(final){
+        finished=true;
+        const suffix=raw.slice(cursor).trim();
+        if(suffix)add(suffix);
+        cursor=raw.length;
+        return;
+      }
+      // Keep a small prefix to avoid clipping abbreviations and isolated
+      // punctuation. Prefer a complete sentence; never split inside a word.
+      for(;;){
+        const pending=raw.slice(cursor);
+        let end=0;
+        for(const match of pending.matchAll(/[.!?…](?:["”')\]]*)\s+|[.!?…](?:["”')\]]*)$/g)){
+          if(match.index+match[0].length>=22){end=match.index+match[0].length;break;}
+        }
+        if(!end&&pending.length>=85){
+          for(const match of pending.matchAll(/[,;:]\s+/g)){
+            if(match.index+match[0].length>=42){end=match.index+match[0].length;break;}
+          }
+        }
+        if(!end&&pending.length>=160){const space=pending.lastIndexOf(" ",135);if(space>=85)end=space+1;}
+        if(!end)break;
+        add(pending.slice(0,end));cursor+=end;
+      }
+    }
+    return {push,async finish(text){push(text,true);await tail;if(failure)throw failure}};
   }
   async function speakText(text){
     if(conversation)return;

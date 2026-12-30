@@ -530,7 +530,7 @@ class Handler(BaseHTTPRequestHandler):
             elif path=="/api/chat/profile":
                 value["profile"]=e.chat.profile_save(d)
             elif path=="/api/chat/prepare":
-                value.update(e.chat.prepare(d["id"],d.get("text"),d.get("brain")))
+                value.update(e.chat.prepare(d["id"],d.get("text"),d.get("brain"),voice=d.get("voice") is True))
             elif path=="/api/chat/instant":
                 value.update(e.chat.instant(d["id"],d.get("text")))
             elif path=="/api/ollama/bootstrap":

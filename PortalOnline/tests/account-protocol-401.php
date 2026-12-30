@@ -108,19 +108,19 @@ function q(string $sql,array $p=[]): Result {
     if(str_starts_with($s,'insert into ph_devices')){
         $id=++$d->last;
         $d->devices[$id]=['id'=>$id,'user_id'=>(int)$p[0],'name'=>$p[1],'token_hash'=>$p[2],'generation'=>$p[3],
-            'active'=>0,'revoked'=>0,'paused'=>0,'last_seen'=>0,'allow_mission'=>0,'allow_computer'=>0];
+            'active'=>0,'revoked'=>0,'paused'=>0,'last_seen'=>0,'allow_mission'=>0,'allow_computer'=>0,'allow_chat'=>0,'client_version'=>''];
         return new Result;
     }
     if(str_starts_with($s,'update ph_devices set active=0')){
-        $id=(int)$p[0];$v=['active'=>0,'last_seen'=>0,'allow_mission'=>0,'allow_computer'=>0,'generation'=>''];
+        $id=(int)$p[0];$v=['active'=>0,'last_seen'=>0,'allow_mission'=>0,'allow_computer'=>0,'allow_chat'=>0,'client_version'=>'','generation'=>''];
         if(str_contains($s,'revoked=1'))$v['revoked']=1;
         $d->devices[$id]=array_replace($d->devices[$id],$v);return new Result;
     }
     if(str_starts_with($s,'update ph_devices set generation=?,active=1')){
-        $id=(int)$p[2];$d->devices[$id]=array_replace($d->devices[$id],['generation'=>$p[0],'active'=>1,'last_seen'=>$p[1],'allow_mission'=>0,'allow_computer'=>0]);return new Result;
+        $id=(int)$p[2];$d->devices[$id]=array_replace($d->devices[$id],['generation'=>$p[0],'active'=>1,'last_seen'=>$p[1],'allow_mission'=>0,'allow_computer'=>0,'allow_chat'=>0,'client_version'=>'']);return new Result;
     }
     if(str_starts_with($s,'update ph_devices set last_seen=?')){
-        $id=(int)$p[3];$d->devices[$id]=array_replace($d->devices[$id],['last_seen'=>$p[0],'allow_mission'=>$p[1],'allow_computer'=>$p[2]]);return new Result;
+        $id=(int)$p[5];$d->devices[$id]=array_replace($d->devices[$id],['last_seen'=>$p[0],'allow_mission'=>$p[1],'allow_computer'=>$p[2],'allow_chat'=>$p[3],'client_version'=>$p[4]]);return new Result;
     }
     if(str_starts_with($s,'update ph_devices set name=?')){
         $d->devices[(int)$p[1]]['name']=$p[0];return new Result;

@@ -20,7 +20,7 @@ NATIVE_TOKEN = DEFAULT_ORIGIN + "/index.php?device_token=1"
 NATIVE_VERIFICATION = DEFAULT_ORIGIN + "/?view=native_authorize&request="
 NATIVE_CLIENT = "patyhub-windows"
 NATIVE_GRANT = "urn:ietf:params:oauth:grant-type:device_code"
-NATIVE_UA = "PatyHubPremium/4.0.11 (native device authorization)"
+NATIVE_UA = "PatyHubPremium/4.0.12 (native device authorization)"
 
 
 def account_mode(rec):
@@ -398,7 +398,7 @@ class HostedMobile:
                     "verification_url":pending["url"] if pending and pending["expires"]>time.time() else "",
                     "account_verified":bool(rec.get("enabled") and self.connected and self.identity_confirmed and time.monotonic()-self.last<30 and self._identity(rec) and (not self._required() or self.access_verified())),
                     "connected":bool(rec.get("enabled") and self.connected and time.monotonic()-self.last<30),
-                    "message":self.message,"raw_screen":False}
+                    "message":self.message,"raw_screen":False,"remote_chat":self._chat_allowed(rec)}
 
     def enroll_account(self,email,password,name):
         """Bind this installation using one explicit Windows installer login.
@@ -476,7 +476,23 @@ class HostedMobile:
         with self.lock:
             rec=self._record()
             if action=="refresh":return self.settings()
+            if action=="remote_chat":
+                on=data.get("enabled")
+                if type(on) is not bool:raise RemoteError("Informe se deseja permitir conversa remota.")
+                if on and (data.get("confirmed") is not True or not account_mode(rec) or not rec.get("enabled") or not self.access_verified()):
+                    raise RemoteError("Autorize a conversa pela conta PatyHub conectada.")
+                if not on:
+                    self._cancel_remote_chat(rec)
+                    rec["remote_chat_enabled"]=False
+                else:
+                    if rec.get("chat_generation")!=rec.get("generation"):
+                        rec["chat_generation"]=rec["generation"];rec["remote_chats"]={};rec["portal_chat_id"]=""
+                    rec["remote_chat_enabled"]=True
+                self._write(rec);self.wake.set()
+                return self.settings()
             if action=="disable":
+                self._cancel_remote_chat(rec)
+                rec["remote_chat_enabled"]=False;rec["chat_generation"]="";rec["remote_chats"]={};rec["portal_chat_id"]=""
                 # Local revocation is immediate even when the relay is offline.
                 prior=self._identity(rec)
                 if prior and not rec.get("bound_account"):rec["bound_account"]=self._bound_seal(prior)
@@ -564,6 +580,8 @@ class HostedMobile:
                 self._call(rec,"pair_code",generation=rec["generation"],digest=hashlib.sha256(code.encode()).hexdigest())
                 return {**self.settings(),"pairing_code":code}
             if action=="revoke":
+                self._cancel_remote_chat(rec)
+                rec["remote_chat_enabled"]=False;rec["chat_generation"]="";rec["remote_chats"]={};rec["portal_chat_id"]=""
                 if not rec.get("enabled"):raise RemoteError("Acesso próprio desativado.")
                 # Rotate locally before discussing remote revocation, preventing
                 # execution of previously issued commands even if server is down.
@@ -575,6 +593,92 @@ class HostedMobile:
                 self.message="Conexão deste computador renovada; tarefas antigas foram descartadas." if account_mode(rec) else "Sessões revogadas; gere outro código."
                 return self.settings()
             raise RemoteError("Operação inválida.")
+
+    def _chat_allowed(self,rec):
+        # Never inherit authorization across account enrollments/generations,
+        # and never offer this mode to the historical unauthenticated relay.
+        return bool(account_mode(rec) and rec.get("enabled") and rec.get("remote_chat_enabled") is True and rec.get("generation")
+                    and rec.get("chat_generation")==rec.get("generation")
+                    and not getattr(self.engine,"closing",False)
+                    and self.access_verified())
+
+    def _cancel_remote_chat(self,rec):
+        for entry in rec.get("remote_chats",{}).values():
+            if isinstance(entry,dict) and entry.get("status")=="running" and entry.get("job_id"):
+                try:self.engine.chat.status(entry["chat_id"],entry["job_id"],cancel=True)
+                except Exception:pass
+                entry.update(status="cancelled",job_id="",error="Conversa remota desativada.")
+
+    def _chat_snapshot(self,rec):
+        if not self._chat_allowed(rec):return []
+        records=rec.get("remote_chats",{});result=[];changed=False
+        for rid,entry in list(records.items())[-30:]:
+            if not isinstance(entry,dict) or not RID.fullmatch(rid):continue
+            if entry.get("status")=="running" and entry.get("job_id"):
+                try:
+                    status=self.engine.chat.status(entry["chat_id"],entry["job_id"])
+                    if status["status"]!="running":
+                        text=(status.get("message") or {}).get("text","")
+                        entry.update(status="completed" if status["status"]=="success" else status["status"],
+                                     result=str(text)[:3000],error=str(status.get("error") or "")[:500],job_id="")
+                        changed=True
+                except Exception:
+                    entry.update(status="interrupted",error="A Central foi reiniciada ou a conversa não está disponível.",job_id="");changed=True
+            elif entry.get("status")=="starting":
+                # Durable receipt reserved before dispatch; never replay after a crash.
+                entry.update(status="interrupted",error="Envio interrompido. Envie novamente se necessário.");changed=True
+            result.append({"request_id":rid,"kind":"chat","status":entry.get("status","failed"),
+                           "progress":"Respondendo na IA local…" if entry.get("status")=="running" else "",
+                           "result":str(entry.get("result",""))[:3000],"error":str(entry.get("error",""))[:500]})
+        if changed:self._write(rec)
+        return result
+
+    def _process_chat(self,rec,rid,text):
+        if not self._chat_allowed(rec):
+            return {"id":rid,"accepted":False,"message":"Autorize Conversa pelo portal na Central local."}
+        records=rec.setdefault("remote_chats",{})
+        if rid in records:return {"id":rid,"accepted":True,"message":"Conversa já registrada."}
+        if any(x.get("status") in {"running","starting"} for x in records.values() if isinstance(x,dict)):
+            self._chat_snapshot(rec)
+            if any(x.get("status") in {"running","starting"} for x in records.values() if isinstance(x,dict)):
+                return {"id":rid,"accepted":False,"message":"Aguarde a resposta atual neste computador."}
+        entry={"status":"starting","generation":rec["generation"],"result":"","error":""}
+        records[rid]=entry;rec["remote_chats"]=dict(list(records.items())[-30:]);self._write(rec)
+        try:
+            cid=rec.get("portal_chat_id")
+            if not cid:
+                cid=self.engine.chat.create("Portal · Conversa remota")
+                rec["portal_chat_id"]=cid;self._write(rec)
+            entry["chat_id"]=cid
+            instant=self.engine.chat.instant(cid,text)
+            if instant.get("handled"):
+                entry.update(status="completed",result=str(instant["message"]["text"])[:3000])
+            else:
+                # Remote chat is intentionally text-only; never dispatch a
+                # mission or send data to online provider accounts.
+                prep=self.engine.chat.prepare(cid,text,"local")
+                if prep.get("local_only") is not True:
+                    raise RemoteError("A IA local não está disponível.")
+                providers=[{k:p.get(k) for k in ("id","url","model","adapter")} for p in prep["providers"]]
+                if not self._chat_allowed(rec):raise RemoteError("Autorização revogada.")
+                jid=self.engine.chat.send({"id":cid,"text":text,"local_only":True,
+                                           "consent_key":prep["consent_key"],"approved_providers":providers})
+                entry.update(status="running",job_id=jid)
+            self._write(rec)
+            return {"id":rid,"accepted":True,"message":"Conversa registrada na Central."}
+        except Exception:
+            entry.update(status="failed",error="A IA local não respondeu. Confira a Central neste computador.")
+            self._write(rec)
+            return {"id":rid,"accepted":True,"message":"Conversa registrada; a IA local não está pronta."}
+
+    @staticmethod
+    def _mixed_jobs(chats,jobs):
+        from itertools import zip_longest
+        # Report active work before terminal receipts, and balance the two
+        # categories so a long chat never starves mission updates.
+        ordered=[x for pair in zip_longest(reversed(chats),reversed(jobs)) for x in pair if x is not None]
+        active={"queued","running","prepared","pending","accepted","starting"}
+        return ([j for j in ordered if j["status"] in active]+[j for j in ordered if j["status"] not in active])[:30]
 
     def _snapshot(self,rec):
         auto=self.engine.autonomy
@@ -592,6 +696,11 @@ class HostedMobile:
                              "progress":j["progress"][:300],"result":j["result"][:3000],
                              "error":j["error"][:500]})
         enabled=not getattr(self.engine,"closing",False)
+        if account_mode(rec):
+            from . import __version__
+            chats=self._chat_snapshot(rec)
+            return {"policy":{"mission":enabled and _submit_allowed(policy,"mission"),"computer":enabled and _submit_allowed(policy,"computer"),"chat":self._chat_allowed(rec)},
+                    "client_version":__version__,"jobs":self._mixed_jobs(chats,jobs)}
         return {"policy":{"mission":enabled and _submit_allowed(policy,"mission"),
                           "computer":enabled and _submit_allowed(policy,"computer")},"jobs":jobs}
 
@@ -601,8 +710,9 @@ class HostedMobile:
         rid=command["id"];kind=command["kind"];obj=command["objective"]
         if not isinstance(rid,str) or not RID.fullmatch(rid) or command["generation"]!=rec["generation"]:
             return None
-        if kind not in ("mission","computer") or not isinstance(obj,str) or not 1<=len(obj.strip())<=12000:
+        if kind not in ("mission","computer","chat") or not isinstance(obj,str) or not 1<=len(obj.strip())<=12000:
             return {"id":rid,"accepted":False,"message":"Tarefa inválida."}
+        if kind=="chat":return self._process_chat(rec,rid,obj.strip())
         if getattr(self.engine,"closing",False) or not _submit_allowed(self.engine.autonomy.status().get("policy",{}),kind):
             return {"id":rid,"accepted":False,"message":"Esta classe de trabalho precisa de autorização na Central local."}
         try:

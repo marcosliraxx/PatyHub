@@ -614,3 +614,7 @@ body:has(#shell[data-companion-mode=focus]) #modal.update-screen .modal-inner,bo
 #shell[data-companion-mode=focus] .chat-composer textarea{height:53px;min-height:53px;max-height:100px;padding:10px 9px;line-height:1.45;resize:none;overflow:auto}
 #shell[data-companion-mode=focus] .chat-compose-shell{padding:6px 8px}
 @media(max-width:620px){#shell[data-companion-mode=focus] .chat-composer textarea{height:48px;min-height:48px}}
+
+/* The transcript remains scrollable by wheel, touch and keyboard without a visible rail. */
+#shell .chat-log{scrollbar-width:none!important;-ms-overflow-style:none}
+#shell .chat-log::-webkit-scrollbar{display:none!important;width:0!important;height:0!important}

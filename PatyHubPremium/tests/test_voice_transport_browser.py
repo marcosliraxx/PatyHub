@@ -30,7 +30,7 @@ except ImportError:
 @unittest.skipUnless(BROWSER and sync_playwright,"Optional Chromium/Playwright fixture")
 class VoiceTransportBrowserTest(unittest.TestCase):
     def test_direct_voice_local_route_and_pilot_guard(self):
-        seen=[];allowed=threading.Event();body_received=threading.Event()
+        seen=[];spoken=[];allowed=threading.Event();body_received=threading.Event()
         class OllamaFixture(BaseHTTPRequestHandler):
             def log_message(self,*args):pass
             def reply(self,obj):
@@ -46,8 +46,14 @@ class VoiceTransportBrowserTest(unittest.TestCase):
                 if self.path!="/api/chat":self.send_error(404);return
                 if d["options"]["num_predict"]==24:reply="OK"
                 else:
-                    seen.append((d,self.headers.get("Authorization")));body_received.set();allowed.wait(12)
-                    reply="Olá! Estou pronta para conversar."
+                    seen.append((d,self.headers.get("Authorization")))
+                    first={"model":d["model"],"message":{"content":"Olá! Estou pronta para conversar. "},"done":False}
+                    last={"model":d["model"],"message":{"content":"Como posso ajudar?"},"done":True}
+                    a=json.dumps(first).encode()+b"\n";b=json.dumps(last).encode()+b"\n"
+                    self.send_response(200);self.send_header("Content-Type","application/x-ndjson")
+                    self.send_header("Content-Length",str(len(a)+len(b)));self.end_headers()
+                    self.wfile.write(a);self.wfile.flush();body_received.set();allowed.wait(12)
+                    self.wfile.write(b);self.wfile.flush();return
                 self.reply({"model":d["model"],"message":{"content":reply},"done":True})
         try:ollama=ThreadingHTTPServer(("127.0.0.1",11434),OllamaFixture)
         except OSError:self.skipTest("Local Ollama port in use")
@@ -61,7 +67,9 @@ class VoiceTransportBrowserTest(unittest.TestCase):
                 with wave.open(wav,"wb") as audio:
                     audio.setnchannels(1);audio.setsampwidth(2);audio.setframerate(24000);audio.writeframes(b"\0\0"*12000)
                 encoded=base64.b64encode(wav.getvalue()).decode("ascii")
-                engine.local_voice.synthesize=lambda data:{"audio":encoded,"local":True,"mime":"audio/wav"}
+                def synthesize(data):
+                    spoken.append(data["text"]);return {"audio":encoded,"local":True,"mime":"audio/wav"}
+                engine.local_voice.synthesize=synthesize
                 server=HubServer(engine,WEB,account_verifier=lambda:True);threading.Thread(target=server.serve_forever,daemon=True).start()
                 try:
                     with sync_playwright() as p:
@@ -101,13 +109,30 @@ class VoiceTransportBrowserTest(unittest.TestCase):
                         page.wait_for_function("()=>document.getElementById('chatInput').value===''",timeout=5000)
                         self.assertGreaterEqual(page.evaluate("micStops"),1)
                         self.assertEqual(page.locator(".chat-compose-actions [data-action=chat-cancel]:visible").count(),0)
+                        # First complete sentence must be spoken before Ollama finishes.
+                        page.wait_for_function("()=>window.speechCalls>0",timeout=8000)
+                        self.assertFalse(allowed.is_set());self.assertEqual(spoken,["Olá! Estou pronta para conversar."])
                         allowed.set()
-                        page.wait_for_function("()=>window.speechCalls>0",timeout=15000)
+                        page.wait_for_function("()=>window.speechCalls===2",timeout=15000)
+                        self.assertEqual(spoken,["Olá! Estou pronta para conversar.","Como posso ajudar?"])
                         self.assertIsNone(seen[0][1]);self.assertEqual(seen[0][0]["messages"][-1]["content"],"Olá, tudo bem?")
                         self.assertTrue(any("/api/chat/prepare" in url and json.loads(body)["brain"]=="local" for url,body in requests if body))
                         self.assertFalse(any("/api/chat/cancel" in url for url,_ in requests))
                         self.assertEqual(errors,[])
-                        mic.click();browser.close()
+                        # For next turn, cancel after first sentence playback started;
+                        # late text must not synthesize, play again, or reopen mic.
+                        allowed.clear();body_received.clear()
+                        page.wait_for_function("()=>window.micCalls===2",timeout=5000)
+                        page.wait_for_function("()=>window.speechCalls===3",timeout=8000)
+                        mic.click()
+                        self.assertEqual(mic.get_attribute("aria-label"),"Conversar por voz")
+                        allowed.set()
+                        page.wait_for_timeout(1700)
+                        self.assertEqual(page.evaluate("speechCalls"),3)
+                        self.assertEqual(page.evaluate("micCalls"),2)
+                        self.assertEqual(spoken,["Olá! Estou pronta para conversar.","Como posso ajudar?","Olá! Estou pronta para conversar."])
+                        self.assertTrue(any("/api/chat/cancel" in url for url,_ in requests))
+                        self.assertEqual(errors,[]);browser.close()
                 finally:
                     allowed.set();server.shutdown();server.server_close();engine.shutdown()
         finally:

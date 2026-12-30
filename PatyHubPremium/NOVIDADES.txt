@@ -1,3 +1,9 @@
+PATYHUB 4.0.12
+- Voz local fala em trechos enquanto a IA ainda gera a resposta, com pausas menores e frases curtas.
+- Conversa pelo portal usa a IA local do computador selecionado, após autorização única em Configurações; não envia históricos privados nem capturas.
+- Portal com mesma nuvem neural e sem barra de rolagem externa, conversa com rolagem discreta no aplicativo.
+- Versão do computador e status reais no portal; visão e voz remotas ainda não transmitidas.
+
 PATYHUB 4.0.11
 - Instalação inicial prepara IA local, transcrição, voz neural e biblioteca de visão com uma única opção.
 - Qwen local preferido em instalações novas; modelos existentes reaproveitados.

@@ -6,4 +6,8 @@ foreach(require __DIR__.'/account-schema.php' as $sql)db()->exec($sql);
 // Existing installs have the original devices table. Only add the independent
 // remote-dispatch pause column; never overwrite connection state.
 if(!db()->query("SHOW COLUMNS FROM ph_devices LIKE 'paused'")->fetch())db()->exec("ALTER TABLE ph_devices ADD COLUMN paused TINYINT NOT NULL DEFAULT 0 AFTER revoked");
+if(!db()->query("SHOW COLUMNS FROM ph_devices LIKE 'allow_chat'")->fetch())db()->exec("ALTER TABLE ph_devices ADD COLUMN allow_chat TINYINT NOT NULL DEFAULT 0 AFTER allow_computer");
+if(!db()->query("SHOW COLUMNS FROM ph_devices LIKE 'client_version'")->fetch())db()->exec("ALTER TABLE ph_devices ADD COLUMN client_version VARCHAR(32) NOT NULL DEFAULT '' AFTER allow_chat");
+$kind=db()->query("SHOW COLUMNS FROM ph_device_jobs LIKE 'kind'")->fetch();
+if($kind && !str_contains($kind['Type'],"'chat'"))db()->exec("ALTER TABLE ph_device_jobs MODIFY kind ENUM('mission','computer','chat') NOT NULL");
 echo "Migração da Central por conta concluída.\n";

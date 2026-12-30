@@ -86,6 +86,9 @@ with sync_playwright() as pw:
         expect(page.locator('input[name="action"][value="device_submit"]')).to_have_count(1)
         expect(page.locator(".connection-dot")).to_have_attribute("aria-label","Computador online")
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), "horizontal overflow"
+        if width > 820:
+            assert page.evaluate("document.documentElement.scrollHeight <= innerHeight"), "outer vertical scroll"
+        assert page.locator("canvas.presence-particles").count()==1
         assert page.locator(".neural-system-note").evaluate("el => el.scrollWidth <= el.clientWidth && getComputedStyle(el).whiteSpace === 'normal'"), "system note overflow"
         assert page.locator("body").evaluate("el => getComputedStyle(el).backgroundColor") == "rgb(7, 19, 28)"
         chatbox = page.locator(".neural-chat").bounding_box()

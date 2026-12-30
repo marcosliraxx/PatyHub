@@ -122,6 +122,14 @@
       if(d.account){card.append(el("p",d.account.name||"Cliente","small"),el("p",d.account.email||"","small muted"));}
       card.append(el("p",d.connected?"Conectado · disponível no portal":d.message||"Verificando conexão…","small muted"));
       target.append(card);
+      if(d.enabled&&d.mode==="account"){
+        const share=el("div",null,"config-status");
+        share.append(el("strong","Conversa pelo portal"),el("p",d.remote_chat?"Autorizada neste computador":"Desativada neste computador","small"),el("p","Apenas conversas iniciadas pelo portal serão sincronizadas. A IA local responde neste computador, sem enviar texto para provedores online. O portal recebe as mensagens e respostas remotas.","small muted"));
+        const grant=el("button",d.remote_chat?"Desativar conversa pelo portal":"Autorizar conversa pelo portal",d.remote_chat?"secondary compact":"primary compact");
+        grant.type="button";grant.disabled=!d.remote_chat&&!d.licensed;
+        grant.onclick=async()=>{if(busy)return;busy=true;grant.disabled=true;try{render(await timedPost("/api/hosted-mobile/settings",{action:"remote_chat",enabled:!d.remote_chat,confirmed:true},30000));}catch(e){addPageError(root,e)}finally{busy=false;grant.disabled=false}};
+        share.append(grant);target.append(share);
+      }
       const group=el("div",null,"buttonset"),refresh=el("button","Conferir conexão","secondary compact");
       refresh.type="button";group.append(refresh);target.append(group);
       refresh.onclick=async()=>{if(busy)return;busy=true;refresh.disabled=true;try{render(await timedPost("/api/hosted-mobile/settings",{action:"refresh"},30000))}catch(e){addPageError(root,e)}finally{busy=false;refresh.disabled=false}};

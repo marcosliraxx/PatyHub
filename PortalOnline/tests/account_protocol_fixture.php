@@ -104,19 +104,19 @@ function q(string $sql,array $p=[]): Result {
     if(str_starts_with($s,'insert into ph_devices')){
         $id=++$d->last;
         $d->devices[$id]=['id'=>$id,'user_id'=>(int)$p[0],'name'=>$p[1],'token_hash'=>$p[2],'generation'=>$p[3],
-            'active'=>0,'revoked'=>0,'paused'=>0,'last_seen'=>0,'allow_mission'=>0,'allow_computer'=>0];
+            'active'=>0,'revoked'=>0,'paused'=>0,'last_seen'=>0,'allow_mission'=>0,'allow_computer'=>0,'allow_chat'=>0,'client_version'=>''];
         return new Result;
     }
     if(str_starts_with($s,'update ph_devices set active=0')){
-        $id=(int)$p[0];$v=['active'=>0,'last_seen'=>0,'allow_mission'=>0,'allow_computer'=>0,'generation'=>''];
+        $id=(int)$p[0];$v=['active'=>0,'last_seen'=>0,'allow_mission'=>0,'allow_computer'=>0,'allow_chat'=>0,'client_version'=>'','generation'=>''];
         if(str_contains($s,'revoked=1'))$v['revoked']=1;
         $d->devices[$id]=array_replace($d->devices[$id],$v);return new Result;
     }
     if(str_starts_with($s,'update ph_devices set generation=?,active=1')){
-        $id=(int)$p[2];$d->devices[$id]=array_replace($d->devices[$id],['generation'=>$p[0],'active'=>1,'last_seen'=>$p[1],'allow_mission'=>0,'allow_computer'=>0]);return new Result;
+        $id=(int)$p[2];$d->devices[$id]=array_replace($d->devices[$id],['generation'=>$p[0],'active'=>1,'last_seen'=>$p[1],'allow_mission'=>0,'allow_computer'=>0,'allow_chat'=>0,'client_version'=>'']);return new Result;
     }
     if(str_starts_with($s,'update ph_devices set last_seen=?')){
-        $id=(int)$p[3];$d->devices[$id]=array_replace($d->devices[$id],['last_seen'=>$p[0],'allow_mission'=>$p[1],'allow_computer'=>$p[2]]);return new Result;
+        $id=(int)$p[5];$d->devices[$id]=array_replace($d->devices[$id],['last_seen'=>$p[0],'allow_mission'=>$p[1],'allow_computer'=>$p[2],'allow_chat'=>$p[3],'client_version'=>$p[4]]);return new Result;
     }
     if(str_starts_with($s,'update ph_devices set name=?')){
         $d->devices[(int)$p[1]]['name']=$p[0];return new Result;
@@ -144,6 +144,9 @@ function q(string $sql,array $p=[]): Result {
     if(str_starts_with($s,'delete from ph_device_jobs where device_id')){
         foreach($d->jobs as $id=>$j)if($j['device_id']==(int)$p[0]&&$j['created']<$p[1])unset($d->jobs[$id]);
         return new Result;
+    }
+    if(str_starts_with($s,"update ph_device_jobs set delivery=rejected,message=permissão local")){
+      if(isset($d->jobs[$p[0]])&&$d->jobs[$p[0]]['device_id']===(int)$p[1])$d->jobs[$p[0]]['delivery']='rejected';return new Result;
     }
     if(str_starts_with($s,'select id,kind,objective from ph_device_jobs where device_id')){
         $r=array_values(array_filter($d->jobs,fn($j)=>$j['device_id']==(int)$p[0]&&$j['generation']===$p[1]&&($j['delivery']==='pending'||($j['delivery']==='sent'&&$j['sent']<$p[2]))));
@@ -239,6 +242,18 @@ device($ta,$ga,'ack',['ack'=>['id'=>$rid,'accepted'=>false]]);
 check($db->jobs[$rid]['delivery']==='accepted','accepted acknowledgement is idempotent');
 device($ta,$ga,'poll',['snapshot'=>['policy'=>['mission'=>true], 'jobs'=>[['request_id'=>$rid,'status'=>'completed','result'=>'A-PRIVATE-FIXTURE']]]]);
 check($db->jobs[$rid]['result']==='A-PRIVATE-FIXTURE','matching generation snapshot recorded');
+$chatid=str_repeat('7',32);$chatpol=['snapshot'=>['policy'=>['chat'=>true,'mission'=>true],'client_version'=>'v4.0.12']];
+rejects(fn()=>submit($a,$ida,$chatid,'chat'),'legacy poll never authorizes chat');
+device($ta,$ga,'poll',$chatpol);
+check($db->devices[$ida]['allow_chat']===1&&$db->devices[$ida]['client_version']==='v4.0.12','local explicit chat and version recorded');
+rejects(fn()=>submit($b,$ida,$chatid,'chat'),'foreign client cannot send chat');
+submit($a,$ida,$chatid,'chat','Olá Paty');
+check(device($ta,$ga,'poll',$chatpol)['command']['kind']==='chat','owned chat delivered to correct device');
+device($ta,$ga,'ack',['ack'=>['id'=>$chatid,'accepted'=>true]]);
+device($ta,$ga,'poll',['snapshot'=>['policy'=>['chat'=>true,'mission'=>true],'jobs'=>[['request_id'=>$chatid,'status'=>'completed','result'=>'Resposta local QA']]]]);
+check($db->jobs[$chatid]['result']==='Resposta local QA','real chat result recorded');
+$chatid2=str_repeat('8',32);submit($a,$ida,$chatid2,'chat');
+check(device($ta,$ga,'poll',$policy)['command']===null&&!$db->devices[$ida]['allow_chat']&&$db->devices[$ida]['client_version']==='','old client or revocation never receives chat');
 $rid3=str_repeat('3',32);submit($a,$ida,$rid3);
 device($ta,$gc,'activate');
 check($db->jobs[$rid3]['delivery']==='cancelled','generation change retires pending tasks');

@@ -134,7 +134,7 @@ def set_local_choice(store, model):
     except StoreError:store.create(LOCAL_SETTINGS_KIND,{"id":LOCAL_SETTINGS_ID,"model":model})
 
 
-def native_chat(model, messages, cancel, deadline, *, test=False, gate=lambda:None):
+def native_chat(model, messages, cancel, deadline, *, test=False, gate=lambda:None, voice=False, on_partial=None):
     """Bounded native Ollama conversation, only on the fixed IPv4 loopback.
     
     No compatibility proxy, token, external fallback, model pull, arbitrary
@@ -169,7 +169,7 @@ def native_chat(model, messages, cancel, deadline, *, test=False, gate=lambda:No
         raise ProviderError("O modelo local selecionado não está mais instalado ou não é compatível.",kind="configuration")
     checked()
     size=len(messages[-1]["content"].encode("utf-8"))
-    tokens=24 if test else (96 if size<=160 else LOCAL_MAX_REPLY)
+    tokens=24 if test else (min(LOCAL_MAX_REPLY,112) if voice else (96 if size<=160 else LOCAL_MAX_REPLY))
     body={"model":model,"messages":messages,"stream":True,"keep_alive":LOCAL_KEEP_ALIVE,
           "options":{"num_ctx":LOCAL_CONTEXT,"num_predict":tokens,"temperature":0.2,"top_p":0.85,"repeat_penalty":1.1}}
     if model==PREFERRED_MODEL:
@@ -177,7 +177,7 @@ def native_chat(model, messages, cancel, deadline, *, test=False, gate=lambda:No
         body["think"]=False
     import socket
     from urllib.error import URLError,HTTPError
-    text=[];received=0;finished=False
+    text=[];received=0;finished=False;characters=0
     try:
         timeout=max(1,min(75,deadline-time.monotonic()))
         with _open("/api/chat",data=body,timeout=timeout) as response:
@@ -200,8 +200,11 @@ def native_chat(model, messages, cancel, deadline, *, test=False, gate=lambda:No
                 if not isinstance(content,str):
                     raise ProviderError("Resposta local inválida.",kind="model_response")
                 # Do not expose reasoning traces as the answer.
+                characters+=len(content)
+                if characters>12000:raise ProviderError("Resposta local excedeu o limite.",kind="model_response")
                 text.append(content)
                 checked(False)
+                if content and callable(on_partial):on_partial(content)
                 if row.get("done") is True:
                     finished=True;break
     except HTTPError as e:
