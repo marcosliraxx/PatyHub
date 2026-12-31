@@ -241,11 +241,12 @@ window.PatyHubWorkspace=(()=>{
  }
  async function refresh(force=false){
   if(!root?.isConnected)return;
+  // GesTIX PageDataLoad: old reads cannot publish either data or failure.
   const index=++seq,stamp=epoch;
   try{
    const data=await request();if(index!==seq||!current(stamp))return;state=data;const error=local(".workbench-error");if(error){error.hidden=true;error.textContent=""}
    refreshMetrics();showList(force);
-  }catch(e){if(current(stamp)){const error=local(".workbench-error");if(error){error.hidden=false;error.textContent=e.message||"Não foi possível carregar registros."}}}
+  }catch(e){if(index===seq&&current(stamp)){const error=local(".workbench-error");if(error){error.hidden=false;error.textContent=e.message||"Não foi possível carregar registros."}}}
  }
  function mount(target,page,context){
   if(!sections[page])return;

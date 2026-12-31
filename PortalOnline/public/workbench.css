@@ -16,7 +16,28 @@
 .computer-power details{min-width:0;max-width:100%}
 .computer-power details[open]{flex-basis:100%}
 .computer-power summary{cursor:pointer;display:inline-flex}
+.computer-power button:disabled{opacity:.48;cursor:not-allowed;pointer-events:none}
 .computer-power form{display:grid;gap:.5rem;padding:.5rem 0;max-width:100%}
 .computer-power form label{display:flex;gap:.5rem;align-items:flex-start}
 .computer-power form input[type=checkbox]{flex:none;width:auto;margin:.2rem 0 0}
 .computer-power form button{justify-self:start;max-width:100%;white-space:normal}
+
+/* Scoped work mirror: native-equivalent statuses, receipt cards and safe actions. */
+.wb-page .wb-mini-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:8px}
+.wb-page .wb-mini-grid>div{display:grid;align-content:start;gap:5px;border:1px solid var(--wb-line);border-radius:8px;background:var(--wb-panel2);padding:12px;min-width:0}
+.wb-mini-grid strong{font-size:18px;font-variant-numeric:tabular-nums}.wb-mini-grid small{font-size:11px}
+.wb-page .wb-warning{display:grid;gap:5px;border:1px solid #987045;background:#4a3926;padding:12px;border-radius:8px;color:#f2d09a}
+.wb-page .wb-warning p{color:#f2d09a}.wb-page .wb-scope-note{font-size:12px}
+.wb-page [data-wb-live=mission-scope]:empty{display:none}
+.wb-page .wb-policy{display:grid;gap:5px;border:1px solid var(--wb-line);background:var(--wb-panel2);border-radius:8px;padding:12px}
+.wb-page .wb-policy p{color:var(--wb-text)}.wb-page .wb-flow-progress{width:100%;accent-color:var(--wb-accent)}
+.wb-page .wb-artifact{display:grid;gap:5px;align-items:start;overflow-wrap:anywhere}
+.wb-page .wb-control .task-action-icon{display:grid;place-items:center;width:34px;height:34px;border:1px solid #36717a;border-radius:7px;background:#0c2933;color:#acdedd;cursor:pointer}
+.wb-page .wb-control .task-action-icon.wb-destructive{color:#ffb7ae;border-color:#8d5a5e}
+.wb-page .wb-control .task-action-icon:disabled{opacity:.48;cursor:not-allowed}
+.wb-queue-list [data-wb-clear]{grid-column:1/-1;justify-self:start}
+.wb-page .wb-listrow>a.wb-button{flex:none}
+@media(max-width:400px){.wb-page .wb-mini-grid>div{padding:9px}.wb-page .wb-control .task-action-icon{min-width:44px;height:44px}.wb-page .wb-listrow>a.wb-button{padding:7px 9px}}
+.wb-page .wb-queue-pause{display:flex;align-items:center;justify-content:flex-end;margin:2px 0;padding:0;min-width:0}
+.wb-page .wb-queue-pause .wb-button:disabled{opacity:.48;cursor:not-allowed}
+.wb-page .wb-queue-pause-response:not([hidden]),.wb-page .wb-pause-receipt{font-size:12px;color:var(--wb-accent)}

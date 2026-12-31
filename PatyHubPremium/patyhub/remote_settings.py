@@ -16,6 +16,25 @@ MAX_PAYLOAD=12_100_000
 SECTIONS={"appearance","instructions","startup","bootstrap","local_model","pilot_rules",
           "provider_options","provider_test","resource_download","queue_pause","memory_save","memory_delete","agent_save","agent_delete"}
 ACTIVE={"queued","checking","applying","running"}
+RESOURCE_PHASES={"checking","creating","resolving","downloading","installing","model","testing","verifying","starting","running","done"}
+RESOURCE_SCOPES={"arquivo atual","arquivos da voz","camada do modelo","instalador"}
+RESOURCE_STATES={"running","pending","success","failed","cancelled"}
+
+def resource_download_available(r):
+    return r.get("can_install") is True and r.get("state") not in {"ready","needs_attention","verification_failed"}
+
+def resource_progress(out):
+    # A measured percentage is only for the actual download scope, never a
+    # fabricated total for the complete preparation. No arbitrary messages,
+    # paths, resource handles or subprocess data are exported.
+    scope=out.get("progress_scope");progress=out.get("progress")
+    if not isinstance(scope,str) or scope not in RESOURCE_SCOPES or type(progress) not in (int,float) or not 0<=progress<=100:
+        return {"progress":None,"scope":None,"downloaded_bytes":None,"total_bytes":None}
+    downloaded,total=out.get("downloaded_bytes"),out.get("total_bytes")
+    if type(downloaded) is not int or type(total) is not int or not 0<=downloaded<=total<=10**13 or total==0:
+        downloaded=total=None
+    return {"progress":progress,"scope":scope,"downloaded_bytes":downloaded,"total_bytes":total}
+
 
 def raw_json(v):
     return json.dumps(v,ensure_ascii=False,separators=(",",":"),sort_keys=True,allow_nan=False).encode("utf-8")
@@ -75,8 +94,13 @@ class RemoteSettings:
         rec["remote_settings_enabled"]=False
         self.reset()
         for entry in rec.get("remote_settings_jobs",{}).values():
-            if isinstance(entry,dict) and entry.get("status") in ACTIVE:
+            if not isinstance(entry,dict):continue
+            if entry.get("status") in ACTIVE:
                 entry.update(status="cancelled",error="Configuração remota desativada.",progress="")
+            if entry.get("job_kind")=="resource":
+                # Revocation drops the display binding, not the underlying
+                # local preparation. Re-enabling settings cannot resurrect it.
+                entry.pop("resource_id",None);entry.pop("local_job",None)
 
     def _inventory(self):
         now=time.monotonic()
@@ -92,10 +116,30 @@ class RemoteSettings:
             z=e.resources.status()
             for r in z.get("resources",[]):
                 if isinstance(r,dict):
-                    resources.append({"id":safe(r.get("id"),80),"title":safe(r.get("title"),160),"state":safe(r.get("state"),50),"approx_mb":r.get("approx_mb") if type(r.get("approx_mb")) in (int,float) else 0,"can_install":r.get("can_install") is True})
+                    resources.append({"id":safe(r.get("id"),80),"title":safe(r.get("title"),160),"state":safe(r.get("state"),50),"approx_mb":r.get("approx_mb") if type(r.get("approx_mb")) in (int,float) else 0,"can_install":resource_download_available(r),
+                                      "installed":r.get("installed") if type(r.get("installed")) is bool else None,
+                                      "can_repair":r.get("state")=="verification_failed" and r.get("can_repair") is True})
         except Exception:pass
         self.inventory=(models,resources,selected);self.inventory_at=now
         return self.inventory
+
+    def _resource_activity(self,rec):
+        # Only work originated through this exact granted portal/device
+        # generation. A local job, direct Ollama job or abandoned handle is
+        # never substituted for the portal's resource job.
+        if not self.allowed(rec):return None
+        for rid,j in reversed(list(rec.get("remote_settings_jobs",{}).items())):
+            if not isinstance(j,dict) or j.get("generation")!=rec.get("generation") or j.get("job_kind")!="resource":continue
+            resource=j.get("resource_id");handle=j.get("local_job")
+            if not isinstance(rid,str) or not ID.fullmatch(rid) or not isinstance(handle,str) or not ID.fullmatch(handle) or not isinstance(resource,str) or not resource:return None
+            try:out=self.engine.resources.job_status(handle)
+            except Exception:return None
+            if not isinstance(out,dict) or out.get("id")!=handle or out.get("resource_id")!=resource or not isinstance(out.get("status"),str) or out["status"] not in RESOURCE_STATES:return None
+            expected={"running":"running","pending":"running","success":"completed","failed":"failed","cancelled":"cancelled"}[out["status"]]
+            if j.get("status") not in {"running",expected}:return None
+            phase=out.get("phase")
+            return {"request_id":rid,"id":resource,"status":out["status"],"phase":phase if isinstance(phase,str) and phase in RESOURCE_PHASES else "running",**resource_progress(out)}
+        return None
 
     def capture(self):
         from . import appearance_settings as appearance
@@ -125,7 +169,7 @@ class RemoteSettings:
         values={"appearance":prefs,"startup":{"enabled":w.get("start_at_login") is True,"available":w.get("startup_available") is True,"status":safe(w.get("startup_message"),300)},
                 "local":{"auto_prepare":auto_enabled(s.directory),"model":local_choice(s) or selected_model,"models":models},
                 "pilot":{"enabled":pilot.get("enabled") is True,"block_apps":rules.get("block_apps") is True,"block_browser":rules.get("block_browser") is True,"excluded_roots":rules.get("excluded_roots",[])},
-                "providers":providers,"resources":resources,"memory":memory,"agents":agents,
+                "providers":providers,"resources":resources,"resource_activity":self._resource_activity(rec),"memory":memory,"agents":agents,
                 "queue":{"enabled":queue.get("enabled") is True,"paused":queue.get("paused") is True,"allow_computer":queue.get("allow_computer") is True},
                 "security":{"enabled":security},"update":{"enabled":self.relay.remote_updates.granted(rec)}}
         # CAS covers editable values only; hardware/resource progress and
@@ -133,7 +177,7 @@ class RemoteSettings:
         immutable={**values,"startup":{"enabled":values["startup"]["enabled"]},
                    "local":{"auto_prepare":values["local"]["auto_prepare"],"model":values["local"]["model"]},
                    "providers":[{k:v for k,v in p.items() if k!="connection_status"} for p in providers]}
-        immutable.pop("resources",None)
+        immutable.pop("resources",None);immutable.pop("resource_activity",None)
         return values,sha(raw_json(immutable))
 
     def instructions(self):
@@ -235,6 +279,7 @@ class RemoteSettings:
         # hash. Reading a new revision after the check would overwrite a
         # concurrent desktop edit with an older portal form.
         appearance_revision=appearance.get(s)["revision"] if section=="appearance" else None
+        if section=="resource_download":self.inventory_at=0 # fresh authoritative resource availability
         current,current_rev=self.capture()
         if current_rev!=revision:raise StoreError("A configuração do computador mudou. Recarregue o portal antes de salvar.")
         self._gate(rid,gen)
@@ -281,7 +326,7 @@ class RemoteSettings:
             return ("provider_test",job)
         elif section=="resource_download":
             exact(d,{"id"});resource=string(d["id"],80,False)
-            if not any(r["id"]==resource and r["can_install"] for r in current["resources"]):raise StoreError("Recurso indisponível neste computador.")
+            if not any(r["id"]==resource and resource_download_available(r) for r in current["resources"]):raise StoreError("Recurso indisponível neste computador.")
             job=e.resources.start({"id":resource,"approve":True,"approve_install":True})
             return ("resource",job["job_id"])
         elif section=="queue_pause":
@@ -314,7 +359,7 @@ class RemoteSettings:
             sec,revision,payload=self.fetch(rid,gen)
             if not self._mutate(rid,gen,status="applying",progress="Aplicando configuração na Central…"):return
             job=self.apply(rid,gen,sec,revision,payload)
-            if job:self._mutate(rid,gen,status="running",job_kind=job[0],local_job=job[1],provider_id=payload.get("id") if sec=="provider_test" else None,progress="Executando na Central…")
+            if job:self._mutate(rid,gen,status="running",job_kind=job[0],local_job=job[1],provider_id=payload.get("id") if sec=="provider_test" else None,resource_id=payload.get("id") if sec=="resource_download" else None,progress="Executando na Central…")
             else:self._mutate(rid,gen,status="completed",progress="",result="Configuração aplicada.")
         except (StoreError,ChatError,ValueError) as exc:
             self._mutate(rid,gen,status="failed",progress="",error=str(exc)[:500])
@@ -349,6 +394,7 @@ class RemoteSettings:
                     if kind=="ollama":out=self.engine.ollama.job_status(j["local_job"])
                     elif kind=="resource":out=self.engine.resources.job_status(j["local_job"])
                     else:out=self.engine.provider_test_status(j["local_job"])
+                    if kind=="resource" and (out.get("id")!=j["local_job"] or j.get("resource_id") and out.get("resource_id")!=j["resource_id"]):raise StoreError("Preparação não encontrada.")
                     state=out.get("status")
                     if state=="success":
                         if kind=="provider_test":
@@ -364,12 +410,25 @@ class RemoteSettings:
                             j.update(status="completed",progress="",result="Conexão testada com sucesso e registrada.")
                         else:j.update(status="completed",progress="",result="Configuração concluída.")
                         self.inventory_at=0
-                    elif state=="running":
-                        msg=safe(out.get("message"),240) or "Executando…"
-                        j["progress"]=msg+(f" ({out['progress']}%)" if type(out.get("progress")) is int else "")
-                    else:j.update(status="failed",progress="",error="Operação não concluída. Verifique a Central.")
+                    elif state in {"running","pending"}:
+                        if kind=="resource":
+                            # Resource jobs may expose local diagnostics to the
+                            # native UI; only typed phases and measurements
+                            # are sent via the portal.
+                            labels={"checking":"Verificando","creating":"Preparando ambiente","resolving":"Consultando dependências","downloading":"Baixando","installing":"Instalando","model":"Baixando modelo","testing":"Testando","verifying":"Testando","starting":"Iniciando","running":"Preparando"}
+                            receipt=resource_progress(out)
+                            j["progress"]=labels.get(out.get("phase"),"Preparando")+(" · "+receipt["scope"]+" · "+str(receipt["progress"])+"%" if receipt["progress"] is not None else "")
+                        else:
+                            msg=safe(out.get("message"),240) or "Executando…"
+                            j["progress"]=msg+(f" ({out['progress']}%)" if type(out.get("progress")) is int else "")
+                    elif state=="cancelled" and kind=="resource":j.update(status="cancelled",progress="",result="Preparação cancelada na Central.");self.inventory_at=0
+                    else:
+                        j.update(status="failed",progress="",error="Operação não concluída. Verifique a Central.")
+                        if kind=="resource":self.inventory_at=0
                     changed=True
-                except Exception:j.update(status="interrupted",progress="",error="A operação foi interrompida.");changed=True
+                except Exception:
+                    j.update(status="interrupted",progress="",error="A operação foi interrompida.");changed=True
+                    if j.get("job_kind")=="resource":self.inventory_at=0
             rows.append({"request_id":rid,"kind":"settings","status":j.get("status","failed"),"progress":safe(j.get("progress"),300),"result":safe(j.get("result"),300),"error":safe(j.get("error"),500)})
         if changed:self.relay._write(rec)
         return rows

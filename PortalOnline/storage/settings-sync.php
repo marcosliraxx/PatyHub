@@ -20,6 +20,54 @@ function settings_pilot(array $v):array{return ['enabled'=>settings_bool($v['ena
 function settings_provider(array $v):array{return ['id'=>settings_id($v['id']??null),'model'=>settings_str($v['model']??null,800),'model_mode'=>settings_choice($v['model_mode']??null,['auto','manual']),'model_policy'=>settings_choice($v['model_policy']??null,['free_first','free_only','value']),'max_tokens'=>settings_int($v['max_tokens']??null,1,65536),'timeout'=>settings_int($v['timeout']??null,5,90)];}
 function settings_memory(array $v,bool $save=false):array{$out=['text'=>settings_str($v['text']??null,16000),'enabled'=>settings_bool($v['enabled']??null),'pinned'=>settings_bool($v['pinned']??null)];if(preg_match_all('/./us',$out['text'])>($save?500:4000)||$save&&trim($out['text'])==='')throw new DomainException('Memória extensa demais.');if(!$save||isset($v['id']))$out['id']=settings_id($v['id']??null);return $out;}
 function settings_agent(array $v,bool $save=false):array{$out=['name'=>settings_str($v['name']??null,400),'role'=>settings_str($v['role']??null,40000),'provider_id'=>($v['provider_id']??null)===null?null:settings_id($v['provider_id']),'enabled'=>settings_bool($v['enabled']??null)];if(preg_match_all('/./us',$out['role'])>10000||preg_match_all('/./us',$out['name'])>100||$save&&(trim($out['name'])===''||trim($out['role'])===''))throw new DomainException('Especialidade extensa demais.');if(!$save||isset($v['id']))$out['id']=settings_id($v['id']??null);return $out;}
+// Resource inventory metadata only; no hardware diagnostics, installed
+// paths, local job handles, download URLs or arbitrary log data.
+function settings_resource_rows(mixed $v):array {
+ $rows=[];foreach(settings_list($v,100) as $r){
+  $mb=$r['approx_mb']??0;if((!is_int($mb)&&!is_float($mb))||$mb<0||$mb>1000000)throw new DomainException('Recurso inválido.');
+  $state=settings_str($r['state']??'',200);
+  $rows[]=['id'=>settings_id($r['id']??null),'title'=>settings_str($r['title']??'',640),'state'=>$state,'approx_mb'=>$mb,
+    'can_install'=>settings_bool($r['can_install']??false)&&!in_array($state,['ready','needs_attention','verification_failed'],true),
+    'installed'=>isset($r['installed'])?settings_bool($r['installed']):null,
+    'can_repair'=>$state==='verification_failed'&&settings_bool($r['can_repair']??false)];
+ }return $rows;
+}
+function settings_resource_activity(mixed $r):?array{
+ if(!is_array($r)||!acc_id($r['request_id']??null))return null;
+ try{$id=settings_id($r['id']??null);$status=settings_choice($r['status']??null,['running','pending','success','failed','cancelled']);$phase=settings_choice($r['phase']??null,['checking','creating','resolving','downloading','installing','model','testing','verifying','starting','running','done']);}
+ catch(DomainException){return null;}
+ $pct=$r['progress']??null;$scope=$r['scope']??null;
+ if(!in_array($scope,['arquivo atual','arquivos da voz','camada do modelo','instalador'],true)||(!is_int($pct)&&!is_float($pct))||$pct<0||$pct>100){$pct=$scope=null;}
+ $downloaded=$r['downloaded_bytes']??null;$total=$r['total_bytes']??null;
+ if($pct===null||!is_int($downloaded)||!is_int($total)||$downloaded<0||$total<=0||$downloaded>$total||$total>10000000000000){$downloaded=$total=null;}
+ return ['request_id'=>$r['request_id'],'id'=>$id,'status'=>$status,'phase'=>$phase,'progress'=>$pct,'scope'=>$scope,'downloaded_bytes'=>$downloaded,'total_bytes'=>$total];
+}
+// A receipt is displayable only if it matches an actual resource_download
+// requested through this authorized account, device and current generation.
+// The native handle is never stored in the web cache.
+function settings_resource_receipt(array $u,array $d,?array $activity):?array{
+ if(!$activity||!entitlement($u)||empty($d['allow_settings'])||!empty($d['revoked'])||!acc_id($d['generation']??null))return null;
+ $row=q("SELECT p.payload FROM ph_device_jobs j JOIN ph_device_settings_payloads p ON p.job_id=j.id JOIN ph_devices d ON d.id=j.device_id AND d.generation=j.generation WHERE d.user_id=? AND d.id=? AND d.generation=? AND d.revoked=0 AND d.allow_settings=1 AND j.id=? AND j.kind='settings' AND p.section='resource_download' AND j.delivery='accepted'",[(int)$u['id'],(int)$d['id'],$d['generation'],$activity['request_id']])->fetch();
+ if(!$row)return null;
+ $payload=json_decode($row['payload'],true);
+ if(!is_array($payload)||($payload['id']??null)!==$activity['id'])return null;
+ unset($activity['request_id']);return $activity;
+}
+function settings_resource_display(array $u,array $d,array $values,int $updated):array{
+ if(!entitlement($u)||empty($d['allow_settings'])||!empty($d['revoked'])||!acc_id($d['generation']??null))return ['available'=>false,'fresh'=>false,'resources'=>[],'activity'=>null];
+ $online=acc_online($d)&&empty($d['paused']);
+ $fresh=$online&&$updated>0&&$updated<=time()&&time()-$updated<65;
+ return ['available'=>true,'fresh'=>$fresh,'resources'=>settings_resource_rows($values['resources']??[]),'activity'=>settings_resource_receipt($u,$d,settings_resource_activity($values['resource_activity']??null))];
+}
+function settings_resource_read(array $u,array $d):array{
+ $empty=['available'=>false,'fresh'=>false,'resources'=>[],'activity'=>null];
+ if(!entitlement($u)||empty($d['allow_settings'])||!empty($d['revoked'])||!acc_id($d['generation']??null))return $empty;
+ // Project resource fields only; do not copy private instruction text,
+ // memory, or unrelated settings into the polling query (up to 8 MB).
+ $row=q("SELECT JSON_EXTRACT(s.values_json,'$.resources') AS resources_json,JSON_EXTRACT(s.values_json,'$.resource_activity') AS activity_json,s.updated FROM ph_device_settings s JOIN ph_devices d ON d.id=s.device_id AND d.generation=s.generation WHERE d.user_id=? AND d.id=? AND s.generation=? AND d.revoked=0 AND d.allow_settings=1",[(int)$u['id'],(int)$d['id'],$d['generation']])->fetch();
+ if(!$row)return $empty;
+ return settings_resource_display($u,$d,['resources'=>json_decode($row['resources_json']??'[]',true,32,JSON_THROW_ON_ERROR),'resource_activity'=>json_decode($row['activity_json']??'null',true,32,JSON_THROW_ON_ERROR)],(int)$row['updated']);
+}
 // Rebuild a safe allowlisted cache. Never trust nested arbitrary keys, URLs,
 // credentials, provider secrets, machine paths outside explicit pilot rules.
 function settings_values(mixed $v):array{
@@ -29,7 +77,8 @@ function settings_values(mixed $v):array{
   $l=$v['local']??[];$o['local']=['auto_prepare'=>settings_bool($l['auto_prepare']??null),'model'=>settings_str($l['model']??'',800),'models'=>array_map(fn($x)=>settings_str($x,800),settings_list($l['models']??[],100))];
   $o['pilot']=settings_pilot($v['pilot']??[]);
   $o['providers']=[];foreach(settings_list($v['providers']??[],100) as $p){$o['providers'][]=settings_provider($p)+['name'=>settings_str($p['name']??'',480),'adapter'=>settings_str($p['adapter']??'',160),'has_secret'=>settings_bool($p['has_secret']??false),'connection_status'=>settings_str($p['connection_status']??'',120)];}
-  $o['resources']=[];foreach(settings_list($v['resources']??[],100) as $r){$mb=$r['approx_mb']??0;if((!is_int($mb)&&!is_float($mb))||$mb<0||$mb>1000000)throw new DomainException('Recurso inválido.');$o['resources'][]=['id'=>settings_id($r['id']??null),'title'=>settings_str($r['title']??'',640),'state'=>settings_str($r['state']??'',200),'approx_mb'=>$mb,'can_install'=>settings_bool($r['can_install']??false)];}
+  $o['resources']=settings_resource_rows($v['resources']??[]);
+  $o['resource_activity']=settings_resource_activity($v['resource_activity']??null);
   $q=$v['queue']??[];$o['queue']=['enabled'=>settings_bool($q['enabled']??null),'paused'=>settings_bool($q['paused']??null),'allow_computer'=>settings_bool($q['allow_computer']??null)];
   foreach(['security','update'] as $k)$o[$k]=['enabled'=>settings_bool($v[$k]['enabled']??null)];
   $o['memory']=array_map(fn($x)=>settings_memory($x),settings_list($v['memory']??[],500));$o['agents']=array_map(fn($x)=>settings_agent($x),settings_list($v['agents']??[],200));return $o;
@@ -72,7 +121,7 @@ function settings_payload(string $section,mixed $raw,array $v):array{
  case 'pilot_rules':settings_fields($raw,['enabled','block_apps','block_browser','excluded_roots']);$p=settings_pilot($raw);if($p['enabled']&&!$v['pilot']['enabled'])throw new DomainException('Nova autorização do piloto apenas no computador.');return $p;
  case 'provider_options':settings_fields($raw,['id','model','model_mode','model_policy','max_tokens','timeout']);$p=settings_provider($raw);if(!settings_lookup($v['providers'],$p['id']))throw new DomainException('Provedor indisponível neste computador.');return $p;
  case 'provider_test':settings_fields($raw,['id','confirmed']);$id=settings_id($raw['id']);if($raw['confirmed']!==true||!settings_lookup($v['providers'],$id))throw new DomainException('Confirme o teste do provedor existente.');return ['id'=>$id,'confirmed'=>true];
- case 'resource_download':settings_fields($raw,['id','confirmed']);$id=settings_id($raw['id']);$r=settings_lookup($v['resources'],$id);if(!$r||!$r['can_install']||$raw['confirmed']!==true)throw new DomainException('Confirme a instalação do recurso disponível.');return ['id'=>$id];
+ case 'resource_download':settings_fields($raw,['id','confirmed']);$id=settings_id($raw['id']);$r=settings_lookup($v['resources'],$id);if(!$r||!$r['can_install']||in_array($r['state'],['ready','needs_attention','verification_failed'],true)||$raw['confirmed']!==true)throw new DomainException('Confirme a instalação do recurso disponível.');return ['id'=>$id];
  case 'queue_pause':settings_fields($raw,['paused']);if(!$v['queue']['enabled'])throw new DomainException('Fila indisponível.');return ['paused'=>settings_bool($raw['paused'])];
  case 'memory_save':settings_fields($raw,array_merge(['text','enabled','pinned'],isset($raw['id'])?['id']:[]));$p=settings_memory($raw,true);if(isset($p['id'])&&!settings_lookup($v['memory'],$p['id']))throw new DomainException('Memória indisponível.');return $p;
  case 'memory_delete':settings_fields($raw,['id','confirmed']);$id=settings_id($raw['id']);if($raw['confirmed']!==true||!settings_lookup($v['memory'],$id))throw new DomainException('Confirme a remoção da memória.');return ['id'=>$id,'confirmed'=>true];
@@ -112,6 +161,7 @@ function settings_expected(array $u,array $d,string $section,string $expected):a
 }
 function settings_queue_locked(array $u,array $d,string $rid,string $section,string $expected,array $raw):void{
  if(!acc_id($rid))throw new DomainException('Pedido inválido.');$cache=settings_expected($u,$d,$section,$expected);$v=json_decode($cache['values_json'],true,32,JSON_THROW_ON_ERROR);$payload=settings_json(settings_payload($section,$raw,$v));if(strlen($payload)>SETTINGS_PAYLOAD_MAX)throw new DomainException('Configuração extensa demais.');$id=(int)$d['id'];$g=$d['generation'];
+ if($section==='resource_download'&&((int)$cache['updated']>time()||time()-(int)$cache['updated']>=65))throw new DomainException('Aguarde o estado atualizado dos recursos.');
  $existing=q('SELECT j.id,j.kind,j.generation,p.section,p.expected_revision,p.payload FROM ph_device_jobs j LEFT JOIN ph_device_settings_payloads p ON p.job_id=j.id WHERE j.id=? AND j.device_id=?',[$rid,$id])->fetch();
  if($existing){if($existing['kind']!=='settings'||$existing['generation']!==$g||$existing['section']!==$section||$existing['expected_revision']!==$expected||$existing['payload']!==$payload)throw new DomainException('Identificador reutilizado.');return;}
  q("UPDATE ph_device_jobs SET delivery='expired',message='Sem confirmação; confira a Central.' WHERE device_id=? AND delivery IN ('pending','sent') AND created<?",[$id,time()-90]);

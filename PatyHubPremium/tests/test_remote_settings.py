@@ -126,6 +126,62 @@ class RemoteSettingsTests(unittest.TestCase):
   with patch.object(m,"capture",side_effect=capture_then_desktop_edit):
    with self.assertRaises(StoreError):m.apply(self.rid,self.gen,"appearance",revision,dict(values["appearance"],theme="rose"))
   self.assertEqual(appearance_settings.get(self.e.store)["values"]["theme"],"blue")
+ def test_resource_metadata_progress_and_exact_portal_origin(self):
+  self.opt();m=self.r.remote_settings
+  self.e.resources.status.return_value={"resources":[{"id":"kokoro","title":"Voz neural","state":"not_prepared","approx_mb":200,"can_install":True,"installed":False,"can_repair":False,"path":"PRIVATE_PATH"},{"id":"vision","title":"Visão local","state":"verification_failed","approx_mb":10,"can_install":True,"installed":False,"can_repair":True}]}
+  values,revision=m.capture()
+  self.assertEqual(values["resources"][0]["installed"],False)
+  self.assertEqual(values["resources"][1]["can_repair"],True)
+  self.assertFalse(values["resources"][1]["can_install"])
+  self.assertIsNone(values["resource_activity"])
+  self.assertNotIn("PRIVATE_PATH",json.dumps(values))
+  handle="4"*32
+  self.e.resources.start=Mock(return_value={"job_id":handle})
+  self.e.resources.job_status=Mock(return_value={"id":handle,"resource_id":"kokoro","status":"running","phase":"downloading","progress":41,"progress_scope":"arquivo atual","downloaded_bytes":41,"total_bytes":100,"message":"PRIVATE_PROCESS_PATH"})
+  # No portal receipt yet: even an active local resource cannot be mirrored.
+  self.assertIsNone(m.capture()[0]["resource_activity"])
+  self.receipt("resource_download",revision,{"id":"kokoro"})
+  self.assertEqual(self.run_command()["status"],"running")
+  self.e.resources.start.assert_called_once_with({"id":"kokoro","approve":True,"approve_install":True})
+  view,new_rev=m.capture()
+  self.assertEqual(revision,new_rev) # progress never invalidates unrelated edits
+  self.assertEqual(view["resource_activity"],{"request_id":self.rid,"id":"kokoro","status":"running","phase":"downloading","progress":41,"scope":"arquivo atual","downloaded_bytes":41,"total_bytes":100})
+  self.assertNotIn(handle,json.dumps(view));self.assertNotIn("PRIVATE_PROCESS_PATH",json.dumps(view))
+  snap=m.snapshot(self.r._record())
+  self.assertIn("41%",snap[0]["progress"]);self.assertNotIn("PRIVATE_PROCESS_PATH",snap[0]["progress"])
+  self.e.resources.job_status.return_value=dict(self.e.resources.job_status.return_value,progress=55,downloaded_bytes=55)
+  self.assertEqual(m.capture()[0]["resource_activity"]["progress"],55)
+  self.e.resources.job_status.return_value=dict(self.e.resources.job_status.return_value,id="5"*32)
+  self.assertIsNone(m.capture()[0]["resource_activity"])
+  self.e.resources.job_status.return_value=dict(self.e.resources.job_status.return_value,id=handle,resource_id="vision")
+  self.assertIsNone(m.capture()[0]["resource_activity"])
+  self.e.resources.job_status.return_value=dict(self.e.resources.job_status.return_value,resource_id="kokoro",progress_scope=None)
+  self.assertIsNone(m.capture()[0]["resource_activity"]["progress"])
+  rec=self.r._record();rec["generation"]="6"*32;self.r._write(rec)
+  self.assertIsNone(m.capture()[0]["resource_activity"])
+ def test_resource_receipt_terminal_and_redelivery(self):
+  self.opt();m=self.r.remote_settings
+  self.e.resources.status.return_value={"resources":[{"id":"kokoro","title":"Voz neural","state":"not_prepared","approx_mb":200,"can_install":True}]}
+  _,rev=m.capture();handle="7"*32
+  self.e.resources.start=Mock(return_value={"job_id":handle})
+  self.e.resources.job_status=Mock(return_value={"id":handle,"resource_id":"kokoro","status":"running","phase":"model","progress":10})
+  self.receipt("resource_download",rev,{"id":"kokoro"})
+  self.run_command()
+  rec=self.r._record();self.assertTrue(self.r._process(rec,self.command())["accepted"])
+  m.advance(rec);self.assertEqual(self.e.resources.start.call_count,1)
+  self.e.resources.job_status.return_value.update(status="cancelled",phase="done",progress=None)
+  row=m.snapshot(self.r._record())[0];self.assertEqual(row["status"],"cancelled")
+  self.r.configure({"action":"remote_settings","enabled":False})
+  self.assertIsNone(m.capture()[0]["resource_activity"])
+  self.assertNotIn("config_sync",self.r._snapshot(self.r._record()))
+  self.opt();self.assertIsNone(m.capture()[0]["resource_activity"])
+ def test_resource_prepare_refuses_unavailable_native_state(self):
+  self.opt();m=self.r.remote_settings
+  for state in ["ready","needs_attention","verification_failed"]:
+   self.e.resources.status.return_value={"resources":[{"id":"kokoro","title":"Voz neural","state":state,"approx_mb":1,"can_install":True}]}
+   m.inventory_at=0;self.assertFalse(m.capture()[0]["resources"][0]["can_install"])
+  self.e.resources.start=Mock();self.receipt("resource_download",m.capture()[1],{"id":"kokoro"})
+  self.assertEqual(self.run_command()["status"],"failed");self.e.resources.start.assert_not_called()
  def test_revoke_preserves_local_and_stops_remote(self):
   self.opt();rec=self.r._record();self.r._process(rec,self.command())
   self.r.configure({"action":"remote_settings","enabled":False})

@@ -66,6 +66,7 @@ with sync_playwright() as pw:
         page.get_by_role("link",name="Modelos").click()
         expect(page.get_by_text("Relatório semanal")).to_be_visible()
         screenshot("modelos")
+        page.once("dialog",lambda dialog: dialog.accept())
         page.get_by_role("button",name="Iniciar",exact=True).click()
         assert posts[-1]["source"]==["template"] and posts[-1]["operation"]==["launch"] and posts[-1]["template_revision"]==["7"*32]
         override[0]="work-offline";page.goto(root+"&panel=overview")

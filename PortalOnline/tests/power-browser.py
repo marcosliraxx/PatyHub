@@ -6,7 +6,7 @@ from playwright.sync_api import expect, sync_playwright
 HERE=Path(__file__).resolve().parent
 php=os.getenv("PHP_BIN","php")
 pages={c:subprocess.check_output([php,"-n",str(HERE/"device-selection-fixture.php"),c,"page"],text=True)
-       for c in ("power-ready","power-busy","power-off","power-receipt")}
+       for c in ("power-ready","power-busy","power-off","power-receipt","power-pending","power-paused","power-stale","power-offline","power-old","power-accepted","power-other-job")}
 with sync_playwright() as pw:
     browser=pw.chromium.launch(headless=True,executable_path=os.getenv("CHROMIUM_BIN"),args=["--no-sandbox"])
     for w,h in ((1440,900),(390,844),(320,740)):
@@ -34,10 +34,11 @@ with sync_playwright() as pw:
         assert posts[0]["operation"]==posts[0]["confirm_power"]==["shutdown"]
         assert posts[0]["device"]==["101"] and posts[0]["generation"]==["b"*32] and posts[0]["revision"]==["c"*32] and posts[0]["csrf"]==["qa-token"]
         expect(page.locator("[data-computer-power]")).to_contain_text("efeito não verificado")
-        for c,label in [("power-busy","tarefas ou atualizações pendentes"),("power-off","Autorize Energia e sessão")]:
+        for c,label in [("power-busy","tarefas ou atualizações pendentes"),("power-off","Autorize Energia e sessão"),("power-pending","solicitação de energia em andamento"),("power-paused","Acesso remoto pausado"),("power-stale","Autorize Energia e sessão"),("power-offline","Computador sem comunicação"),("power-old","Autorize Energia e sessão"),("power-accepted","solicitação de energia em andamento"),("power-other-job","tarefas ou atualizações pendentes")]:
             state[0]=c;page.goto(url)
             expect(page.locator("[data-computer-power]")).to_contain_text(label)
             expect(page.locator("[data-computer-power] form")).to_have_count(0)
+            expect(page.locator("[data-computer-power] button[data-power-disabled][disabled]")).to_have_count(3)
         page.close()
         print(f"PASS {w}x{h}: exact-target confirmation, receipt, busy, revoke, width")
     browser.close()

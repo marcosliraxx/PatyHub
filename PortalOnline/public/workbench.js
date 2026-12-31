@@ -1,6 +1,7 @@
 "use strict";
 (() => {
- const active=new Set(["planejando","executando","sintetizando","aplicando","cancelando","dispatching","running","paused","cancelling"]);
+ const activeMission=new Set(["planejando","executando","sintetizando","aplicando","cancelando"]);
+ const activeQueue=new Set(["dispatching","running","paused","cancelling"]);
  const terminal=new Set(["success","failed","cancelled","blocked","review","interrupted"]);
  const filters=["[data-wb-search]","[data-wb-filter]","[data-wb-kind]"];
  let retainedDraft=null;
@@ -13,20 +14,51 @@
   for(const row of rows){
    const s=row.dataset.state;
    row.hidden=!((!q||(row.dataset.title||"").toLocaleLowerCase("pt-BR").includes(q))&&(!k||k===row.dataset.kind)&&
-    (!f||(f==="active"?active.has(s):f==="terminal"?terminal.has(s):f==="review"?["review","failed","blocked","interrupted"].includes(s):f===s)));
+    (!f||(f==="active"?(page.dataset.workbench==="tasks"?activeMission:activeQueue).has(s):f==="terminal"?terminal.has(s):f==="review"?["review","failed","blocked","interrupted"].includes(s):f===s)));
    if(!row.hidden)visible++;
   }
   for(const empty of page.querySelectorAll("[data-wb-filter-empty]"))empty.hidden=rows.length===0||visible!==0;
   const count=page.querySelector("[data-wb-count]");if(count)count.textContent=String(visible);
+  for(const clear of page.querySelectorAll("[data-wb-clear]"))clear.hidden=!(q||f||k);
  }
  document.addEventListener("input",e=>{const page=e.target.closest("[data-workbench]");if(page&&e.target.matches(filters.join(",")))filter(page);});
  document.addEventListener("change",e=>{const page=e.target.closest("[data-workbench]");if(page&&e.target.matches(filters.join(",")))filter(page);});
+ document.addEventListener("click",e=>{
+  const clear=e.target.closest("[data-wb-clear]");if(!clear)return;
+  const page=clear.closest("[data-workbench]");if(!page)return;
+  for(const selector of filters){const input=page.querySelector(selector);if(input)input.value="";}
+  filter(page);page.querySelector(filters[0])?.focus({preventScroll:true});
+ });
  document.addEventListener("click",e=>{const button=e.target.closest("[data-wb-new]");if(!button)return;const pane=button.closest("[data-workbench]")?.querySelector("[data-wb-new-pane]");if(!pane)return;pane.hidden=!pane.hidden;button.setAttribute("aria-expanded",String(!pane.hidden));if(!pane.hidden)pane.querySelector("input[name=title],textarea")?.focus();});
+ async function requestQueuePause(page,form){
+  if(page.dataset.queuePauseSending==="1"||page.dataset.submitting==="1")return;
+  const button=form.querySelector("button[type=submit]");
+  const response=form.closest(".wb-policy")?.querySelector(".wb-queue-pause-response");
+  if(!button||button.disabled||!response)return;
+  page.dataset.queuePauseSending="1";page.dataset.queuePauseEpoch=String(Number(page.dataset.queuePauseEpoch||0)+1);button.disabled=true;
+  const show=text=>{response.hidden=false;response.textContent=text;};
+  try{
+   const revision=field(form,"expected_revision")?.value,requestId=field(form,"request_id")?.value,csrf=field(form,"csrf")?.value,paused=field(form,"paused")?.value;
+   if(!/^[a-f0-9]{64}$/.test(revision||"")||!/^[a-f0-9]{32}$/.test(requestId||"")||!csrf||!["0","1"].includes(paused))throw new Error("Configuração indisponível. Atualize para confirmar o estado.");
+   show("Enviando configuração…");
+   const result=await fetch(form.action,{method:"POST",credentials:"same-origin",cache:"no-store",redirect:"error",headers:{"Content-Type":"application/json","X-CSRF-Token":csrf},body:JSON.stringify({action:"device_settings",request_id:requestId,section:"queue_pause",expected_revision:revision,payload:{paused:paused==="1"}})});
+   const value=await result.json();
+   if(!result.ok||!value.ok||value.request_id!==requestId)throw new Error(typeof value.error==="string"?value.error:"Não foi possível confirmar o envio.");
+   show("Solicitação registrada. Aguarde a confirmação da Central.");
+  }catch(error){show(error.message||"Não foi possível confirmar o envio. Aguarde a sincronização.");}
+  finally{delete page.dataset.queuePauseSending;}
+  // No optimistic pause state or automatic retry. The regular fresh snapshot
+  // replaces the disabled button, showing the actual Settings receipt.
+ }
  document.addEventListener("submit",e=>{
   const page=e.target.closest?.("[data-workbench]");if(!page)return;
+  if(e.target.matches("[data-settings-queue-pause]")){e.preventDefault();void requestQueuePause(page,e.target);return;}
   const when=e.target.querySelector("[data-wb-when]"),target=field(e.target,"not_before");
   if(when&&target){if(when.value){const date=new Date(when.value);if(!Number.isFinite(+date)){e.preventDefault();return;}target.value=date.toISOString().replace(/\.\d{3}Z$/,"Z");}else target.value="";}
-  if(e.submitter?.matches("[data-confirm-stop]")&&!window.confirm("Pedir a parada desta tarefa? Efeitos já realizados não serão desfeitos.")){e.preventDefault();return;}
+  const confirm=e.submitter?.matches("[data-confirm-stop]")?"Pedir a parada desta tarefa? Efeitos já realizados não serão desfeitos.":
+    e.submitter?.matches("[data-confirm-flow-stop]")?"Parar este fluxo? As etapas restantes serão canceladas; os efeitos anteriores permanecem.":
+    e.submitter?.matches("[data-confirm-launch]")?"Iniciar o modelo da Central agora? O modelo usará as etapas autorizadas localmente, em ordem. As instruções das etapas não são compartilhadas no portal.":null;
+  if(confirm&&!window.confirm(confirm)){e.preventDefault();return;}
   if(!e.defaultPrevented)page.dataset.submitting="1";
  });
  function binding(form,page){
@@ -94,13 +126,14 @@
   if(!page.querySelector(".wb-network-error")){const note=document.createElement("p");note.className="wb-notice wb-network-error";note.setAttribute("role","status");note.textContent="Conexão indisponível. Controles bloqueados até nova sincronização.";page.prepend(note);}
  }
  async function refresh(){
-  const page=document.querySelector("[data-workbench]");if(!page||document.hidden||page.dataset.polling==="1"||page.dataset.submitting==="1")return;
-  page.dataset.polling="1";
+  const page=document.querySelector("[data-workbench]");if(!page||document.hidden||page.dataset.polling==="1"||page.dataset.submitting==="1"||page.dataset.queuePauseSending==="1")return;
+  page.dataset.polling="1";const pauseEpoch=page.dataset.queuePauseEpoch||"0";
   try{
    const r=await fetch(location.pathname+location.search,{credentials:"same-origin",cache:"no-store",redirect:"error"});
-   if(!page.isConnected||page.dataset.submitting==="1")return;
+   if(!page.isConnected||page.dataset.submitting==="1"||page.dataset.queuePauseSending==="1"||(page.dataset.queuePauseEpoch||"0")!==pauseEpoch)return;
    const oldForm=page.querySelector(".wb-compose form");currentDraft(page,oldForm);
    const next=new DOMParser().parseFromString(await r.text(),"text/html").querySelector("[data-workbench]");
+   if(!page.isConnected||page.dataset.submitting==="1"||page.dataset.queuePauseSending==="1"||(page.dataset.queuePauseEpoch||"0")!==pauseEpoch)return;
    if(!r.ok||!next||next.dataset.workDevice!==page.dataset.workDevice||next.dataset.workbench!==page.dataset.workbench){
     page.replaceChildren(Object.assign(document.createElement("p"),{textContent:"Acesso indisponível. Atualize a página."}));showRetained(page);return;
    }
@@ -109,6 +142,8 @@
    const sameVisibility=page.dataset.workShared===next.dataset.workShared&&page.dataset.workCurrent===next.dataset.workCurrent&&page.dataset.workControl===next.dataset.workControl;
    const focus=document.activeElement,focusFilter=filters.find(selector=>focus?.matches(selector)&&page.contains(focus));
    const focusForm=oldForm?.contains(focus)&&focus.matches("textarea,input,select");
+   const focusControl=focus?.closest(".wb-control")&&page.contains(focus)?focus.closest(".wb-control"):null;
+   const controlBinding=form=>JSON.stringify(["device","source","target","operation","revision","template_revision"].map(name=>field(form,name)?.value||""));
    carryFilters(page,next);carryDetails(page,next);carryPower(page,next);
    if(sameVisibility&&((focusFilter&&((!oldForm&&!newForm)||sameScope))||(focusForm&&sameScope))){
     // Update candidate mode choices and network-disabled submit state without
@@ -125,6 +160,10 @@
    const cursor=focusFilter&&focus.matches("input")?[focus.selectionStart,focus.selectionEnd]:null;
    page.replaceWith(next);filter(next);
    if(focusFilter){const replacement=next.querySelector(focusFilter);replacement?.focus({preventScroll:true});if(cursor&&cursor[0]!==null)try{replacement.setSelectionRange(...cursor);}catch{}}
+   else if(focusControl){
+    const replacement=[...next.querySelectorAll(".wb-control")].find(form=>controlBinding(form)===controlBinding(focusControl))?.querySelector("button:not(:disabled)");
+    replacement?.focus({preventScroll:true});
+   }
   }catch{if(page.isConnected)showNetworkError(page);}
   finally{delete page.dataset.polling;}
  }

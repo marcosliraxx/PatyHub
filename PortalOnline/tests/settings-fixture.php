@@ -16,6 +16,8 @@ function q(string $s,array $p=[]):object{global $cache,$jobs,$payloads,$uploads,
  if(str_starts_with($s,'UPDATE ph_device_settings SET instruction_received=?')){$k=$p[2].':'.$p[3];$cache[$k]=array_replace($cache[$k],['instruction_received'=>$p[0],'instruction_text'=>$p[1]]);return result();}
  if(str_starts_with($s,'UPDATE ph_device_settings SET instruction_received=0')){$k=$p[1].':'.$p[2];$cache[$k]['instruction_received']=0;$cache[$k]['instruction_text']=$p[0];return result();}
  if(str_starts_with($s,'SELECT s.revision,s.updated,s.instruction_revision')){$d=$devices[$p[1]]??null;$r=$d&&$d['user_id']===$p[0]&&!empty($d['allow_settings'])?($cache[$p[1].':'.$d['generation']]??false):false;return result($r?array_intersect_key($r,array_flip(['revision','updated','instruction_revision','instruction_total','instruction_received'])):false);}
+ if(str_starts_with($s,'SELECT JSON_EXTRACT(s.values_json')){$d=$devices[$p[1]]??null;$r=$d&&$d['user_id']===$p[0]&&$d['generation']===$p[2]&&!$d['revoked']&&!empty($d['allow_settings'])?($cache[$p[1].':'.$d['generation']]??false):false;if(!$r)return result(false);$v=json_decode($r['values_json'],true);return result(['resources_json'=>json_encode($v['resources']??[]),'activity_json'=>json_encode($v['resource_activity']??null),'updated'=>$r['updated']]);}
+ if(str_starts_with($s,'SELECT p.payload FROM ph_device_jobs')){$d=$devices[$p[1]]??null;$j=$jobs[$p[3]]??null;$v=$payloads[$p[3]]??null;return result($d&&$j&&$v&&$d['user_id']===$p[0]&&$d['generation']===$p[2]&&!$d['revoked']&&!empty($d['allow_settings'])&&$j['device_id']===$p[1]&&$j['generation']===$p[2]&&$j['kind']==='settings'&&$j['delivery']==='accepted'&&$v['section']==='resource_download'?['payload'=>$v['payload']]:false);}
  if(str_starts_with($s,'SELECT s.* FROM ph_device_settings')){$d=$devices[$p[1]]??null;return result($d&&$d['user_id']===$p[0]&&!empty($d['allow_settings'])?($cache[$p[1].':'.$d['generation']]??false):false);}
  if(str_starts_with($s,'SELECT j.id,j.kind,j.generation,p.section')){$j=$jobs[$p[0]]??null;return result($j&&$j['device_id']===$p[1]?$j+($payloads[$p[0]]??[]):false);}
  if(str_starts_with($s,'UPDATE ph_device_jobs SET delivery='))return result();
@@ -55,3 +57,38 @@ $got='';for($off=0;;){$p=settings_fetch($d,['request_id'=>$upload,'offset'=>$off
 check(hash('sha256',$got)===$p['sha256']&&json_decode($got,true)['text']===$full,'authenticated fetch exact UTF8 chunks and full SHA');
 $sameSecond=str_repeat('f',32);$jobs[$sameSecond]=array_replace($jobs[$upload],['id'=>$sameSecond,'delivery'=>'accepted','job_status'=>'completed']);rejects(fn()=>settings_queue_locked($u,$d,str_repeat('8',32),'appearance',$rev,$v['appearance']),'same-second terminal row cannot hide active configuration');unset($jobs[$sameSecond]);
 settings_clear(11);check(!isset($cache['11:'.$g],$jobs[$upload],$payloads[$upload])&&isset($cache['22:'.$g2]),'opt-out purge only owned device cache/payload');
+
+// Scoped resource status: legacy clients, explicit prepare only, measured
+// receipts, no job handle/raw diagnostics, stale and unauthorized devices.
+$legacy=settings_resource_rows($v['resources'])[0];
+check($legacy['installed']===null&&$legacy['can_repair']===false,'older inventory keeps unknown installation metadata');
+$rid=str_repeat('7',32);$resource=['id'=>'voice','title'=>'Voz local','state'=>'available','approx_mb'=>100,'can_install'=>true,'installed'=>false,'path'=>'SECRET_PATH'];
+$activity=['request_id'=>$rid,'id'=>'voice','status'=>'running','phase'=>'downloading','progress'=>48,'scope'=>'arquivo atual','downloaded_bytes'=>48,'total_bytes'=>100,'local_job'=>'LOCAL_JOB_PRIVATE','message'=>'PRIVATE_LOG'];
+$resValues=array_replace($v,['resources'=>[$resource],'resource_activity'=>$activity]);
+settings_sync(11,$g,['revision'=>$rev,'values'=>$resValues]);$view=settings_resource_read($u,$d);
+check($view['activity']===null&&$view['resources'][0]['installed']===false,'unmatched receipt suppressed, installed metadata mirrored');
+check(!str_contains($cache['11:'.$g]['values_json'],'SECRET_PATH')&&!str_contains($cache['11:'.$g]['values_json'],'LOCAL_JOB_PRIVATE')&&!str_contains($cache['11:'.$g]['values_json'],'PRIVATE_LOG'),'resource cache excludes paths, local handles and logs');
+rejects(fn()=>settings_queue_locked($u,$d,$rid,'resource_download',$rev,['id'=>'voice','confirmed'=>false]),'resource installation requires explicit confirmation');
+settings_queue_locked($u,$d,$rid,'resource_download',$rev,['id'=>'voice','confirmed'=>true]);settings_queue_locked($u,$d,$rid,'resource_download',$rev,['id'=>'voice','confirmed'=>true]);
+check(count($jobs)===1,'duplicate prepare request does not create a second job');
+check(settings_resource_read($u,$d)['activity']===null,'pending request not treated as confirmed progress');
+$jobs[$rid]['delivery']='accepted';$jobs[$rid]['job_status']='running';
+$view=settings_resource_read($u,$d);
+check($view['fresh']&&$view['activity']['progress']===48&&!isset($view['activity']['request_id']),'exact portal receipt exposes measured scope but no request or local handle');
+check(settings_resource_read($u2,$d)['available']===false,'other account cannot poll resource inventory');
+settings_sync(22,$g2,['revision'=>$rev,'values'=>$resValues]);
+check(settings_resource_read($u2,$d2)['activity']===null,'receipt cannot cross device or generation');
+check(settings_resource_read($u,array_replace($d,['generation'=>$g2]))['available']===false,'stale generation cannot poll newer cache');
+check(!settings_resource_read($u,array_replace($d,['active'=>0]))['fresh'],'offline resource inventory explicitly stale');
+check(!settings_resource_read($u,array_replace($d,['paused'=>1]))['fresh'],'paused resource inventory explicitly stale');
+check(!settings_resource_read($u,array_replace($d,['allow_settings'=>0]))['available'],'default-disabled grant reveals no resource data');
+$cache['11:'.$g]['updated']=time()-70;
+check(!settings_resource_read($u,$d)['fresh'],'old inventory explicitly stale even after heartbeat');
+rejects(fn()=>settings_queue_locked($u,$d,str_repeat('6',32),'resource_download',$rev,['id'=>'voice','confirmed'=>true]),'stale inventory cannot queue a new preparation');
+$bad=$activity;$bad['scope']='PRIVATE_PATH';$bad['progress']=200;
+check(settings_resource_activity($bad)['progress']===null,'invalid or unmeasured progress is indeterminate');
+$bad=$activity;$bad['id']='vision';check(settings_resource_receipt($u,$d,settings_resource_activity($bad))===null,'receipt cannot be reassigned to another resource');
+$bad=$resource;$bad['state']='ready';check(!settings_resource_rows([$bad])[0]['can_install'],'ready resource has no download action');
+$bad['state']='verification_failed';$bad['can_repair']=true;
+check(settings_resource_rows([$bad])[0]['can_repair']&&!settings_resource_rows([$bad])[0]['can_install'],'repair indication does not grant preparation');
+rejects(fn()=>settings_payload('resource_cancel',['id'=>'voice','confirmed'=>true],$resValues),'no remote cancellation loophole');

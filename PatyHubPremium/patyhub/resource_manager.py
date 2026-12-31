@@ -148,18 +148,10 @@ def _python_tag():return f'{sys.version_info.major}.{sys.version_info.minor}-{pl
 
 
 def hardware(directory):
-    total=available=None
-    try:
-        if os.name=='nt':
-            import ctypes
-            class Memory(ctypes.Structure):
-                _fields_=[('length',ctypes.c_ulong),('load',ctypes.c_ulong)]+[(n,ctypes.c_ulonglong) for n in ('total','available','page_total','page_avail','virt_total','virt_avail','ext')]
-            m=Memory();m.length=ctypes.sizeof(m)
-            if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(m)):total,available=int(m.total),int(m.available)
-        elif hasattr(os,'sysconf'):
-            total=int(os.sysconf('SC_PHYS_PAGES')*os.sysconf('SC_PAGE_SIZE'))
-            available=int(os.sysconf('SC_AVPHYS_PAGES')*os.sysconf('SC_PAGE_SIZE'))
-    except (OSError,ValueError,AttributeError):pass
+    from .system_health import memory
+    report=memory()
+    total=report["total"] if report else None
+    available=report["available"] if report else None
     try:free=shutil.disk_usage(Path(directory)).free
     except OSError:free=None
     return {'cpu':platform.processor() or platform.machine(),'architecture':platform.machine(),'cpu_count':os.cpu_count(),

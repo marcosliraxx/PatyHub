@@ -1,7 +1,7 @@
 /* Durable local work queue. All controls use the existing loopback API token. */
 (() => {
   "use strict";
-  let screen, content, jobsPane, notice, timer, busy=false, host=null, generation=0, polling=false, objectiveInput;
+  let screen, content, jobsPane, notice, timer, busy=false, host=null, generation=0, queueRead=0, workflowRead=0, polling=false, objectiveInput;
   let pendingRequest=null, pendingWorkflow=null, queuePane, templatePane, templateList, templateEditor, runList, filters, metrics, activeTab="queue", latestJobs=[], deletingTemplate=null, cancellingRun=null, lastJobsKey="", lastMetricsKey="", lastWorkflowsKey="";
   const terminal=new Set(["success","failed","cancelled","blocked","review","interrupted"]);
   const label={queued:"Na fila",dispatching:"Preparando",running:"Em execução",paused:"Pausada",
@@ -128,8 +128,11 @@
   }
   async function refresh(){
     if(!mounted())return;
-    const epoch=generation;const data=await call("/api/autonomy"),p=data.policy||{},jobs=data.jobs||[],counts=data.counts||{};
-    if(!mounted()||generation!==epoch)return;
+    // Adapted from GesTIX PageDataLoad: a later read invalidates older results/errors.
+    const epoch=generation,index=++queueRead;let data;
+    try{data=await call("/api/autonomy");}catch(e){if(mounted()&&generation===epoch&&index===queueRead)throw e;return;}
+    if(!mounted()||generation!==epoch||index!==queueRead)return;
+    const p=data.policy||{},jobs=data.jobs||[],counts=data.counts||{};
     latestJobs=jobs;
     const total=(...states)=>states.reduce((n,state)=>n+(counts[state]??jobs.filter(j=>j.status===state).length),0);
     const stats=[
@@ -198,8 +201,9 @@
   }
   async function getWorkflows(){
     if(!mounted())return;
-    const epoch=generation;const d=await call("/api/autonomy/workflows");
-    if(!mounted()||generation!==epoch)return;
+    const epoch=generation,index=++workflowRead;let d;
+    try{d=await call("/api/autonomy/workflows");}catch(e){if(mounted()&&generation===epoch&&index===workflowRead)throw e;return;}
+    if(!mounted()||generation!==epoch||index!==workflowRead)return;
     const key=JSON.stringify([d,deletingTemplate,cancellingRun]);
     if(key===lastWorkflowsKey)return;
     lastWorkflowsKey=key;
@@ -234,11 +238,11 @@
   }
   async function poll(initial=false){
     if(polling||busy||!mounted()||document.hidden)return;
-    polling=true;
+    polling=true;const epoch=generation;
     try{
       await refresh();
-      if(activeTab==="templates"&&!templateEditor.children.length)await getWorkflows();
-    }catch(e){report(e.message||"Falha na comunicação com a Central.",true);}
+      if(mounted()&&generation===epoch&&activeTab==="templates"&&!templateEditor.children.length)await getWorkflows();
+    }catch(e){if(mounted()&&generation===epoch)report(e.message||"Falha na comunicação com a Central.",true);}
     finally{polling=false;}
   }
   function mount(target){

@@ -6,11 +6,11 @@ here=Path(__file__).resolve().parents[1];php=os.getenv('PHP_BIN','php');ua='Mozi
 with tempfile.TemporaryDirectory(prefix='paty-native-mobile-') as td:
  root=Path(td);(root/'public').mkdir();(root/'storage').mkdir();shutil.copytree(here/'public/mobile',root/'public/mobile');shutil.copy(here/'public/index.php',root/'public/index.php')
  for n in ['portal.css','admin-layout.css','customer-layout.css','sidebar.css','device-settings.css','device-settings.js','pwa.js','update-receipt.js','update-receipt.css','profile-photo.js','profile-photo.css','account-plan.css','workbench.css','workbench.js']:shutil.copy(here/'public'/n,root/'public'/n)
- for n in ['mobile-shell.php','mobile-panel-view.php','device-update-view.php','settings-view.php','profile-photo-view.php','customer-helpers.php','workbench-view.php']:shutil.copy(here/'storage'/n,root/'storage'/n)
+ for n in ['mobile-shell.php','mobile-panel-view.php','device-update-view.php','settings-view.php','settings-permissions-view.php','power-view.php','power-control.php','profile-photo-view.php','customer-helpers.php','workbench-view.php']:shutil.copy(here/'storage'/n,root/'storage'/n)
  shutil.copy(here.parent/'PatyHubPremium/web/brand-default.png',root/'public/brand.png');(root/'state.json').write_text(json.dumps({'posts':[]}))
  # Actual settings view render fixture with mobile nav; endpoint itself covered separately.
  view=(here/'tests/settings-render-fixture.php').read_text().replace("require __DIR__.'/../storage/settings-view.php';", "require __DIR__.'/../storage/mobile-shell.php';$settingsContext=in_array($_GET['group']??null,['trabalho','conhecimento','controle'],true)?$_GET['group']:'settings';require __DIR__.'/../storage/settings-view.php';")
- (root/'public/device-settings.php').write_text(view)
+ (root/'public/device-settings.php').write_text(view);shutil.copy(here/'tests/settings-render-values.php',root/'public/settings-render-values.php')
  (root/'storage/portal.php').write_text('''<?php
 function portal_headers(){header('Cache-Control: no-store');}
 function portal_session(){$_SESSION=['csrf'=>'qa-token'];if(isset($_COOKIE['desktop']))$_SESSION['presentation']='desktop';}
