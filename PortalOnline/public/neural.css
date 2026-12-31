@@ -212,12 +212,12 @@ body.client-neural:has(.drawer-open){overflow:hidden}
 .neural-brand{visibility:visible;justify-content:flex-start}
 .neural-brand img{width:30px;height:30px}
 .neural-device-picker,.neural-update-panel{position:relative;min-width:0}
-.neural-picker,.neural-profile{position:relative}
-.neural-picker>summary,.neural-profile>summary,.device-update-compact summary{list-style:none;cursor:pointer}
-.neural-picker>summary::-webkit-details-marker,.neural-profile>summary::-webkit-details-marker,.device-update-compact summary::-webkit-details-marker{display:none}
+.neural-picker,.neural-profile,.neural-settings-menu{position:relative}
+.neural-picker>summary,.neural-profile>summary,.neural-settings-menu>summary,.device-update-compact summary{list-style:none;cursor:pointer}
+.neural-picker>summary::-webkit-details-marker,.neural-profile>summary::-webkit-details-marker,.neural-settings-menu>summary::-webkit-details-marker,.device-update-compact summary::-webkit-details-marker{display:none}
 .device-identity{--device-hue:180;display:grid;place-items:center;width:31px;height:31px;border-radius:8px;flex:none;color:hsl(var(--device-hue) 85% 71%);background:hsl(var(--device-hue) 65% 23% / .84)}
 .device-identity svg{width:19px;height:19px}
-.neural-picker-popover,.update-popover,.neural-profile-menu{position:absolute;z-index:24;border:1px solid #39717a;background:#102b36;box-shadow:0 14px 35px #0008;border-radius:11px;padding:9px;min-width:0;color:#d8f5f0}
+.neural-picker-popover,.update-popover,.neural-profile-menu,.neural-settings-popover{position:absolute;z-index:24;border:1px solid #39717a;background:#102b36;box-shadow:0 14px 35px #0008;border-radius:11px;padding:9px;min-width:0;color:#d8f5f0}
 .neural-picker-popover{top:calc(100% + 8px);left:0;width:min(300px,calc(100vw - 28px));max-height:65vh;overflow:auto}.neural-sidebar-computer{display:flex;align-items:center;gap:7px;padding:5px 4px;width:100%;min-width:0;text-align:left;color:#d8f5f0;border:1px solid #315b65;border-radius:8px;background:#102b36;margin-bottom:7px}.neural-sidebar-computer>span:nth-child(2){flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px;font-weight:650}.neural-sidebar-computer>svg{width:15px;height:15px;flex:none}.neural-picker[open] .neural-sidebar-computer>svg:last-child{transform:rotate(90deg)}
 .neural-picker-popover h2{font-size:13px;margin:5px 6px 10px;color:#b6dfd8}
 .neural-picker-popover form{width:100%;max-width:none;margin:0}
@@ -252,10 +252,10 @@ body.client-neural:has(.drawer-open){overflow:hidden}
 .neural-profile summary small{font-size:11px;color:#9cc3c2;margin-top:3px}
 .neural-profile summary>svg{width:15px;transform:rotate(-90deg);flex:none}
 .neural-profile .sidebar-avatar{width:34px;height:34px;flex:none;border-radius:50%;overflow:hidden}
-.neural-profile-menu{left:0;bottom:calc(100% + 6px);width:min(245px,calc(100vw - 30px));max-height:65vh;overflow:auto}
-.neural-profile-menu a,.neural-profile-menu form button{display:flex;align-items:center;gap:9px;padding:10px 9px;text-align:left;font-size:13px;border-radius:7px;color:#d6f2eb;background:transparent;border:0;width:100%}
-.neural-profile-menu a:hover,.neural-profile-menu form button:hover{background:#173c45}
-.neural-profile-menu svg{width:17px;height:17px}
+.neural-settings-popover{right:0;top:calc(100% + 8px);width:208px;max-width:calc(100vw - 24px)}.neural-settings-menu>summary.active,.neural-settings-menu[open]>summary{background:#20564d;color:#cafff0;border-color:#70cabb}.neural-profile-menu{left:0;bottom:calc(100% + 6px);width:min(245px,calc(100vw - 30px));max-height:65vh;overflow:auto}
+.neural-profile-menu a,.neural-profile-menu form button,.neural-settings-popover a{display:flex;align-items:center;gap:9px;padding:10px 9px;text-align:left;font-size:13px;border-radius:7px;color:#d6f2eb;background:transparent;border:0;width:100%}
+.neural-profile-menu a:hover,.neural-profile-menu form button:hover,.neural-settings-popover a:hover,.neural-settings-popover a[aria-current=page]{background:#173c45}
+.neural-profile-menu svg,.neural-settings-popover svg{width:17px;height:17px}
 .neural-profile-menu form{max-width:none;margin:0}
 .neural-activity{grid-area:activity;justify-self:center;display:flex;flex-wrap:wrap;justify-content:center;gap:6px;width:100%;min-width:0}
 .neural-control{font-size:11px}

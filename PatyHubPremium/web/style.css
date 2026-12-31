@@ -547,7 +547,6 @@ body:has(#shell[data-companion-mode=focus]) #modal :is(.secondary,.iconbutton){b
 #shell[data-companion-mode=focus] .paty-overlay{z-index:50;width:min(520px,100%);min-width:0}
 #patyOverlayBody{padding:18px 20px;overflow:auto;min-height:0;flex:1;scrollbar-width:thin;scrollbar-color:#42797e #0b2531}
 #shell.aux-open #content{filter:brightness(.6)}
-#shell .account-menu #assistantSettings{display:flex!important;width:100%;justify-content:flex-start}
 #shell[data-companion-mode=focus] .footer{display:grid;grid-template-columns:minmax(42px,auto) minmax(0,1fr) minmax(48px,auto);align-items:center;gap:12px;height:30px;padding:4px 12px}
 #shell[data-companion-mode=focus] .footer .neural-clock{display:block!important;margin:0;justify-self:end;font:600 11px Consolas,monospace;letter-spacing:.08em;color:#a9d9d4}
 #shell[data-companion-mode=focus] #patyResourceProgress{justify-self:stretch;min-width:0}
@@ -837,3 +836,12 @@ body:has(#shell[data-companion-mode=focus]) #modal.update-screen .modal-inner,bo
 .mission-action .icon{width:19px;height:19px}
 .mission-action:is([data-action=mission-start],[data-action=mission-resume]){background:var(--accentbg);color:var(--accent2);border-color:var(--accent)}
 .mission-action[data-action=mission-cancel]{color:var(--danger)}
+
+/* The gear opens a single menu of secondary areas, not duplicate sidebar links. */
+.header-navigation{position:relative;flex:none;display:flex;align-items:center}
+.header-navigation-menu{position:absolute;top:calc(100% + 8px);right:0;z-index:45;min-width:190px;max-width:calc(100vw - 24px);padding:5px;background:#0d2935;border:1px solid #315b65;border-radius:10px;box-shadow:0 8px 24px #0005;color:#d9f0ec}
+.header-navigation-menu[hidden]{display:none!important}
+.header-navigation-menu>button{width:100%;display:flex;align-items:center;gap:10px;text-align:left;white-space:nowrap;padding:9px 12px;border:1px solid transparent;border-radius:7px;background:transparent;color:#d9f0ec;font-size:13px}
+.header-navigation-menu>button>.icon{width:18px;height:18px;color:#8bdcd0}
+.header-navigation-menu>button:is(:hover,:focus-visible,[aria-current=page]){background:#17403f;border-color:#366f6d;color:#f1fff9}
+.header-navigation-menu>button:focus-visible{outline:2px solid #8de2d4;outline-offset:-2px}

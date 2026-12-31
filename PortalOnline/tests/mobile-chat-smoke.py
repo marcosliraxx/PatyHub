@@ -58,6 +58,8 @@ function q($sql,$p){$s=state();$u=user();$rows=[];
    expect(page.locator('.bubble.outgoing')).to_have_count(15);expect(page.locator('.bubble.incoming')).to_have_count(15)
    expect(page.locator('.header-copy')).to_contain_text('Meu PC QA');assert page.evaluate('document.documentElement.scrollWidth<=innerWidth && document.documentElement.scrollHeight<=innerHeight')
    assert page.locator('#chat-form').bounding_box()['y']+page.locator('#chat-form').bounding_box()['height']<=844
+   gear=page.locator(".mobile-settings-menu>summary");gear.click();expect(page.locator(".mobile-settings-popover")).to_be_visible();expect(page.locator(".mobile-settings-popover a")).to_have_text(["Configurações","Trabalho","Conhecimento","Controle"]);expect(page.locator(".mobile-settings-popover").get_by_role("link",name="Controle")).to_have_attribute("href","/device-settings.php?device=11&from=mobile&group=controle");page.keyboard.press("Escape");expect(page.locator(".mobile-settings-popover")).to_be_hidden();gear.click();page.locator(".header-copy").click();expect(page.locator(".mobile-settings-popover")).to_be_hidden()
+
    # iPhone keyboard can pan the visual viewport independently of the layout.
    # Exercise both events with a nonzero offset while retaining the real page.
    page.locator('#message').focus()

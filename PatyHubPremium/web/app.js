@@ -32,7 +32,7 @@ const icons={
   sparkle:'<path d="m12 2 2.7 7.3L22 12l-7.3 2.7L12 22l-2.7-7.3L2 12l7.3-2.7L12 2Z"/>'
 };
 function ico(name){return '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">'+(icons[name]||icons.info)+'</svg>'}
-const VERSION = document.querySelector("meta[name=paty-version]")?.content||"4.0.28";
+const VERSION = document.querySelector("meta[name=paty-version]")?.content||"4.0.29";
 const TOKEN = $('meta[name="paty-token"]').content;
 let data={providers:[],catalogue:[],agents:[],missions:[],settings:{},platform:{},chats:[],assistant_profile:{}}, mission=null, page=window.PatyHubWorkspace.initial||"chat", missionId=null, missionTab="runs";
 const chatFollow=new Set(),deletedChats=new Set();
@@ -125,8 +125,7 @@ function renderNav(){
     }).join("")+'</div></section>'
   }).join("");
   if(focus){
-    markup=navGroups.filter(g=>["work","knowledge","security"].includes(g[0])).map(([id,title,icon,items])=>button(title,icon,"nav","focus-nav-button"+(area?.[0]===id?" selected":""),'data-page="'+items[0][0]+'"'+(area?.[0]===id?' aria-current="page"':""))).join("");
-    markup='<div class="focus-nav-links">'+button("Nova","plus","chat-new","focus-nav-button",'aria-label="Nova conversa" title="Nova conversa"')+button("Painel","dashboard","nav","focus-nav-button"+(page==="overview"?" selected":""),'data-page="overview"')+button("Paty","chat","nav","focus-nav-button"+(page==="chat"?" selected":""),'data-page="chat"')+button("Tarefas","missions","nav","focus-nav-button"+(page==="missions"||page==="detail"?" selected":""),'data-page="missions"')+button("Fila","activity","nav","focus-nav-button"+(page==="autonomy"?" selected":""),'data-page="autonomy"')+'</div>'+markup+chatHistory(true);
+    markup='<div class="focus-nav-links">'+button("Nova","plus","chat-new","focus-nav-button",'aria-label="Nova conversa" title="Nova conversa"')+button("Painel","dashboard","nav","focus-nav-button"+(page==="overview"?" selected":""),'data-page="overview"')+button("Paty","chat","nav","focus-nav-button"+(page==="chat"?" selected":""),'data-page="chat"')+button("Tarefas","missions","nav","focus-nav-button"+(page==="missions"||page==="detail"?" selected":""),'data-page="missions"')+button("Fila","activity","nav","focus-nav-button"+(page==="autonomy"?" selected":""),'data-page="autonomy"')+'</div>'+chatHistory(true);
   }
   const nav=$("#navigation");
   if(nav.dataset.markup!==markup){
@@ -140,6 +139,10 @@ function renderNav(){
     if(searchFocused){const input=$("#chatHistorySearch");input?.focus({preventScroll:true});try{input?.setSelectionRange(...selection)}catch(_){}}
   }
   $("#breadcrumb").textContent=page==="detail"?"Tarefas":settingsTargetPage()?"Configurações":centralArea()?.[1]||(page==="chat"?"Paty":pages[page])||"Central";
+  const activeArea=settingsTargetPage()?"config":area?.[0];
+  for(const item of document.querySelectorAll("#headerNavigationMenu [data-area]")){
+    if(item.dataset.area===activeArea)item.setAttribute("aria-current","page");else item.removeAttribute("aria-current");
+  }
 
 }
 function stat(icon,label,value,variant=""){return '<div class="stat"><div class="stat-icon '+variant+'">'+ico(icon)+'</div><div><div class="stat-value">'+esc(value)+'</div><div class="stat-label">'+esc(label)+'</div></div></div>'}
@@ -530,7 +533,7 @@ async function refresh(force=false,showError=false){
 async function openMission(id,tab=null){
   const m=await api("/api/missions/"+encodeURIComponent(id));mission=m;missionId=id;missionTab=tab||(m.status==="falhou"?"events":"runs");page="detail";render(true);drawerTarget().scrollTop=0;$("#shell").classList.remove("menu-open");
 }
-function navigate(p){if(p==="remote-open")p="settings";if(window.PatyOverlay?.isOpen())window.PatyOverlay.close();if(p!=="chat"){window.PatyLocalVoice?.stop?.();window.PatyVision?.stop?.();stopVoiceConversation();stopDictation();if(realtimeSession)realtimeStop();}page=Object.hasOwn(pages,p)?p:"chat";if(p!=="missions"){searchTerm="";missionFilter=""}mission=null;missionId=null;lastRender="";$("#shell").classList.remove("menu-open");syncSidebar();render(true);if(["account-profile","account-plan"].includes(page))void loadAccountPane();if(page==="control"&&settingsTab==="instructions")void loadInstructions();if(page==="overview")void updateNeuralTelemetry();if(["chat","providers","settings"].includes(page))refresh(true,true);$("#content").scrollTop=0;}
+function navigate(p){setHeaderNavigation(false);if(p==="remote-open")p="settings";if(window.PatyOverlay?.isOpen())window.PatyOverlay.close();if(p!=="chat"){window.PatyLocalVoice?.stop?.();window.PatyVision?.stop?.();stopVoiceConversation();stopDictation();if(realtimeSession)realtimeStop();}page=Object.hasOwn(pages,p)?p:"chat";if(p!=="missions"){searchTerm="";missionFilter=""}mission=null;missionId=null;lastRender="";$("#shell").classList.remove("menu-open");syncSidebar();render(true);if(["account-profile","account-plan"].includes(page))void loadAccountPane();if(page==="control"&&settingsTab==="instructions")void loadInstructions();if(page==="overview")void updateNeuralTelemetry();if(["chat","providers","settings"].includes(page))refresh(true,true);$("#content").scrollTop=0;}
 function providerOptions(selected=null,inherit=false){return (inherit?'<option value="">Escolha automática</option>':'<option value="" disabled'+(selected==null?" selected":"")+'>Selecione o provedor</option>')+data.providers.map(p=>'<option value="'+esc(p.id)+'"'+(String(p.id)===String(selected)?" selected":"")+(!providerReady(p)&&String(p.id)!==String(selected)?" disabled":"")+'>'+esc(p.name)+' · '+esc(modelLabel(p))+(providerReady(p)?"":" · pendente")+'</option>').join("")}
 function field(label,name,value="",type="text",attrs="",hint="",full=false){return '<label class="field'+(full?" full":"")+'"><span>'+esc(label)+'</span><input type="'+esc(type)+'" name="'+esc(name)+'" value="'+esc(value)+'" '+attrs+'>'+(hint?'<span class="hint">'+esc(hint)+'</span>':"")+'</label>'}
 function select(label,name,options,attrs="",hint="",full=false){return '<label class="field'+(full?" full":"")+'"><span>'+esc(label)+'</span><select name="'+esc(name)+'" '+attrs+'>'+options+'</select>'+(hint?'<span class="hint">'+esc(hint)+'</span>':"")+'</label>'}
@@ -1498,7 +1501,8 @@ async function handle(btn){
    case "chat-proposal":btn.disabled=true;try{await prepareChatMission(id)}finally{btn.disabled=false};break;
    case "chat-proposal-folder":await prepareChatMission(id,true);break;
    case "chat-example":setChatDraft("Me ajude a organizar meus projetos digitais. Podemos começar com três ideias práticas?");break;
-   case "nav":if(btn.id==="assistantSettings")settingsTab="assistant";navigate(btn.dataset.page);break;
+   case "header-nav":if(btn.dataset.area==="config")settingsTab="assistant";navigate(btn.dataset.page);$("#content")?.focus({preventScroll:true});break;
+   case "nav":navigate(btn.dataset.page);break;
    case "refresh":await refresh(true,true);break;
    case "mission-new":missionNew();break;
    case "mission-open":await openMission(id);break;
@@ -1536,7 +1540,7 @@ document.addEventListener("click",e=>{
   Promise.resolve(handle(b)).catch(err=>toast(err.message,true));
 });
 document.addEventListener("input",e=>{if(e.target.id==="chatHistorySearch"){updateChatHistorySearch(e.target.value);return;}if(e.target.id==="instructionsInput")instructionState.draft=e.target.value;if(e.target.id==="accountProfileName")accountPane.name=e.target.value;if(e.target.id==="missionSearch"){searchTerm=e.target.value;$("#missionResults").innerHTML=missionResults()}if(e.target.id==="chatInput"){if(chatRecognition&&!voiceSession)stopDictation();chatDrafts.set(chatKey(),e.target.value);syncChatComposer()}});
-document.addEventListener("keydown",e=>{if(e.key==="Escape"&&page!=="chat"&&!modal.open){e.preventDefault();navigate("chat");return;}if(e.target.id==="chatInput"&&e.key==="Enter"&&!e.shiftKey&&!e.isComposing){e.preventDefault();sendComposer().catch(err=>toast(err.message,true));}});
+document.addEventListener("keydown",e=>{if(e.key==="Escape"&&isHeaderNavigationOpen()){e.preventDefault();setHeaderNavigation(false,true);return;}if(e.key==="Escape"&&page!=="chat"&&!modal.open){e.preventDefault();navigate("chat");return;}if(e.target.id==="chatInput"&&e.key==="Enter"&&!e.shiftKey&&!e.isComposing){e.preventDefault();sendComposer().catch(err=>toast(err.message,true));}});
 document.addEventListener("change",e=>{
  const id=e.target.id;
  if(id==="accountAvatarFile"){const file=e.target.files?.[0];if(file)void changeAccountAvatar(file);return;}
@@ -1554,7 +1558,32 @@ function syncSidebar(){
  const label=expanded?"Recolher menu":"Expandir menu";
  b.innerHTML=ico(expanded?"collapse":"expand");b.title=label;b.setAttribute("aria-label",label);b.setAttribute("aria-expanded",String(expanded));
 }
-syncSidebar();$("#refreshButton").innerHTML=ico("refresh");$("#closeModal").innerHTML=ico("close");$("#assistantSettings").innerHTML=ico("settings");for(const b of document.querySelectorAll(".native-window-icon"))b.innerHTML=ico(b.dataset.window);
+function isHeaderNavigationOpen(){const m=$("#headerNavigationMenu");return Boolean(m&&!m.hidden);}
+function setHeaderNavigation(open,focusTrigger=false,focusLast=false){
+ const menu=$("#headerNavigationMenu"),trigger=$("#assistantSettings");if(!menu||!trigger)return;
+ menu.hidden=!open;trigger.setAttribute("aria-expanded",String(open));
+ if(open){const items=[...menu.querySelectorAll('[role="menuitem"]')];(focusLast?items.at(-1):items[0])?.focus({preventScroll:true});}
+ else if(focusTrigger)trigger.focus({preventScroll:true});
+}
+function initHeaderNavigation(){
+ const root=$("#headerNavigation"),menu=$("#headerNavigationMenu"),trigger=$("#assistantSettings");if(!root||!menu||!trigger)return;
+ const items=[...menu.querySelectorAll('[role="menuitem"]')];
+ for(const item of items){const label=item.textContent.trim();item.innerHTML=ico(item.dataset.icon)+'<span>'+esc(label)+'</span>';}
+ trigger.addEventListener("click",()=>setHeaderNavigation(!isHeaderNavigationOpen(),isHeaderNavigationOpen()));
+ trigger.addEventListener("keydown",e=>{if(e.key==="ArrowDown"||e.key==="ArrowUp"){e.preventDefault();setHeaderNavigation(true,false,e.key==="ArrowUp");}});
+ menu.addEventListener("keydown",e=>{
+   const i=items.indexOf(document.activeElement);
+   let next=null;
+   if(e.key==="ArrowDown")next=items[(i+1)%items.length];
+   if(e.key==="ArrowUp")next=items[(i<=0?items.length:i)-1];
+   if(e.key==="Home")next=items[0];if(e.key==="End")next=items.at(-1);
+   if(next){e.preventDefault();next.focus({preventScroll:true});}
+   if(e.key==="Tab")setHeaderNavigation(false,true);
+ });
+ document.addEventListener("click",e=>{if(isHeaderNavigationOpen()&&!root.contains(e.target))setHeaderNavigation(false);});
+ document.addEventListener("focusin",e=>{if(isHeaderNavigationOpen()&&!root.contains(e.target))setHeaderNavigation(false);});
+}
+syncSidebar();$("#refreshButton").innerHTML=ico("refresh");$("#closeModal").innerHTML=ico("close");$("#assistantSettings").innerHTML=ico("settings");initHeaderNavigation();for(const b of document.querySelectorAll(".native-window-icon"))b.innerHTML=ico(b.dataset.window);
 $("#menuToggle").addEventListener("click",()=>{const shell=$("#shell");if(window.PatyCompanion?.mode?.()==="focus"){if(matchMedia("(max-width:850px)").matches)shell.classList.toggle("menu-open");else shell.classList.toggle("focus-sidebar-hidden");syncSidebar();}else navigate(page==="chat"?"control":"chat")});
 $("#scrim").addEventListener("click",()=>{$("#shell").classList.remove("menu-open");syncSidebar()});
 window.addEventListener("resize",syncSidebar);

@@ -27,7 +27,7 @@ class VoiceModeBrowserTest(unittest.TestCase):
                     view=browser.new_page(viewport={"width":1260,"height":820});errors=[];requests=[]
                     view.on("pageerror",lambda exc:errors.append(str(exc)));view.on("request",lambda req:requests.append(req.url))
                     view.goto(server.origin,wait_until="domcontentloaded");view.wait_for_selector(".neural-orb-wrap .particles-rendered",timeout=15000)
-                    view.locator("#accountChip").click();view.locator("#assistantSettings").click()
+                    view.locator("#accountChip").click();view.locator("#assistantSettings").click();view.get_by_role("menuitem",name="Configurações").click()
                     view.locator(".settings-tabs").get_by_role("button",name="Voz",exact=True).click()
                     local=view.locator("[data-action=paty-voice-mode][data-mode=local]")
                     self.assertEqual(local.get_attribute("aria-pressed"),"true")

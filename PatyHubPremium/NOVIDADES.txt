@@ -1,3 +1,8 @@
+PATYHUB 4.0.29
+
+- A engrenagem no cabeçalho abre menu único com Configurações, Trabalho, Conhecimento e Controle. Sidebar simplificado, sem esses atalhos duplicados. Navegação, foco, teclado e seleção do computador preservados.
+- Portal desktop e mobile alinhados ao aplicativo. Testes locais de interface e regressão aprovados; Windows físico ainda requer validação.
+
 PATYHUB 4.0.28
 
 - Tarefas: ações por ícones compactos com rótulos acessíveis. Diálogo de início e estado de falha com contraste legível. Portal mostra recibos reais e cancelamento somente quando disponível.

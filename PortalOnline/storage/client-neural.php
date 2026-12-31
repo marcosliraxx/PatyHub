@@ -36,7 +36,9 @@ $refreshUrl=portal_view_url($contextView,$selectedDeviceId,$mode,$visiblePanel).
     <span class="neural-page-label" aria-current="page"><?=e($pageLabel)?></span>
   </div>
   <div class="neural-head-actions">
-    <a class="neural-iconbutton" href="<?=e($settings)?>" title="Configurações" aria-label="Configurações"><?=portal_icon('settings')?></a>
+    <details class="neural-settings-menu"><summary class="neural-iconbutton<?=in_array($contentView,['settings','trabalho','agentes','recursos','conhecimento','memoria','controle'],true)?' active':''?>" title="Menu de configurações" aria-label="Menu de configurações"><?=portal_icon('settings')?></summary><div class="neural-settings-popover" role="group" aria-label="Áreas de configuração">
+      <?php foreach([['settings','Configurações','settings',['settings']],['trabalho','Trabalho','clients',['trabalho','agentes','recursos']],['conhecimento','Conhecimento','orders',['conhecimento','memoria']],['controle','Controle','shield',['controle']]] as [$section,$label,$icon,$matches]):$scopeUrl=$section==='settings'?$settings:portal_view_url('operation',$selectedDeviceId,'',$section);?><a href="<?=e($scopeUrl)?>" <?=in_array($contentView,$matches,true)?'aria-current="page"':''?>><?=portal_icon($icon)?><span><?=e($label)?></span></a><?php endforeach?>
+    </div></details>
     <div class="neural-update-panel" data-live-panel="update"><?php if($selectedDevice&&entitlement($u)):?><?php render_device_update($u,$selectedDevice,update_device_status($u,$selectedDevice),'',true);?><?php else:?><a class="neural-iconbutton" href="<?=e($refreshUrl)?>" title="Atualizar página" aria-label="Atualizar página"><?=portal_icon('refresh')?></a><?php endif?></div>
   </div>
 </header>

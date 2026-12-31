@@ -9,7 +9,7 @@ with tempfile.TemporaryDirectory(prefix='paty-native-mobile-') as td:
  for n in ['mobile-shell.php','mobile-panel-view.php','device-update-view.php','settings-view.php','profile-photo-view.php','customer-helpers.php']:shutil.copy(here/'storage'/n,root/'storage'/n)
  shutil.copy(here.parent/'PatyHubPremium/web/brand-default.png',root/'public/brand.png');(root/'state.json').write_text(json.dumps({'posts':[]}))
  # Actual settings view render fixture with mobile nav; endpoint itself covered separately.
- view=(here/'tests/settings-render-fixture.php').read_text().replace("require __DIR__.'/../storage/settings-view.php';", "require __DIR__.'/../storage/mobile-shell.php';require __DIR__.'/../storage/settings-view.php';")
+ view=(here/'tests/settings-render-fixture.php').read_text().replace("require __DIR__.'/../storage/settings-view.php';", "require __DIR__.'/../storage/mobile-shell.php';$settingsContext=in_array($_GET['group']??null,['trabalho','conhecimento','controle'],true)?$_GET['group']:'settings';require __DIR__.'/../storage/settings-view.php';")
  (root/'public/device-settings.php').write_text(view)
  (root/'storage/portal.php').write_text('''<?php
 function portal_headers(){header('Cache-Control: no-store');}
@@ -36,7 +36,7 @@ function q($sql,$p){$rows=[];
  (root/'storage/avatar.php').write_text(r'<?php function avatar_exists($id){return !empty(state()["photo"]);}function avatar_markup($u,$c=""){return "<span class=\"user-avatar ".e($c)."\">QA</span>";}function avatar_action($a):never{if(($_POST["csrf"]??null)!=="qa-token")throw new DomainException("Sessão expirada");if($a==="avatar_upload"&&(!isset($_FILES["photo"])||!is_uploaded_file($_FILES["photo"]["tmp_name"])))throw new DomainException("Foto inválida");$s=state();$s["photo"]=$a==="avatar_upload";file_put_contents(dirname(__DIR__)."/state.json",json_encode($s));go("profile");}')
  (root/'storage/branding.php').write_text('<?php function brand_name(){return "PatyHub";}function brand_config(){return ["version"=>1];}function brand_logo_url(){return "/brand.png";}function brand_label(){return "PatyHub";}function brand_asset():never{header("Content-Type: image/png");readfile(__DIR__."/../public/brand.png");exit;}')
  with socket.socket() as sock:sock.bind(('127.0.0.1',0));port=sock.getsockname()[1]
- server=subprocess.Popen([php,'-n','-S',f'127.0.0.1:{port}','-t',str(root/'public')],stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)
+ server=subprocess.Popen([php,'-n','-S',f'127.0.0.1:{port}','-t',str(root/'public')],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
  base=f'http://127.0.0.1:{port}'
  class NoRedirect(urllib.request.HTTPRedirectHandler):
   def redirect_request(self,*a,**kw):return None
@@ -57,6 +57,8 @@ function q($sql,$p){$rows=[];
   assert get('/?view=account','qa=a')[1]['Location']=='/mobile/?open=1'
   assert get('/?view=operation&device=11&panel=overview','qa=a')[1]['Location']=='/mobile/panel.php?section=dashboard&device=11'
   assert get('/?view=operation&device=11&panel=settings&tab=fila','qa=a')[1]['Location']=='/device-settings.php?device=11&from=mobile&tab=fila'
+  assert get('/mobile/panel.php?section=settings&device=11&group=trabalho','qa=a')[1]['Location']=='/device-settings.php?device=11&from=mobile&group=trabalho'
+  assert 'name="group" value="conhecimento"' in get('/mobile/panel.php?section=settings&group=conhecimento','qa=a')[2]
   assert get('/?view=native_authorize')[2]=='native'
   assert get('/mobile/panel.php?section=account','qa=owner')[1]['Location']=='/?view=admin'
   print('PASS mobile auto route/login/register; explicit desktop and native/owner flows preserved')
@@ -66,7 +68,7 @@ function q($sql,$p){$rows=[];
    browser=pw.chromium.launch(**opts)
    for w,h in [(390,844),(320,740)]:
     ctx=browser.new_context(viewport={'width':w,'height':h},user_agent=ua,is_mobile=True,has_touch=True);ctx.add_cookies([{'name':'qa','value':'a','url':base}]);page=ctx.new_page();page.goto(base+'/mobile/panel.php?section=account&device=11')
-    nav=page.get_by_role('navigation',name='Navegação principal');expect(nav.get_by_role('link')).to_have_count(6)
+    nav=page.get_by_role('navigation',name='Navegação principal');expect(nav.get_by_role('link')).to_have_count(5)
     def no_overflow():assert page.evaluate('document.documentElement.scrollWidth<=innerWidth'),page.url
     no_overflow();expect(nav.get_by_role('link',name='Conta')).to_have_attribute('aria-current','page')
     nav.get_by_role('link',name='Painel').click();expect(page.get_by_role('heading',name='Painel')).to_be_visible();expect(page.locator('.mobile-dashboard-task').first).to_contain_text('Relatório QA');expect(page.locator('.mobile-card a')).to_have_count(0);no_overflow();page.get_by_role('navigation').get_by_role('link',name='Conta').click()
@@ -76,8 +78,14 @@ function q($sql,$p){$rows=[];
     page.get_by_role('navigation').get_by_role('link',name='Tarefas').click();expect(page.get_by_role('heading',name='Nova tarefa')).to_be_visible();expect(page.locator('select[name=kind]')).to_have_value('mission');page.locator('select[name=kind]').select_option('computer');page.locator('textarea[name=objective]').fill('Operação QA');page.get_by_role('button',name='Enviar tarefa').click();expect(page.get_by_text('Relatório QA')).to_be_visible();assert 'section=tasks' in page.url;no_overflow()
     receipt=page.locator('[data-job="'+("d"*32)+'"]');detail=receipt.locator('summary.task-action-icon');expect(detail).to_have_text("");expect(detail).to_have_attribute("aria-label","Detalhes do resultado");detail.click();body=receipt.locator(".task-receipt-body");expect(body).to_be_visible();expect(body).to_have_text("Relatório gerado <script>QA</script>");assert body.evaluate("(e)=>getComputedStyle(e).backgroundColor")=="rgb(12, 37, 48)";expect(receipt.get_by_role("button",name="Cancelar envio")).to_have_count(0);cancel=page.locator('[data-job="'+("e"*32)+'"]').get_by_role("button",name="Cancelar envio");expect(cancel).to_be_visible();expect(cancel).to_have_text("");expect(cancel.locator("svg")).to_have_count(1);detail.click();no_overflow()
 
-    page.get_by_role('navigation').get_by_role('link',name='Computadores').click();expect(page.get_by_role('heading',name='Instalar PatyHub no Windows')).to_be_visible();expect(page.get_by_role('heading',name='Meu PC QA')).to_be_visible();expect(page.get_by_role('heading',name='PC offline')).to_be_visible();page.locator('details').first.locator(':scope > summary').click();page.locator('input[name=name]').first.fill('PC QA renomeado');page.get_by_role('button',name='Salvar nome').first.click();assert 'section=computers' in page.url;no_overflow()
-    page.get_by_role('navigation').get_by_role('link',name='Ajustes').click();expect(page.get_by_role('heading',name='Configurações',exact=True)).to_be_visible();expect(page.get_by_role('navigation').get_by_role('link',name='Ajustes')).to_have_attribute('aria-current','page');no_overflow()
+    page.get_by_role('navigation').get_by_role('link',name='Computadores').click();expect(page.get_by_role('heading',name='Instalar PatyHub no Windows')).to_be_visible();expect(page.get_by_role('heading',name='Meu PC QA')).to_be_visible();expect(page.get_by_role('heading',name='PC offline')).to_be_visible();page.locator('.mobile-card details').first.locator(':scope > summary').click();page.locator('input[name=name]').first.fill('PC QA renomeado');page.get_by_role('button',name='Salvar nome').first.click();assert 'section=computers' in page.url;no_overflow()
+    expect(page.locator('.mobile-bottom-nav a')).to_have_count(5)
+    expect(page.locator('.mobile-bottom-nav').get_by_role('link',name='Ajustes')).to_have_count(0)
+    for label,group,expected_tabs in [('Trabalho','trabalho',['Agentes','Recursos']),('Conhecimento','conhecimento',['Memória']),('Controle','controle',['Permissões']),('Configurações','settings',None)]:
+     gear=page.locator('.mobile-settings-menu>summary');gear.click();expect(page.locator('.mobile-settings-popover')).to_be_visible();expect(page.locator('.mobile-settings-popover a')).to_have_text(['Configurações','Trabalho','Conhecimento','Controle']);page.locator('.mobile-settings-popover').get_by_role('link',name=label,exact=True).click();expect(page.get_by_role('heading',name=label,exact=True)).to_be_visible();assert 'device=11' in page.url
+     if expected_tabs:expect(page.locator('[data-settings-tab]')).to_have_text(expected_tabs)
+     page.locator('.mobile-settings-menu>summary').click();expect(page.locator('.mobile-settings-popover').get_by_role('link',name=label,exact=True)).to_have_attribute('aria-current','page');page.keyboard.press('Escape');expect(page.locator('.mobile-settings-popover')).to_be_hidden();no_overflow()
+
     if os.getenv('QA_SCREENSHOT_DIR'):page.screenshot(path=str(Path(os.environ['QA_SCREENSHOT_DIR'])/f'native-settings-{w}.png'))
     page.get_by_role('navigation').get_by_role('link',name='Conta').click();expect(page.get_by_role('heading',name='Conta')).to_be_visible();no_overflow()
     if os.getenv('QA_SCREENSHOT_DIR'):page.screenshot(path=str(Path(os.environ['QA_SCREENSHOT_DIR'])/f'native-account-{w}.png'))

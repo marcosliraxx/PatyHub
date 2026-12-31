@@ -51,12 +51,12 @@
     }
     const toggle=event.target.closest?.("[data-sidebar-toggle]");
     if(toggle){if(mobile.matches)shell.classList.toggle("sidebar-visible");else{desktopCollapsed=!desktopCollapsed;try{localStorage.setItem(sidebarKey,desktopCollapsed?"1":"0")}catch{}}sidebarState()}
-    const menu=event.target.closest?.(".neural-picker,.neural-profile");
-    for(const d of shell.querySelectorAll(".neural-picker[open],.neural-profile[open]"))if(menu!==d&&!d.contains(event.target))d.open=false;
+    const menu=event.target.closest?.(".neural-picker,.neural-profile,.neural-settings-menu");
+    for(const d of shell.querySelectorAll(".neural-picker[open],.neural-profile[open],.neural-settings-menu[open]"))if(menu!==d&&!d.contains(event.target))d.open=false;
   });
   document.addEventListener("keydown",event=>{
     if(event.key==="Escape"){
-      for(const d of shell.querySelectorAll(".neural-picker[open],.neural-profile[open]")){d.open=false;d.querySelector("summary")?.focus()}
+      for(const d of shell.querySelectorAll(".neural-picker[open],.neural-profile[open],.neural-settings-menu[open]")){d.open=false;d.querySelector("summary")?.focus()}
       if(mobile.matches){shell.classList.remove("sidebar-visible");sidebarState()}
     }
   });

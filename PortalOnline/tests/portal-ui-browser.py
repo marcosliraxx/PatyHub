@@ -134,12 +134,20 @@ with sync_playwright() as pw:
         expect(page.locator("[data-settings-tab]")).to_have_text(["Fila"])
         # Each work/knowledge/control group opens its actual synced center once.
         for label,panel,expected_tabs in [("Trabalho","trabalho",["Agentes","Recursos"]),("Conhecimento","conhecimento",["Memória"]),("Controle","controle",["Permissões"])]:
-            if not page.locator(".neural-sidebar").is_visible():page.locator("[data-sidebar-toggle]").click()
-            page.locator(".neural-sidebar").get_by_role("link",name=label,exact=True).click()
+            expect(page.locator(".neural-sidebar").get_by_role("link",name=label,exact=True)).to_have_count(0)
+            gear=page.locator(".neural-settings-menu>summary")
+            gear.click()
+            expect(page.locator(".neural-settings-popover")).to_be_visible()
+            expect(page.locator(".neural-settings-popover a")).to_have_text(["Configurações","Trabalho","Conhecimento","Controle"])
+            page.locator(".neural-settings-popover").get_by_role("link",name=label,exact=True).click()
             page.wait_for_url("**panel="+panel)
             expect(page.locator(".neural-page-label")).to_have_text(label)
             expect(page.locator("[data-settings-tab]")).to_have_text(expected_tabs)
             expect(page.locator(".neural-nav-group")).to_have_count(0)
+            page.locator(".neural-settings-menu>summary").click()
+            expect(page.locator(".neural-settings-popover").get_by_role("link",name=label,exact=True)).to_have_attribute("aria-current","page")
+            page.keyboard.press("Escape")
+            expect(page.locator(".neural-settings-popover")).to_be_hidden()
         page.goto("http://portal.test/?view=operation&device=101")
 
         # One click dispatches only to the currently selected computer. A blocked
@@ -259,7 +267,13 @@ with sync_playwright() as pw:
         # Settings replace the center instead of obscuring the shell.
         stale[0] = False
         page.goto("http://portal.test/?view=operation&device=101")
-        page.locator(".neural-topbar a[aria-label='Configurações']").click()
+        page.locator(".neural-settings-menu>summary").focus()
+        page.keyboard.press("Enter")
+        expect(page.locator(".neural-settings-popover")).to_be_visible()
+        page.locator(".neural-page-label").click()
+        expect(page.locator(".neural-settings-popover")).to_be_hidden()
+        page.locator(".neural-settings-menu>summary").click()
+        page.locator(".neural-settings-popover").get_by_role("link",name="Configurações").click()
         page.wait_for_url("**panel=settings")
         expect(page.locator(".neural-view-content")).to_be_visible()
         expect(page.locator(".neural-drawer")).to_have_count(0)

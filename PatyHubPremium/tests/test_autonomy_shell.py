@@ -66,7 +66,7 @@ let c={document,window:{PatyHubWorkspace:{isPage:()=>false,mount(){mounts++},dea
  api,console, setInterval:()=>{ids.add(++seq);return seq},clearInterval:id=>ids.delete(id),
  $:s=>s==='#content'?target:s==='#shell'?shell:s==='#assistantDrawer'?drawer:s==='#drawerContent'?drawerContent:null,
  page:'overview',pages:{autonomy:'Fila de trabalho',overview:'Visão geral'},navGroups:[],lastRender:'',renderNav:()=>navPages.push(c.page),
- stopVoiceConversation(){},stopDictation(){},realtimeSession:null,searchTerm:'',missionFilter:'',mission:null,missionId:null,
+ setHeaderNavigation(){},stopVoiceConversation(){},stopDictation(){},realtimeSession:null,searchTerm:'',missionFilter:'',mission:null,missionId:null,
  overview:()=>'<h1>Overview</h1>',chatPage:()=>'',missionList:()=>'',agentsPage:()=>'',providersPage:()=>'',settingsPage:()=>'',detailPage:()=>'',patchChatShell:()=>false,chatKey:()=>'',chatFollow:new Set(),syncChatComposer:()=>{},
  openMission:async()=>{},updateNeuralTelemetry:async()=>{},syncSidebar:()=>{},setTimeout,crypto:{randomUUID:()=> 'fixture-request'}};
 vm.createContext(c);vm.runInContext(app.slice(app.indexOf('function syncPresence()'),app.indexOf('function companionHead()')),c);

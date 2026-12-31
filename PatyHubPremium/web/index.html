@@ -70,7 +70,15 @@
         <div class="topbar-actions">
           <span id="realtimeStatus" class="realtime-status" hidden></span>
           <button type="button" class="iconbutton" id="refreshButton" title="Atualizar sistema" aria-label="Atualizar sistema"></button>
-          <button type="button" class="iconbutton" data-action="nav" data-page="control" id="assistantSettings" title="Configurações" aria-label="Configurações"></button>
+          <div id="headerNavigation" class="header-navigation">
+            <button type="button" class="iconbutton" id="assistantSettings" title="Menu" aria-label="Menu" aria-haspopup="menu" aria-expanded="false" aria-controls="headerNavigationMenu"></button>
+            <div id="headerNavigationMenu" class="header-navigation-menu" role="menu" aria-label="Áreas da Central" hidden>
+              <button type="button" role="menuitem" tabindex="-1" data-action="header-nav" data-area="config" data-page="control" data-icon="settings">Configurações</button>
+              <button type="button" role="menuitem" tabindex="-1" data-action="header-nav" data-area="work" data-page="agents" data-icon="team">Trabalho</button>
+              <button type="button" role="menuitem" tabindex="-1" data-action="header-nav" data-area="knowledge" data-page="research" data-icon="layers">Conhecimento</button>
+              <button type="button" role="menuitem" tabindex="-1" data-action="header-nav" data-area="security" data-page="drafts" data-icon="shield">Controle</button>
+            </div>
+          </div>
 
         </div>
       </header>
