@@ -9,3 +9,14 @@
 .wb-notices{display:grid;gap:8px}.wb-notices:empty,[data-wb-live=receipts]:empty,[data-wb-live=task-empty]:empty{display:none}.wb-page .wb-retained textarea{min-height:90px}.wb-page .wb-retained{border-color:#987045}
 
 .wb-tab-count{font-size:10px;border-radius:6px;padding:0 6px;background:#153941;color:#d9f8ef}.wb-metric-unavailable{display:block;height:7px;border:1px solid var(--wb-line);border-radius:5px;background:var(--wb-panel2)}
+/* Energia: short forms, readable on narrow computer cards and mobile. */
+.computer-power{min-width:0;overflow-wrap:anywhere}
+.computer-power>p{margin:.55rem 0}
+.computer-power .power-actions{display:flex;flex-wrap:wrap;gap:.5rem;align-items:flex-start;margin:.65rem 0}
+.computer-power details{min-width:0;max-width:100%}
+.computer-power details[open]{flex-basis:100%}
+.computer-power summary{cursor:pointer;display:inline-flex}
+.computer-power form{display:grid;gap:.5rem;padding:.5rem 0;max-width:100%}
+.computer-power form label{display:flex;gap:.5rem;align-items:flex-start}
+.computer-power form input[type=checkbox]{flex:none;width:auto;margin:.2rem 0 0}
+.computer-power form button{justify-self:start;max-width:100%;white-space:normal}

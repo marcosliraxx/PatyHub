@@ -8,6 +8,7 @@ $deviceContext=$deviceContext??portal_devices_context($u,$_GET['device']??null);
 $devices=$deviceContext['devices'];$selectedDevice=$deviceContext['selected'];$selectedDeviceId=$deviceContext['id'];
 $online=count(array_filter($devices,'acc_online'));$mode=$mode??($view==='operation'&&($_GET['mode']??null)==='mission'?'mission':'');
 require_once __DIR__.'/customer-helpers.php';
+require_once __DIR__.'/power-view.php';
 ?>
 <section class="client-console">
 <?php if($view==='account'):
@@ -53,6 +54,7 @@ $paused=device_paused($d);$authorized=device_authorized($d);$matches=device_filt
     <?=form('device_rename','<input type="hidden" name="device" value="'.e($id).'">'.field('Apelido','name','text',(string)$d['name'],'required maxlength="120"'),'Salvar nome')?>
     <?=form('device_revoke','<input type="hidden" name="device" value="'.e($id).'"><p class="small">Remover revoga permanentemente esta instalação. Para vincular novamente, autentique pela Central. Não interrompe tarefas já recebidas.</p><label class="check-label"><input type="checkbox" name="confirm_revoke" value="1" required> Confirmo a remoção desta instalação.</label>','Remover computador')?>
   </details>
+  <?php render_device_power($u,$d,portal_view_url('devices',$id));?>
 </article><?php endforeach?></div>
 <div class="panel computer-empty-filter" data-empty-device-filter <?=$matching?'hidden':''?>><?php client_empty('Nenhum resultado','Altere a busca ou o filtro para encontrar outros computadores.','search');?></div><?php endif?></div><?php endif?>
 <?php elseif($view==='operation'):require __DIR__.'/client-assistant.php';?>

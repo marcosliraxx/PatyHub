@@ -3,6 +3,7 @@ declare(strict_types=1);
 require_once __DIR__.'/chat-sync.php';
 require_once __DIR__.'/settings-sync.php';
 require_once __DIR__.'/work-sync.php';
+require_once __DIR__.'/power-control.php';
 const ACCOUNT_API_LIMIT=800000;
 function entitlement(array $u): bool {return ($u['status']??'')==='active'&&(($u['role']??'')==='client'&&!empty($u['plan_id'])&&(!array_key_exists('plan_active',$u)||(bool)$u['plan_active']));}
 function acc_secret(mixed $v): bool {return is_string($v)&&preg_match('/^[A-Za-z0-9_-]{32,128}$/D',$v)===1;}
@@ -78,6 +79,7 @@ function acc_web_action(string $a,array $u): never {
     if($a==='device_code'){acc_generate($u);exit;}
     if($a!=='device_revoke'&&!entitlement($u))throw new DomainException('Ative um plano antes de usar a Central.');
     $id=filter_var(txt('device',20),FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);if($id===false)throw new DomainException('Computador inválido.');
+    if($a==='device_power'){power_submit($u,$id);notice('Solicitação registrada. Aguarde a confirmação do Windows.');if(PHP_SAPI!=='cli'){header('Location: /?view=operation&device='.$id.'&panel=overview',true,303);exit;}go('operation',$id);}
     if($a==='device_revoke'){
         acc_tx(function()use($u,$id){q('SELECT id FROM ph_users WHERE id=? FOR UPDATE',[$u['id']]);acc_owned((int)$u['id'],$id,true);q('UPDATE ph_devices SET active=0,revoked=1,last_seen=0,allow_mission=0,allow_computer=0,allow_chat=0,allow_history=0,allow_update=0,allow_settings=0,allow_task_control=0,task_control_revision="",client_version="",generation="" WHERE id=?',[$id]);acc_retire($id);history_clear($id);settings_clear($id);work_clear($id);});
         notice('Computador desconectado. Tarefas já recebidas devem ser gerenciadas na Central.');go('devices');
@@ -88,6 +90,7 @@ function acc_web_action(string $a,array $u): never {
             acc_lock_user((int)$u['id']);$d=acc_owned((int)$u['id'],$id,true);
             if($d['revoked'])throw new DomainException('Computador desconectado.');
             q('UPDATE ph_devices SET paused=? WHERE id=?',[$paused,$id]);
+            if($paused&&acc_id($d['generation']))power_invalidate($id,$d['generation']);
         });
         notice($paused?'Envios remotos pausados. Tarefas já recebidas continuam sob controle da Central.':'Envios remotos retomados, sujeitos às permissões locais.');go('devices');
     }
@@ -294,6 +297,7 @@ function acc_device(array $p): array {
         if($a==='verify')return ['ok'=>true,'licensed'=>true,'account'=>$account];
         if($a==='ack'){
             $ack=$p['ack']??null;if(!is_array($ack)||!acc_id($ack['id']??null)||!is_bool($ack['accepted']??null))throw new DomainException('Solicitação recusada.');
+            if(($ack['kind']??null)==='power'){power_ack($d,$ack);return ['ok'=>true];}
             $ctrl=q("SELECT objective FROM ph_device_jobs WHERE id=? AND device_id=? AND generation=? AND kind='control' AND delivery IN ('sent','expired')",[$ack['id'],$id,$g])->fetch();
             q("UPDATE ph_device_jobs SET delivery=?,message=? WHERE id=? AND device_id=? AND generation=? AND delivery IN ('pending','sent','expired')",[$ack['accepted']?'accepted':'rejected',acc_str($ack['message']??'',500),$ack['id'],$id,$g]);
             if($ctrl){
@@ -319,6 +323,8 @@ function acc_device(array $p): array {
             q("UPDATE ph_device_jobs SET delivery='rejected',message='Controle revogado na Central.' WHERE device_id=? AND generation=? AND kind='control' AND delivery IN ('pending','sent')",[$id,$g]);
         }
         $pol['control']=$control;
+        $powerAdvertised=array_key_exists('power',$pol);$powerGranted=false;
+        try{$powerGranted=power_sync($d,$pol['power']??false,$s['power_sync']??null);}catch(Throwable){$powerGranted=false;}
         $workAdvertised=array_key_exists('work',$pol);
         $workEnabled=($pol['work']??false)===true;
         $workControl=$workEnabled&&($pol['work_control']??false)===true;
@@ -345,9 +351,11 @@ function acc_device(array $p): array {
         if($j&&($pol[$j['kind']]??false)!==true){q("UPDATE ph_device_jobs SET delivery='rejected',message='Permissão local não disponível.' WHERE id=? AND device_id=?",[$j['id'],$id]);$j=false;}
         if($j&&$j['kind']==='chat'&&$history){$j['chat_id']=(string)(q('SELECT chat_id FROM ph_device_jobs WHERE id=? AND device_id=? AND generation=?',[$j['id'],$id,$g])->fetchColumn()??'');}
         if($j){q("UPDATE ph_device_jobs SET delivery='sent',sent=? WHERE id=? AND device_id=?",[time(),$j['id'],$id]);$j['generation']=$g;}
+        if($powerAdvertised){try{if($j)power_invalidate($id,$g);else $j=power_deliver($d,$powerGranted);}catch(Throwable){/* No power command is sent on a state-store failure. */}}
         // Confirm what was committed on this same authenticated device, not
         // merely what the client requested. A portal pause is independent.
         $effective=acc_owned((int)$hint['user_id'],$id);$policyAck=[];foreach(['chat','history','update','settings'] as $key)$policyAck[$key]=!empty($effective['allow_'.$key]);if($controlAdvertised)$policyAck['control']=!empty($effective['allow_task_control']);
+        if($powerAdvertised)$policyAck['power']=$powerGranted;
         if($workAdvertised){$policyAck['work']=$workAck!==null;$policyAck['work_control']=$pol['work_control'];}
         return ['ok'=>true,'licensed'=>true,'command'=>$j?:null,'account'=>$account,'policy_ack'=>$policyAck] + ($workAdvertised?['work_ack'=>$workAck]:[])+(($historyOk??true)?[]:['history_ok'=>false])+(isset($configOk)?['config_ok'=>$configOk]:[]);
     });

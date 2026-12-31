@@ -1,3 +1,9 @@
+PATYHUB 4.0.34
+
+- Energia e sessão: bloquear, desligar e reiniciar o Windows pelo portal, com confirmação individual e autorização local revogável, desligada por padrão.
+- Estado de conexão e recibos de entrega; comandos expiram rapidamente, sem reenvio automático ou encerramento forçado. Trabalhos e atualizações ativos bloqueiam a ação.
+- Portal e aplicativo preservam permissões anteriores; requer migração aditiva de duas tabelas. Testes simulados não comprovam o efeito físico no Windows.
+
 PATYHUB 4.0.33
 
 - Tarefas e fila: validações inválidas não produzem sucesso; cancelamento/interrupção prevalecem sobre a revisão; resultado e evidências pertencem à rodada correta, mesmo após reexecutar uma missão.

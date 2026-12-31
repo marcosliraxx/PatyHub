@@ -15,18 +15,18 @@ final class Result {
     public function fetchColumn(): mixed {return $this->value;}
 }
 final class FixtureDb {
-    public array $users=[], $codes=[], $devices=[], $jobs=[], $grants=[], $chats=[], $messages=[], $work=[], $plans=[1=>1,2=>1];
+    public array $users=[], $codes=[], $devices=[], $jobs=[], $grants=[], $chats=[], $messages=[], $work=[], $power=[], $powerRequests=[], $plans=[1=>1,2=>1];
     private ?array $backup=null;
     public int $last=0;
     public function beginTransaction(): bool {
         if ($this->backup!==null) throw new LogicException('nested transaction');
-        $this->backup=[$this->users,$this->codes,$this->devices,$this->jobs,$this->last,$this->grants,$this->plans,$this->chats,$this->messages,$this->work];
+        $this->backup=[$this->users,$this->codes,$this->devices,$this->jobs,$this->last,$this->grants,$this->plans,$this->chats,$this->messages,$this->work,$this->power,$this->powerRequests];
         return true;
     }
     public function commit(): bool {$this->backup=null;return true;}
     public function rollBack(): bool {
         if($this->backup===null)throw new LogicException('no transaction');
-        [$this->users,$this->codes,$this->devices,$this->jobs,$this->last,$this->grants,$this->plans,$this->chats,$this->messages,$this->work]=$this->backup;
+        [$this->users,$this->codes,$this->devices,$this->jobs,$this->last,$this->grants,$this->plans,$this->chats,$this->messages,$this->work,$this->power,$this->powerRequests]=$this->backup;
         $this->backup=null;return true;
     }
     public function lastInsertId(): string {return (string)$this->last;}
@@ -41,6 +41,38 @@ function q(string $sql,array $p=[]): Result {
     // Strip lock syntax only to dispatch fixture operations. Actual source
     // retains locking; this fixture does not model MySQL locking semantics.
     $s=str_replace(' for update','',$s);
+    if(str_starts_with($s,'select revision,busy,updated from ph_device_power'))return new Result($d->power[implode(':',$p)]??false);
+    if(str_starts_with($s,'insert into ph_device_power (')){
+        [$id,$gen,$rev,$busy,$updated]=$p;$d->power[$id.':'.$gen]=['revision'=>$rev,'busy'=>$busy,'updated'=>$updated];return new Result;
+    }
+    if(str_starts_with($s,'delete from ph_device_power where device_id=')){unset($d->power[implode(':',$p)]);return new Result;}
+    if(str_starts_with($s,'update ph_device_power_requests set status=cancelled')){
+        foreach($d->powerRequests as &$j)if($j['device_id']===(int)$p[0]&&$j['generation']===$p[1]&&$j['status']==='pending')$j['status']='cancelled';unset($j);return new Result;
+    }
+    if(str_starts_with($s,'update ph_device_power_requests set status=expired')){
+        foreach($d->powerRequests as &$j)if($j['device_id']===(int)$p[0]&&$j['generation']===$p[1]&&in_array($j['status'],['pending','sent'],true)&&$j['expires']<=$p[2])$j['status']='expired';unset($j);return new Result;
+    }
+    if(str_starts_with($s,'select operation,revision from ph_device_power_requests')){
+        $j=$d->powerRequests[$p[0]]??null;return new Result($j&&$j['device_id']===(int)$p[1]&&$j['generation']===$p[2]?$j:false);
+    }
+    if(str_starts_with($s,'select id from ph_device_power_requests')){
+        foreach($d->powerRequests as $j)if($j['device_id']===(int)$p[0]&&$j['generation']===$p[1]&&(in_array($j['status'],['pending','sent'],true)||($j['status']==='accepted'&&$j['expires']>$p[2])))return new Result($j);return new Result(false);
+    }
+    if(str_starts_with($s,'select id from ph_device_jobs where device_id=? and generation=? and delivery in (pending,sent) limit 1')){
+        foreach($d->jobs as $j)if($j['device_id']===(int)$p[0]&&$j['generation']===$p[1]&&in_array($j['delivery'],['pending','sent'],true))return new Result($j);return new Result(false);
+    }
+    if(str_starts_with($s,'insert into ph_device_power_requests')){
+        [$jid,$id,$gen,$rev,$op,$created,$expires]=$p;$d->powerRequests[$jid]=['id'=>$jid,'device_id'=>(int)$id,'generation'=>$gen,'revision'=>$rev,'operation'=>$op,'status'=>'pending','message'=>'','created'=>$created,'expires'=>$expires];return new Result;
+    }
+    if(str_starts_with($s,'select id,revision,operation,expires from ph_device_power_requests')){
+        foreach($d->powerRequests as $j)if($j['device_id']===(int)$p[0]&&$j['generation']===$p[1]&&$j['status']==='pending')return new Result($j);return new Result(false);
+    }
+    if(str_starts_with($s,'update ph_device_power_requests set status=sent')){
+        $j=&$d->powerRequests[$p[0]];if($j['device_id']===(int)$p[1]&&$j['generation']===$p[2]&&$j['status']==='pending')$j['status']='sent';return new Result;
+    }
+    if(str_starts_with($s,'update ph_device_power_requests set status=?,message=?')){
+        $j=&$d->powerRequests[$p[2]];if($j&&$j['device_id']===(int)$p[3]&&$j['generation']===$p[4]&&$j['status']==='sent'){$j['status']=$p[0];$j['message']=$p[1];}return new Result;
+    }
     if(str_starts_with($s,'select revision,digest,allow_control,payload,updated from ph_device_work'))return new Result($d->work[implode(':',$p)]??false);
     if(str_starts_with($s,'delete from ph_device_work where device_id=?')){foreach($d->work as $k=>$row)if($row['device_id']===(int)$p[0])unset($d->work[$k]);return new Result;}
     if(str_starts_with($s,'insert into ph_device_work')){[$id,$gen,$rev,$digest,$control,$payload,$updated]=$p;$d->work[$id.':'.$gen]=['device_id'=>(int)$id,'generation'=>$gen,'revision'=>$rev,'digest'=>$digest,'allow_control'=>$control,'payload'=>$payload,'updated'=>$updated];return new Result;}
@@ -418,6 +450,47 @@ try{acc_web_action('device_work_control',$a);}catch(Redirected $r){}
 $wcommand=device($ta,$ga,'poll',$ws)['command'];check($wcommand['kind']==='work_control'&&json_decode($wcommand['objective'],true)['target']===$wid,'local control uses exact grant-bound target');
 $ws['snapshot']['policy']['work']=false;$ws['snapshot']['policy']['work_control']=false;unset($ws['snapshot']['work_sync']);
 device($ta,$ga,'poll',$ws);check(work_read($db->devices[$ida])===null,'opt-out deletes work metadata');
+// Owner- and generation-bound power requests, actual authenticated poll and ACK.
+$prev=str_repeat('7',32);
+$power=['snapshot'=>['policy'=>['power'=>true],'power_sync'=>['revision'=>$prev,'busy'=>false]]];
+$offPower=['snapshot'=>['policy'=>['power'=>false]]];
+function power_request_fixture(array $u,int $device,string $gen,string $rev,string $rid,string $op='lock',bool $confirm=true):void{
+ $_POST=['device'=>(string)$device,'generation'=>$gen,'revision'=>$rev,'request_id'=>$rid,'operation'=>$op,'confirm_power'=>$confirm?$op:''];
+ try{acc_web_action('device_power',$u);}catch(Redirected $e){if($e->getMessage()!=='operation')throw $e;}
+}
+$powerRid=substr(hash('sha256','power-1'),0,32);
+rejects(fn()=>power_request_fixture($a,$ida,$ga,$prev,$powerRid),'power default off');
+check(device($ta,$ga,'poll',$power)['policy_ack']['power']===true,'native explicit power grant confirmed');
+rejects(fn()=>power_request_fixture($b,$ida,$ga,$prev,$powerRid),'foreign account cannot send power command');
+rejects(fn()=>power_request_fixture($a,$ida,$ga,$prev,$powerRid,'lock',false),'power requires per-operation confirmation');
+rejects(fn()=>power_request_fixture($a,$ida,$ga,$prev,$powerRid,'cmd'),'no arbitrary power operation');
+rejects(fn()=>power_request_fixture($a,$ida,$gc,$prev,$powerRid),'wrong generation rejected');
+$db->power[$ida.':'.$ga]['updated']=time()-POWER_FRESH;
+rejects(fn()=>power_request_fixture($a,$ida,$ga,$prev,$powerRid),'stale grant rejected');
+$busyPower=$power;$busyPower['snapshot']['power_sync']['busy']=true;device($ta,$ga,'poll',$busyPower);
+rejects(fn()=>power_request_fixture($a,$ida,$ga,$prev,$powerRid,'shutdown'),'busy Central rejected');
+device($ta,$ga,'poll',$power);
+power_request_fixture($a,$ida,$ga,$prev,$powerRid,'restart');
+power_request_fixture($a,$ida,$ga,$prev,$powerRid,'restart');
+$powerRid2=substr(hash('sha256','power-2'),0,32);
+rejects(fn()=>power_request_fixture($a,$ida,$ga,$prev,$powerRid2),'only one pending request per computer');
+check(device($tb,$gb,'poll',$power)['command']===null,'another device cannot receive requested power command');
+$pc=device($ta,$ga,'poll',$power)['command'];$po=json_decode($pc['objective'],true);
+check($pc['id']===$powerRid&&$pc['kind']==='power'&&$po['operation']==='restart'&&$po['revision']===$prev&&$po['expires']<=time()+POWER_TTL,'exact bounded command delivered to owner device');
+check(device($ta,$ga,'poll',$power)['command']===null,'sent action is never replayed');
+device($tb,$gb,'ack',['ack'=>['id'=>$powerRid,'kind'=>'power','accepted'=>true,'message'=>'wrong device']]);
+check($db->powerRequests[$powerRid]['status']==='sent','another device cannot acknowledge command');
+device($ta,$ga,'ack',['ack'=>['id'=>$powerRid,'kind'=>'power','accepted'=>true,'message'=>'Windows aceitou a solicitação; efeito não verificado.']]);
+check($db->powerRequests[$powerRid]['status']==='accepted','receipt records acceptance, not completed effect');
+$db->powerRequests[$powerRid]['expires']=time()-1;
+power_request_fixture($a,$ida,$ga,$prev,$powerRid2);
+$db->powerRequests[$powerRid2]['expires']=time()-1;
+check(device($ta,$ga,'poll',$power)['command']===null&&$db->powerRequests[$powerRid2]['status']==='expired','expired action never dispatched');
+$powerRid3=substr(hash('sha256','power-3'),0,32);
+power_request_fixture($a,$ida,$ga,$prev,$powerRid3);
+check(device($ta,$ga,'poll',$offPower)['command']===null&&$db->powerRequests[$powerRid3]['status']==='cancelled','local revocation cancels pending power');
+rejects(fn()=>power_request_fixture($a,$ida,$ga,$prev,$powerRid3),'revoked grant cannot submit');
+device($ta,$ga,'poll',$policy);
 $rid3=str_repeat('3',32);submit($a,$ida,$rid3);
 device($ta,$gc,'activate');
 check($db->jobs[$rid3]['delivery']==='cancelled','generation change retires pending tasks');

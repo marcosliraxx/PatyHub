@@ -67,6 +67,16 @@
   if(page.querySelector(".wb-receipts[open]")&&next.querySelector(".wb-receipts"))next.querySelector(".wb-receipts").open=true;
   for(const detail of next.querySelectorAll("details"))if(opened.has(detailsKey(detail)))detail.open=true;
  }
+ function carryPower(page,next){
+  const prior=page.querySelector("[data-computer-power]"),fresh=next.querySelector("[data-computer-power]");
+  if(!prior||!fresh||prior.dataset.computerPower!==fresh.dataset.computerPower)return;
+  for(const detail of prior.querySelectorAll("details[data-power-operation][open]")){
+   const n=[...fresh.querySelectorAll("details[data-power-operation]")].find(d=>d.dataset.powerOperation===detail.dataset.powerOperation);
+   if(!n)continue;n.open=true;
+   const a=field(detail,"confirm_power"),b=field(n,"confirm_power");if(a&&b)b.checked=a.checked;
+   const i=field(detail,"request_id"),j=field(n,"request_id");if(i&&j)j.value=i.value;
+  }
+ }
  function swapLive(page,next){
   // Preserve the actual input DOM node (including IME, caret and mobile
   // keyboard), while the authoritative rows, receipts and all controls refresh.
@@ -99,7 +109,7 @@
    const sameVisibility=page.dataset.workShared===next.dataset.workShared&&page.dataset.workCurrent===next.dataset.workCurrent&&page.dataset.workControl===next.dataset.workControl;
    const focus=document.activeElement,focusFilter=filters.find(selector=>focus?.matches(selector)&&page.contains(focus));
    const focusForm=oldForm?.contains(focus)&&focus.matches("textarea,input,select");
-   carryFilters(page,next);carryDetails(page,next);
+   carryFilters(page,next);carryDetails(page,next);carryPower(page,next);
    if(sameVisibility&&((focusFilter&&((!oldForm&&!newForm)||sameScope))||(focusForm&&sameScope))){
     // Update candidate mode choices and network-disabled submit state without
     // replacing the focused form. A changed binding takes the full swap path.

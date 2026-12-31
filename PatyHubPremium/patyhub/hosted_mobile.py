@@ -22,7 +22,7 @@ NATIVE_TOKEN = DEFAULT_ORIGIN + "/index.php?device_token=1"
 NATIVE_VERIFICATION = DEFAULT_ORIGIN + "/?view=native_authorize&request="
 NATIVE_CLIENT = "patyhub-windows"
 NATIVE_GRANT = "urn:ietf:params:oauth:grant-type:device_code"
-NATIVE_UA = "PatyHubPremium/4.0.33 (native device authorization)"
+NATIVE_UA = "PatyHubPremium/4.0.34 (native device authorization)"
 
 
 def account_mode(rec):
@@ -81,6 +81,8 @@ class HostedMobile:
         self.remote_updates=RemoteUpdates(self)
         from .remote_settings import RemoteSettings
         self.remote_settings=RemoteSettings(self);self._settings_priority=False
+        from .remote_power import RemotePower
+        self.remote_power=RemotePower(self)
         self._portal_ack=None;self._portal_ack_at=0.0;self._portal_ack_generation=None;self._config_state="waiting";self._config_total=0
         self.thread=threading.Thread(target=self._loop,name="PatyHub-HostedMobile",daemon=True)
         if start:self.thread.start()
@@ -408,7 +410,7 @@ class HostedMobile:
         total=self._config_total if saved_settings else 0
         sent=min(total,self.remote_settings.offset) if saved_settings else 0
         if saved_settings and self.remote_settings.gen!=rec.get("generation"):sent=0;total=0
-        return {"confirmed":fresh,**{key:flags.get(key) for key in ("chat","history","update","settings","control","work","work_control")},
+        return {"confirmed":fresh,**{key:flags.get(key) for key in ("chat","history","update","settings","control","work","work_control","power")},
                 "config_state":state,"config_sent_bytes":sent,"config_total_bytes":total}
 
     def _record_portal_ack(self,rec,answer,snapshot):
@@ -418,7 +420,7 @@ class HostedMobile:
         # Older servers return no acknowledgement. Never infer a server grant
         # from the client's outgoing request or a generic HTTP success.
         keys={"chat","history","update","settings"}
-        if not isinstance(ack,dict) or not keys<=set(ack)<=keys|{"control","work","work_control"} or any(type(v) is not bool for v in ack.values()):
+        if not isinstance(ack,dict) or not keys<=set(ack)<=keys|{"control","work","work_control","power"} or any(type(v) is not bool for v in ack.values()):
             self._portal_ack=None;return
         if self._portal_ack_generation!=rec["generation"]:
             self._config_state="waiting";self._config_total=0
@@ -452,6 +454,9 @@ class HostedMobile:
                     "remote_work":self._work_allowed(rec),
                     "remote_work_control_saved":self._work_saved(rec) and rec.get("work_control_enabled") is True,
                     "remote_work_control":self._work_control_allowed(rec),
+                    "remote_power_saved":self.remote_power.saved(rec),
+                    "remote_power":self.remote_power.allowed(rec),
+                    "remote_power_supported":self.remote_power.adapter.supported(),
                     "portal_permissions":self._portal_permissions(rec)}
 
     def enroll_account(self,email,password,name):
@@ -581,6 +586,9 @@ class HostedMobile:
                 if set(data)!={"action","confirmed"} or data["confirmed"] is not True or not self.access_verified():
                     raise RemoteError("Confirme o acesso do portal.")
                 self._portal_defaults(rec)
+                return self.settings()
+            if action=="remote_power":
+                self.remote_power.configure(rec,data)
                 return self.settings()
             if action=="remote_work":
                 on=data.get("enabled");control=data.get("allow_control")
@@ -875,6 +883,9 @@ class HostedMobile:
             snapshot={"policy":{"mission":enabled and _submit_allowed(policy,"mission"),"computer":enabled and _submit_allowed(policy,"computer"),"chat":self._chat_allowed(rec),"history":history,"update":self.remote_updates.allowed(rec),"settings":settings,"control":self._task_control_allowed(rec),"work":self._work_allowed(rec),"work_control":self._work_control_allowed(rec)},
                       "control_revision":rec["task_control_revision"] if self._task_control_allowed(rec) else "",
                       "client_version":__version__,"jobs":self._mixed_jobs(chats,jobs)[:max(0,30-len(special))]+special}
+            power=self.remote_power.snapshot(rec)
+            snapshot["policy"]["power"]=power is not None
+            if power is not None:snapshot["power_sync"]=power
             if self._work_allowed(rec):
                 try:snapshot["work_sync"]=self.work_mirror.build(self.engine,rec["generation"],rec["work_revision"],self._work_control_allowed(rec))
                 except Exception:self.work_mirror.reset() # no fresh acknowledgement on unavailable snapshot
@@ -1027,6 +1038,11 @@ class HostedMobile:
         rid=command["id"];kind=command["kind"];obj=command["objective"]
         if not isinstance(rid,str) or not RID.fullmatch(rid) or command["generation"]!=rec["generation"]:
             return None
+        if kind=="power":
+            if not account_mode(rec):return None
+            if self._portal_permissions(rec).get("power") is not True:
+                return {"id":rid,"kind":"power","accepted":False,"message":"Autorização não confirmada nesta comunicação."}
+            return self.remote_power.accept(rec,rid,obj)
         if kind=="work_control":return self._process_work_control(rec,rid,obj)
         if kind=="control":return self._control_remote_job(rec,rid,obj)
         if kind=="settings":return self.remote_settings.accept(rec,rid,obj)

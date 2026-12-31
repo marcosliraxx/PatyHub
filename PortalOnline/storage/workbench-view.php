@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/customer-helpers.php';
+require_once __DIR__.'/power-view.php';
 // Shared desktop/mobile workbench view. No paths or content inferred from
 // the native API: all data is the selected device's explicitly shared mirror.
 function wb_icon(string $key):string {
@@ -58,6 +59,7 @@ $counts=$mirror['counts']??[];$missions=$mirror['missions']??[];$agents=$mirror[
 </div>
 <?php if($wbView==='overview'):?>
 <div class="wb-intro"><p>Acompanhe a Central, seus agentes e suas tarefas.</p></div>
+<?php render_device_power($u,$wbDevice,wb_url('overview',$wbId,$wbMobile));?>
 <div class="wb-stats"><?php wb_stat('Tarefas registradas',$counts['missions']??'—','missions');wb_stat('Em execução',$counts['active']??'—','activity','cyan');wb_stat('Concluídas',$counts['completed']??'—','check','green');wb_stat('Agentes ativos',$counts['agents_enabled']??'—','team','amber')?></div>
 <div class="wb-grid-2"><section class="wb-panel"><header><h2>Tarefas recentes</h2><small>Estado real das últimas tarefas</small></header><?php if($missions):foreach(array_slice($missions,0,7) as $item):?><div class="wb-listrow"><div class="wb-stat-icon"><?=wb_icon('missions')?></div><div class="wb-grow"><h3><?=e($item['title'])?></h3><small><?=e(wb_date($item['updated_at']??null))?></small></div><?=wb_badge($item['status'])?></div><?php endforeach;else:wb_empty($mirror?'Nenhuma tarefa registrada':'Tarefas indisponíveis',$mirror?'As tarefas aparecerão aqui quando forem registradas.':'Aguarde o compartilhamento da Central.');endif?></section>
 <section class="wb-panel"><header><h2>Equipe digital</h2><small>Agentes configurados na Central</small></header><?php if($agents):foreach(array_slice($agents,0,6) as $a):?><div class="wb-listrow"><div class="wb-stat-icon"><?=wb_icon('robot')?></div><div class="wb-grow"><h3><?=e($a['name'])?></h3><small>Agente</small></div><?=wb_badge(!empty($a['enabled'])?'enabled':'disabled')?></div><?php endforeach;else:wb_empty($mirror?'Equipe ainda vazia':'Equipe indisponível',$mirror?'Os agentes cadastrados aparecerão aqui.':'Aguarde o compartilhamento da Central.','team');endif?></section></div>
