@@ -9,7 +9,7 @@ $dir=$src.'/qa-'.bin2hex(random_bytes(6));if(!mkdir($dir,0700))throw new Runtime
 $prefix='phqa_'.bin2hex(random_bytes(4)).'_';
 function check(bool $ok,string $name):void {if(!$ok)throw new RuntimeException('FALHA: '.$name);echo "PASS: $name\n";}
 function rejected(callable $cb,string $name):void {try{$cb();}catch(DomainException){check(true,$name);return;}throw new RuntimeException('FALHA: '.$name);}
-$files=['portal.php','portal-schema.php','account-schema.php','account-devices.php','settings-sync.php','chat-sync.php','device-auth.php'];
+$files=['portal.php','portal-schema.php','account-schema.php','account-devices.php','work-sync.php','settings-sync.php','chat-sync.php','device-auth.php'];
 try{
  foreach($files as $file){
   $raw=file_get_contents($src.'/'.$file);

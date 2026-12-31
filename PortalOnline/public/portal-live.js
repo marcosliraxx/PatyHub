@@ -70,7 +70,7 @@
       if (nextShell.dataset.activeDevice !== shell.dataset.activeDevice) {
         updatePanel(next,"connection"); updatePanel(next,"device-selector"); updatePanel(next,"device-version");updatePanel(next,"remote-grant");updatePanel(next,"update");
         if (nextShell.dataset.activeDevice === "0") {
-          updatePanel(next,"presence"); updatePanel(next,"connections"); updatePanel(next,"history");updatePanel(next,"chat-index");
+          updatePanel(next,"presence"); updatePanel(next,"connections"); updatePanel(next,"history");updatePanel(next,"chat-index");updatePanel(next,"workbench");
         }
         // Management may continue without a selected PC after another tab
         // revokes it. No automatic selection of a different computer.
@@ -91,6 +91,7 @@
       let unavailableDraft = false;
       for (const panel of panels) {
         const replacement = nextPanel(next,panel.dataset.livePanel);
+        if(panel.dataset.livePanel==="workbench")continue; // Shared workbench owns its refresh/draft handling.
         // Permission revocation and deleted chats must erase rendered history,
         // even when a user is scrolling or using the chat selector.
         if(["history","chat-index"].includes(panel.dataset.livePanel) && panel.dataset.historyEnabled === "1" && (replacement.dataset.historyEnabled !== "1" || (panel.dataset.activeChat && panel.dataset.activeChat !== replacement.dataset.activeChat))) { replacePanel(panel,replacement); continue; }

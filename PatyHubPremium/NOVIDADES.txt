@@ -1,3 +1,11 @@
+PATYHUB 4.0.32
+
+- Check-up geral: Painel, Tarefas, Fila e Modelos do portal passam a refletir a Central selecionada, com os mesmos contadores, cards, abas, filtros e dados realmente sincronizados.
+- Sincronização de metadados e comandos autorizados separados e revogáveis, por computador e geração. Rascunhos, início sob consentimento permanente vigente, agendamento, pausa, retomada, cancelamento e modelos dentro do escopo existente; sem duplicar execução. Estado indisponível/offline nunca é apresentado como zero inventado.
+- Configurações no padrão do aplicativo, com cartões e formulários reais. Trabalho, Conhecimento e Controle mostram contagens reais autorizadas e identificam ações ainda locais. A matriz de paridade descreve as lacunas; exclusão remota de conversa ainda não foi habilitada.
+- Correção de corrida entre modal de autorização e atualização da interface. Portal desktop e móvel compartilham o mesmo renderizador de trabalho.
+- Validação física do Windows e paridade integral das funções locais ainda pendentes; nenhum conteúdo privado, credencial ou caminho completo é enviado por esse novo espelho.
+
 PATYHUB 4.0.31
 
 - Portal alinhado ao aplicativo: navegação, cabeçalho, rodapé, animação, conversas e interface adaptativa de desktop e celular.

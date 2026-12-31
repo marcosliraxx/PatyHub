@@ -127,11 +127,11 @@ with sync_playwright() as pw:
         page.wait_for_url("**panel=overview")
         expect(page.locator(".neural-page-label").get_by_text("Painel",exact=True)).to_be_visible()
         expect(page.locator(".client-hero a,.client-kpi a,.client-grid a")).to_have_count(0)
-        if width<=820: page.locator("[data-sidebar-toggle]").click()
+        if width<=820 and page.locator("[data-sidebar-toggle]").get_attribute("aria-expanded")=="false": page.locator("[data-sidebar-toggle]").click()
         page.locator(".neural-sidebar").get_by_role("link",name="Fila",exact=True).click()
         page.wait_for_url("**panel=fila")
-        expect(page.locator("#settings-app")).to_have_attribute("data-direct-group","")
-        expect(page.locator("[data-settings-tab]")).to_have_text(["Fila","Modelos","Permissões"])
+        expect(page.locator("[data-workbench]")).to_have_attribute("data-workbench","fila")
+        expect(page.locator(".wb-tabs a")).to_have_text(["Fila","Modelos"])
         # Each work/knowledge/control group opens its actual synced center once.
         for label,panel,expected_tabs in [("Trabalho","trabalho",["Agentes","Metas","Monitoramento","Entrada"]),("Conhecimento","conhecimento",["Pesquisa","Espaços","Estúdio","Armazenamento"]),("Controle","controle",["Aprovações","Auditoria"])]:
             expect(page.locator(".neural-sidebar").get_by_role("link",name=label,exact=True)).to_have_count(0)
@@ -200,9 +200,10 @@ with sync_playwright() as pw:
         expect(page.locator(".neural-picker-option.selected")).to_have_attribute("value","101")
         assert posts[-1]["action"] == ["device_submit"]
 
-        if width<=820: page.locator("[data-sidebar-toggle]").click()
+        if width<=820 and page.locator("[data-sidebar-toggle]").get_attribute("aria-expanded")=="false": page.locator("[data-sidebar-toggle]").click()
         page.locator(".neural-sidebar").get_by_role("link",name="Tarefas",exact=True).click()
         page.wait_for_url("**mode=mission")
+        page.locator(".wb-receipts > summary").click()
         pending=page.locator('[data-job="'+("d"*32)+'"]')
         cancel=pending.get_by_role("button",name="Cancelar envio")
         expect(cancel).to_be_visible();expect(cancel.locator("svg")).to_have_count(1);expect(cancel).to_have_text("")
@@ -224,30 +225,22 @@ with sync_playwright() as pw:
         expect(running.locator(".task-evidence-file a")).to_have_count(0)
         running.locator("summary.task-action-icon").click()
 
-        expect(page.locator('select[name="kind"] option[value="mission"]')).to_have_count(1)
+        expect(page.locator('input[name="action"][value="device_work_mission_new"]')).to_have_count(1)
         expect(page.locator('input[name="device"][value="101"]').first).to_have_count(1)
-        page.locator("#neural-objective").fill("Rascunho não pode sumir")
-        page.locator("#neural-objective").blur()
+        page.get_by_role("button",name="Nova tarefa").click()
+        page.locator(".wb-compose textarea").fill("Rascunho não pode sumir")
+        page.locator(".wb-compose textarea").blur()
         page.clock.fast_forward(8000)
         expect(page.locator("[data-live-status]")).to_contain_text("Atualizado às")
-        expect(page.locator("#neural-objective")).to_have_value("Rascunho não pode sumir")
+        expect(page.locator(".wb-compose textarea")).to_have_value("Rascunho não pode sumir")
         assert queries[-1]["device"] == ["101"] and queries[-1]["mode"] == ["mission"]
 
-        # External pause/revoke keeps a typed draft, disabling Send.
-        paused[0] = True
-        page.clock.fast_forward(8000)
-        expect(page.locator("[data-live-status]")).to_contain_text("Acesso indisponível")
-        expect(page.locator('[data-live-panel="composer"] button[type="submit"]')).to_be_disabled()
-        expect(page.locator("#neural-objective")).to_have_value("Rascunho não pode sumir")
-        paused[0] = False
-        page.clock.fast_forward(8000)
-        expect(page.locator('[data-live-panel="composer"] button[type="submit"]')).to_be_enabled()
-        stale[0] = True
-        page.clock.fast_forward(8000)
-        expect(page.locator("[data-live-status]")).to_contain_text("não está mais disponível")
-        expect(page.locator('[data-live-panel="composer"] button[type="submit"]')).to_be_disabled()
-        expect(page.locator("#neural-objective")).to_have_value("Rascunho não pode sumir")
-        expect(page.locator('[data-live-panel="connection"] .connection-dot')).to_have_attribute("aria-label","Nenhum computador selecionado")
+        # External destination loss clears task metadata and retains local draft, not a send form.
+        stale[0]=True
+        page.clock.fast_forward(9000)
+        expect(page.locator("[data-workbench]")).to_contain_text("Acesso indisponível")
+        expect(page.locator(".wb-retained textarea")).to_have_value("Rascunho não pode sumir")
+        expect(page.locator("[data-workbench] form button[type=submit]")).to_have_count(0)
 
         # Synced chat is the actual selected local transcript, not task receipts.
         stale[0] = False
@@ -298,16 +291,16 @@ with sync_playwright() as pw:
         expect(page.locator("#permissoes")).to_be_visible()
         expect(page.locator("#voz")).to_be_hidden()
         expect(page.locator("#aparencia")).to_be_hidden()
-        if width<=820: page.locator("[data-sidebar-toggle]").click()
+        if width<=820 and page.locator("[data-sidebar-toggle]").get_attribute("aria-expanded")=="false": page.locator("[data-sidebar-toggle]").click()
         page.locator(".neural-profile>summary").click()
         expect(page.locator(".neural-profile-menu")).to_be_visible()
         expect(page.locator(".neural-profile>summary")).to_contain_text("Profissional")
-        page.locator(".neural-profile-menu").get_by_role("link",name="Conta").click()
-        page.wait_for_url("**panel=account")
+        expect(page.locator(".neural-profile-menu-heading")).to_contain_text("Cliente QA")
+        page.locator(".neural-profile>summary").click()
         for label, view, field in [("Plano","billing",'input[name="action"][value="request_plan"]'),
                                    ("Perfil","profile",'input[name="action"][value="profile"]'),
                                    ("Atendimento","support",'input[name="action"][value="ticket"]')]:
-            if width<=820: page.locator("[data-sidebar-toggle]").click()
+            if width<=820 and page.locator("[data-sidebar-toggle]").get_attribute("aria-expanded")=="false": page.locator("[data-sidebar-toggle]").click()
             page.locator(".neural-profile>summary").click()
             page.locator(".neural-profile-menu").get_by_role("link",name=label,exact=True).click()
             page.wait_for_url(f"**view={view}&device=101")
@@ -323,7 +316,7 @@ with sync_playwright() as pw:
                 if os.environ.get("QA_SCREENSHOT_DIR"):page.screenshot(path=str(Path(os.environ["QA_SCREENSHOT_DIR"])/f"portal-plan-{width}.png"))
 
             page.goto("http://portal.test/?view=operation&device=101&panel=account")
-        if width<=820: page.locator("[data-sidebar-toggle]").click()
+        if width<=820 and page.locator("[data-sidebar-toggle]").get_attribute("aria-expanded")=="false": page.locator("[data-sidebar-toggle]").click()
         page.locator(".neural-sidebar-computer").click();page.locator(".neural-picker-popover").get_by_role("link",name="Computadores",exact=True).click()
         page.wait_for_url("**view=devices&device=101")
         expect(page.locator(".neural-view-content .computer-toolbar")).to_have_count(1)

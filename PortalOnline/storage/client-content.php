@@ -5,7 +5,9 @@ declare(strict_types=1);
 // real synchronized settings form and its device-scoped JSON endpoint.
 if(!isset($u,$contentView)||($u['role']??null)!=='client'){http_response_code(403);return;}
 ?><section class="neural-view-content" aria-label="<?=e($drawerTitle??'Central')?>">
-<?php if(in_array($contentView,['settings','fila','agentes','recursos','memoria','trabalho','conhecimento','controle'],true)):?>
+<?php if(in_array($contentView,['overview','tasks','fila'],true)):?>
+ <?php require __DIR__.'/workbench-view.php'; ?>
+<?php elseif(in_array($contentView,['settings','agentes','recursos','memoria','trabalho','conhecimento','controle'],true)):?>
   <?php if(!$selectedDevice||!entitlement($u)):?><p class="neural-view-note">Selecione um computador vinculado para configurar a Central.</p><a class="neural-secondary-link" href="<?=e(portal_view_url('devices',$selectedDeviceId))?>"><?=portal_icon('computer')?>Computadores</a>
   <?php else:
     $settingsEmbedded=true;$settingsContext=$contentView;$settingsDirectGroup=in_array($contentView,['agentes','recursos','memoria'],true)?$contentView:'';$id=$selectedDeviceId;$d=$selectedDevice;

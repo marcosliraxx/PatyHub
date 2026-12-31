@@ -18,9 +18,11 @@ WEB=ROOT/"web"
 VERSION=re.search(r'__version__\s*=\s*"([^"]+)"',(ROOT/"patyhub/__init__.py").read_text()).group(1)
 CSP=re.search(r'self.send_header\("Content-Security-Policy","([^"]+)"\)',(ROOT/"patyhub/server.py").read_text()).group(1)
 avatar_writes=[]
-portal_flags={"sync_history":True,"remote_update_saved":True,"remote_settings_saved":True,"remote_task_control_saved":False,"remote_task_control":False}
+portal_flags={"sync_history":True,"remote_update_saved":True,"remote_settings_saved":True,"remote_task_control_saved":False,"remote_task_control":False,"remote_work_saved":False,"remote_work":False,"remote_work_control_saved":False,"remote_work_control":False}
 portal_control_ack=False
 portal_control_refused=False
+portal_work_ack=False
+portal_work_control_ack=False
 portal_writes=[]
 A="a"*32;B="b"*32
 chats=[{"id":A,"title":"Revisão de projetos","updated_at":"2026-12-30T21:59:00+00:00"},{"id":B,"title":"Outro projeto","updated_at":"2026-12-30T21:58:00+00:00"}]
@@ -30,7 +32,7 @@ calls=[]
 mission_fixture={"id":"qa-task","title":"Tarefa de teste","status":"rascunho","objective":"Teste de layout","runs":[],"actions":[],"events":[],"changed":[],"context":[],"permissions":{}}
 account_fixture={"id":42,"name":"Cliente QA","email":"qa@example.invalid","plan":"Profissional"}
 def route(req):
-    global portal_control_ack, portal_control_refused
+    global portal_control_ack, portal_control_refused, portal_work_ack, portal_work_control_ack
     path=urlparse(req.request.url).path
     if path.startswith("/api/"):
         calls.append((req.request.method,path))
@@ -48,6 +50,14 @@ def route(req):
                 portal_flags[{"remote_chat":"sync_history","remote_update":"remote_update_saved","remote_settings":"remote_settings_saved","remote_task_control":"remote_task_control_saved"}[body["action"]]]=body["enabled"]
                 if body["action"]=="remote_task_control":
                     portal_flags["remote_task_control"]=body["enabled"]
+            if body.get("action")=="remote_work":
+                assert set(body)=={"action","enabled","allow_control","confirmed"} and body["confirmed"] is True
+                assert type(body["enabled"]) is bool and type(body["allow_control"]) is bool
+                assert body["enabled"] or not body["allow_control"]
+                portal_writes.append(body.copy())
+                portal_flags.update(remote_work_saved=body["enabled"],remote_work=body["enabled"],
+                                    remote_work_control_saved=body["enabled"] and body["allow_control"],
+                                    remote_work_control=body["enabled"] and body["allow_control"])
             if body.get("action")=="account_profile_save":
                 assert set(body)=={"action","name"}
                 account_fixture["name"]=body["name"]
@@ -59,7 +69,7 @@ def route(req):
             if body.get("action")=="account_avatar_remove":
                 assert set(body)=={"action"}
                 account_fixture.pop("avatar",None)
-            value.update(mode="account",enabled=True,connected=True,licensed=True,account_verified=True,device_name="Computador QA",account=account_fixture,**portal_flags,portal_permissions={"confirmed":True,"chat":True,"history":True,"update":True,"settings":True,"control":portal_control_ack},remote_update_supported=True,plan_details={"name":"Profissional","description":"Plano de teste","price_cents":10000,"active":True})
+            value.update(mode="account",enabled=True,connected=True,licensed=True,account_verified=True,device_name="Computador QA",account=account_fixture,**portal_flags,portal_permissions={"confirmed":True,"chat":True,"history":True,"update":True,"settings":True,"control":portal_control_ack,"work":portal_work_ack,"work_control":portal_work_control_ack},remote_update_supported=True,plan_details={"name":"Profissional","description":"Plano de teste","price_cents":10000,"active":True})
         elif path=="/api/missions/qa-task":value.update(mission_fixture)
         elif path=="/api/mission/prepare":value.update(providers=[{"id":1,"name":"Ollama local","model":"llama3.2:1b","url":"http://localhost:11434/v1","adapter":"openai","connection_status":"tested","consent_token":"qa-token"}],standing_approval=False)
         elif path=="/api/autonomy":value.update(policy={"enabled":True},jobs=[],counts={},scheduled=0)
@@ -81,8 +91,8 @@ with sync_playwright() as pw:
     for w,h in ((1440,900),(390,844)):
         account_fixture["name"]="Cliente QA";account_fixture.pop("avatar",None)
         mission_fixture.update(status="rascunho",events=[],runs=[])
-        portal_flags.update(sync_history=True,remote_update_saved=True,remote_settings_saved=True,remote_task_control_saved=False,remote_task_control=False)
-        portal_control_ack=False;portal_control_refused=False
+        portal_flags.update(sync_history=True,remote_update_saved=True,remote_settings_saved=True,remote_task_control_saved=False,remote_task_control=False,remote_work_saved=False,remote_work=False,remote_work_control_saved=False,remote_work_control=False)
+        portal_control_ack=False;portal_control_refused=False;portal_work_ack=False;portal_work_control_ack=False
         page=browser.new_page(viewport={"width":w,"height":h})
         errors=[]
         if w>850:page.add_init_script("window.__patyNativeWindow=true;window.__nativeRoutes=[];window.open=(url)=>{window.__nativeRoutes.push(url);return null}")
@@ -215,6 +225,41 @@ with sync_playwright() as pw:
                     {"action":"remote_task_control","enabled":True,"confirmed":True},
                     {"action":"remote_task_control","enabled":True,"confirmed":True},
                     {"action":"remote_task_control","enabled":False,"confirmed":True}]
+                # Work metadata and mutating controls have separate opt-ins, neither automatic.
+                sync=page.get_by_role("switch",name="Sincronização do trabalho")
+                work_control=page.get_by_role("switch",name="Comandos do trabalho")
+                expect(sync).to_have_attribute("aria-checked","false")
+                expect(work_control).to_be_disabled()
+                before=len(portal_writes)
+                sync.click()
+                expect(page.locator("#modal")).to_contain_text("não recebe conteúdo, caminhos privados")
+                assert len(portal_writes)==before
+                page.locator("#modal").get_by_role("button",name="Autorizar",exact=True).click()
+                expect(sync).to_have_text("Pendente")
+                expect(work_control).to_have_attribute("aria-checked","false")
+                portal_work_ack=True;expect(sync).to_have_text("Ativo",timeout=10000)
+                work_control.click()
+                expect(page.locator("#modal")).to_contain_text("Não transfere novas autorizações")
+                assert len(portal_writes)==before+1
+                page.locator("#modal").get_by_role("button",name="Autorizar",exact=True).click()
+                expect(work_control).to_have_text("Pendente")
+                portal_work_control_ack=True;expect(work_control).to_have_text("Ativo",timeout=10000)
+                work_control.click()
+                expect(work_control).to_have_attribute("aria-checked","false")
+                expect(sync).to_have_attribute("aria-checked","true")
+                work_control.click();page.locator("#modal").get_by_role("button",name="Autorizar",exact=True).click()
+                expect(work_control).to_have_attribute("aria-checked","true")
+                sync.click()
+                expect(sync).to_have_text("Desativado")
+                expect(work_control).to_have_text("Desativado")
+                expect(work_control).to_be_disabled()
+                assert portal_writes[before:]==[
+                    {"action":"remote_work","enabled":True,"allow_control":False,"confirmed":True},
+                    {"action":"remote_work","enabled":True,"allow_control":True,"confirmed":True},
+                    {"action":"remote_work","enabled":True,"allow_control":False,"confirmed":True},
+                    {"action":"remote_work","enabled":True,"allow_control":True,"confirmed":True},
+                    {"action":"remote_work","enabled":False,"allow_control":False,"confirmed":True}]
+                expect(page.get_by_role("switch",name="Excluir conversas sincronizadas pelo portal")).to_have_count(0)
                 if os.getenv("QA_SCREENSHOT_DIR"):page.screenshot(path=str(Path(os.environ["QA_SCREENSHOT_DIR"])/f"permissoes-{w}.png"),animations="disabled")
         page.get_by_role("button",name="Aparência").click()
         expect(page.locator("#content")).to_contain_text("Nuvem neural")

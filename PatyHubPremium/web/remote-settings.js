@@ -71,7 +71,7 @@
     if(sidebarName)sidebarName.textContent=displayName;
     if(sidebarPlan)sidebarPlan.textContent=verified?(typeof identity.plan==="string"&&identity.plan.trim()?identity.plan:"Conta licenciada"):"Conta não confirmada";
     if(grant){
-      const flags=state?.portal_permissions||{},authorized=verified&&state?.connected===true&&flags.confirmed===true&&[flags.chat,flags.history,flags.update,flags.settings,flags.control].some(v=>v===true);
+      const flags=state?.portal_permissions||{},authorized=verified&&state?.connected===true&&flags.confirmed===true&&[flags.chat,flags.history,flags.update,flags.settings,flags.control,flags.work,flags.work_control].some(v=>v===true);
       const label=authorized?"Acesso remoto autorizado":"Acesso remoto não confirmado";
       grant.setAttribute("aria-label",label);grant.title=label;grant.classList.toggle("enabled",authorized);grant.innerHTML=ico("shield");
     }
@@ -116,18 +116,26 @@
   async function renderHosted(root,manage=false){
     root.innerHTML='<div id="patyHostedBody" role="status">Conferindo este computador…</div>';
     const target=root.querySelector("#patyHostedBody");if(!target)return;
-    let busy=false,lastRenderKey="";
-    const stateKey=d=>JSON.stringify([d.enabled,d.mode,d.licensed,d.account_verified,d.connected,d.device_name,d.message,d.account,d.sync_history,d.remote_update,d.remote_update_supported,d.remote_settings,d.remote_update_saved,d.remote_settings_saved,d.remote_task_control_saved,d.remote_task_control,d.portal_permissions]);
+    let busy=false,lastRenderKey="",refreshPending=null,mutating=false;
+    const stateKey=d=>JSON.stringify([d.enabled,d.mode,d.licensed,d.account_verified,d.connected,d.device_name,d.message,d.account,d.sync_history,d.remote_update,d.remote_update_supported,d.remote_settings,d.remote_update_saved,d.remote_settings_saved,d.remote_task_control_saved,d.remote_task_control,d.remote_work_saved,d.remote_work,d.remote_work_control_saved,d.remote_work_control,d.portal_permissions]);
     async function refreshHosted(){
-      if(busy||!target.isConnected)return;
+      if(busy||mutating||!target.isConnected)return;
       busy=true;
-      try{const ctl=new AbortController(),timer=setTimeout(()=>ctl.abort(),8000);try{render(await api("/api/hosted-mobile/settings","GET",undefined,ctl.signal))}finally{clearTimeout(timer)}}
-      catch(e){if(target.isConnected)addPageError(root,e)}
-      finally{busy=false}
+      refreshPending=(async()=>{
+        try{const ctl=new AbortController(),timer=setTimeout(()=>ctl.abort(),8000);try{render(await api("/api/hosted-mobile/settings","GET",undefined,ctl.signal))}finally{clearTimeout(timer)}}
+        catch(e){if(target.isConnected)addPageError(root,e)}
+        finally{busy=false;refreshPending=null}
+      })();
+      await refreshPending;
     }
     async function grantChange(action,wanted,button,key,extra={}){
-      if(!button.isConnected){addPageError(root,Error("As permissões mudaram. Confira o estado atual e tente novamente."));return;}
-      if(busy||button.disabled)return;busy=true;button.disabled=true;
+      if(mutating||button.disabled)return;
+      mutating=true;
+      // A poll must not discard a confirmed request. Finish the in-flight
+      // read, then reject only if the permission row/identity actually changed.
+      if(refreshPending)await refreshPending;
+      if(!button.isConnected){mutating=false;addPageError(root,Error("As permissões mudaram. Confira o estado atual e tente novamente."));return;}
+      busy=true;button.disabled=true;
       try{
         const result=await timedPost("/api/hosted-mobile/settings",{action,enabled:wanted,confirmed:true,...extra},30000);
         render(result);
@@ -139,7 +147,7 @@
       }catch(e){
         if(target.isConnected)addPageError(root,e);
         try{render(await api("/api/hosted-mobile/settings"))}catch(_){}
-      }finally{busy=false;if(button.isConnected)button.disabled=false}
+      }finally{busy=false;mutating=false;if(button.isConnected)button.disabled=false}
     }
     function render(d){
       if(!target.isConnected)return;const key=stateKey(d);if(key===lastRenderKey)return;lastRenderKey=key;target.replaceChildren();renderAccountChip(d);
@@ -149,17 +157,19 @@
           ["Conversas e histórico","Sincroniza mensagens e histórico privado",Boolean(d.sync_history),"remote_chat","sync_history",{sync_history:!d.sync_history},d.portal_permissions?.history],
           ["Atualizações","Instala somente versões oficiais",Boolean(d.remote_update_saved??d.remote_update),"remote_update","remote_update",{},d.portal_permissions?.update],
           ["Configurações","Sincroniza ajustes e instruções · sem chaves e senhas",Boolean(d.remote_settings_saved??d.remote_settings),"remote_settings","remote_settings",{},d.portal_permissions?.settings],
-          ["Controle de tarefas","Pausar, retomar e cancelar somente tarefas iniciadas pelo portal neste computador",Boolean(d.remote_task_control_saved??d.remote_task_control),"remote_task_control","remote_task_control",{},d.remote_task_control===true&&d.portal_permissions?.control===true]
+          ["Controle de tarefas","Pausar, retomar e cancelar somente tarefas iniciadas pelo portal neste computador",Boolean(d.remote_task_control_saved??d.remote_task_control),"remote_task_control","remote_task_control",{},d.remote_task_control===true&&d.portal_permissions?.control===true],
+          ["Sincronização do trabalho","Painel, tarefas, fila, modelos e equipe: contadores, títulos, nomes, estados e metadados dos arquivos verificados",Boolean(d.remote_work_saved??d.remote_work),"remote_work","remote_work",{allow_control:false},d.remote_work===true&&d.portal_permissions?.work===true],
+          ["Comandos do trabalho","Envia e controla tarefas e modelos dentro das permissões desta Central",Boolean(d.remote_work_control_saved??d.remote_work_control),"remote_work","remote_work_control",{enabled:true,allow_control:!Boolean(d.remote_work_control_saved??d.remote_work_control)},d.remote_work_control===true&&d.portal_permissions?.work_control===true]
         ];
         for(const [label,scope,enabled,action,key,extra,ack] of indicators){
           const row=el("div",null,"permission-row"),copy=el("div",null,"permission-copy"),actions=el("div",null,"permission-actions");
           const pending=enabled&&(!d.portal_permissions?.confirmed||ack!==true);
           copy.append(el("strong",label),el("small",scope+(pending?" · aguardando confirmação":"")));
-          const btn=el("button",null,"permission-switch");btn.type="button";btn.setAttribute("role","switch");btn.setAttribute("aria-label",label);btn.setAttribute("aria-checked",String(enabled));btn.disabled=!enabled&&(!d.licensed||action==="remote_update"&&!d.remote_update_supported);
-          const track=el("span",null,"permission-track");track.setAttribute("aria-hidden","true");btn.append(track,el("span",enabled?(action==="remote_task_control"&&pending?"Pendente":"Ativo"):"Desativado"));
+          const btn=el("button",null,"permission-switch");btn.type="button";btn.setAttribute("role","switch");btn.setAttribute("aria-label",label);btn.setAttribute("aria-checked",String(enabled));btn.disabled=!enabled&&(!d.licensed||action==="remote_update"&&!d.remote_update_supported||key==="remote_work_control"&&!d.remote_work_saved);
+          const track=el("span",null,"permission-track");track.setAttribute("aria-hidden","true");btn.append(track,el("span",enabled?((action==="remote_task_control"||action==="remote_work")&&pending?"Pendente":"Ativo"):"Desativado"));
           btn.onclick=()=>{
             if(enabled)return grantChange(action,false,btn,key,extra);
-            const explanation=action==="remote_task_control"?scope+". Não permite controlar tarefas locais nem de outros computadores. A autorização é exclusiva desta vinculação com a tua conta e pode ser revogada aqui.":scope+". A autorização fica restrita à tua conta no portal e pode ser revogada.";
+            const explanation=key==="remote_work"?scope+". Também sincroniza totais das áreas de trabalho e conhecimento, nomes de arquivos, tamanho e hash de verificação; não recebe conteúdo, caminhos privados, objetivos, relatórios, chaves ou senhas. Os dados são exclusivos deste vínculo entre computador e conta. Revogar interrompe a sincronização e os comandos do trabalho.":key==="remote_work_control"?scope+". Permite criar rascunhos em pastas de trabalho isoladas e iniciar rascunhos autorizados por consentimento permanente vigente; enviar e agendar novas tarefas para a fila dentro do escopo já autorizado, pausar, retomar ou cancelar tarefas da fila, pausar, retomar ou cancelar tarefas em andamento, cancelar ações do operador, iniciar modelos já autorizados e cancelar fluxos. Não transfere novas autorizações, arquivos, pastas, credenciais nem concede acesso irrestrito. Revoga aqui a qualquer momento.":action==="remote_task_control"?scope+". Não permite controlar tarefas locais nem de outros computadores. A autorização é exclusiva desta vinculação com a tua conta e pode ser revogada aqui.":scope+". A autorização fica restrita à tua conta no portal e pode ser revogada.";
             confirm("Autorizar "+label.toLowerCase()+"?",explanation,()=>grantChange(action,true,btn,key,extra),"Autorizar",false);
           };
           actions.append(btn);row.append(copy,actions);target.append(row);

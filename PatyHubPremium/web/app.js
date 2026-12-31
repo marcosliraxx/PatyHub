@@ -32,7 +32,7 @@ const icons={
   sparkle:'<path d="m12 2 2.7 7.3L22 12l-7.3 2.7L12 22l-2.7-7.3L2 12l7.3-2.7L12 2Z"/>'
 };
 function ico(name){return '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">'+(icons[name]||icons.info)+'</svg>'}
-const VERSION = document.querySelector("meta[name=paty-version]")?.content||"4.0.31";
+const VERSION = document.querySelector("meta[name=paty-version]")?.content||"4.0.32";
 const TOKEN = $('meta[name="paty-token"]').content;
 let data={providers:[],catalogue:[],agents:[],missions:[],settings:{},platform:{},chats:[],assistant_profile:{}}, mission=null, page=window.PatyHubWorkspace.initial||"chat", missionId=null, missionTab="runs";
 const chatFollow=new Set(),deletedChats=new Set();
@@ -525,10 +525,16 @@ function render(force=false){
   const ollamaOpen=target.querySelector("details.provider-setup[open]")!=null;
   const oldLog=$("#chatLog"),oldId=oldLog?.dataset.chat,oldTop=oldLog?.scrollTop||0;
   const stick=!oldLog||oldLog.scrollHeight-oldLog.scrollTop-oldLog.clientHeight<100;
+  // Keep the live portal-permission mount across local state refreshes.
+  // A pending confirmation references its actual row; remounting a fresh
+  // empty panel here could discard the user's confirmed request.
+  const portalMount=page==="settings"?target.querySelector("#portalPermissionMount"):null;
   target.innerHTML=html;lastRender=html;
+  const nextPortalMount=page==="settings"?target.querySelector("#portalPermissionMount"):null;
+  if(portalMount&&nextPortalMount)nextPortalMount.replaceWith(portalMount);
   for(const el of target.querySelectorAll("details.provider-compact"))if(openProviders.includes(el.dataset.provider))el.open=true;
   if(ollamaOpen){const el=target.querySelector("details.provider-setup");if(el)el.open=true;}
-  if(page==="settings")window.PatyRemoteSettings?.mountPermissions?.($("#portalPermissionMount"));
+  if(page==="settings"&&!portalMount)window.PatyRemoteSettings?.mountPermissions?.($("#portalPermissionMount"));
   if(editableFocus){const el=$("#"+editableFocus);if(el){el.focus({preventScroll:true});try{el.setSelectionRange(selection[0],selection[1])}catch(e){}}}
   const log=$("#chatLog");if(page==="chat"&&log){if(chatFollow.delete(chatKey())||stick||oldId!==log.dataset.chat)log.scrollTop=log.scrollHeight;else log.scrollTop=oldTop;}if(page==="chat")syncChatComposer();syncPresence();
 }

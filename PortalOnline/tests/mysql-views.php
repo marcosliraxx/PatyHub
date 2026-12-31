@@ -6,7 +6,7 @@ $src=$argv[1]??'';$live=$argv[2]??'';$view=$argv[3]??'';
 $routes=['admin','admin_clients','admin_plans','admin_orders','admin_support','account','billing','downloads','devices','operation','profile','support'];
 if(!is_dir($src)||!is_file($live)||!in_array($view,$routes,true))throw new RuntimeException('Argumentos QA inválidos.');
 $dir=$src.'/viewqa-'.bin2hex(random_bytes(6));mkdir($dir,0700);$prefix='phqav_'.bin2hex(random_bytes(4)).'_';
-$files=['portal.php','portal-schema.php','account-schema.php','account-devices.php','settings-sync.php','chat-sync.php','admin-view.php','customer-view.php','customer-helpers.php','client-assistant.php','device-update-view.php','client-history.php','avatar.php','branding.php'];
+$files=['portal.php','portal-schema.php','account-schema.php','account-devices.php','work-sync.php','settings-sync.php','chat-sync.php','admin-view.php','customer-view.php','customer-helpers.php','client-assistant.php','device-update-view.php','client-history.php','avatar.php','branding.php'];
 try{
  foreach($files as $name){file_put_contents($dir.'/'.$name,str_replace('ph_',$prefix,file_get_contents($src.'/'.$name)));chmod($dir.'/'.$name,0600);}
  file_put_contents($dir.'/portal-config.php',"<?php return require ".var_export($live,true).";\n");chmod($dir.'/portal-config.php',0600);

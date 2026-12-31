@@ -256,7 +256,7 @@ body.client-neural:has(.drawer-open){overflow:hidden}
 .neural-profile-menu a,.neural-profile-menu form button,.neural-settings-popover a{display:flex;align-items:center;gap:9px;padding:10px 9px;text-align:left;font-size:13px;border-radius:7px;color:#d6f2eb;background:transparent;border:0;width:100%}
 .neural-profile-menu a:hover,.neural-profile-menu form button:hover,.neural-settings-popover a:hover,.neural-settings-popover a[aria-current=page]{background:#173c45}
 .neural-profile-menu svg,.neural-settings-popover svg{width:17px;height:17px}
-.neural-profile-menu form{max-width:none;margin:0}
+.neural-profile-menu form{max-width:none;margin:0}.neural-profile-menu-heading{display:grid;gap:3px;padding:9px 10px;border-bottom:1px solid #315b65;margin-bottom:5px;overflow-wrap:anywhere}.neural-profile-menu-heading strong{font-size:13px}.neural-profile-menu-heading small{color:#9cb8bc;font-size:11px}
 .neural-activity{grid-area:activity;justify-self:center;display:flex;flex-wrap:wrap;justify-content:center;gap:6px;width:100%;min-width:0}
 .neural-control{font-size:11px}
 .neural-control:disabled{opacity:.48;cursor:not-allowed}

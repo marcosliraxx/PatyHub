@@ -15,18 +15,18 @@ final class Result {
     public function fetchColumn(): mixed {return $this->value;}
 }
 final class FixtureDb {
-    public array $users=[], $codes=[], $devices=[], $jobs=[], $grants=[], $chats=[], $messages=[], $plans=[1=>1,2=>1];
+    public array $users=[], $codes=[], $devices=[], $jobs=[], $grants=[], $chats=[], $messages=[], $work=[], $plans=[1=>1,2=>1];
     private ?array $backup=null;
     public int $last=0;
     public function beginTransaction(): bool {
         if ($this->backup!==null) throw new LogicException('nested transaction');
-        $this->backup=[$this->users,$this->codes,$this->devices,$this->jobs,$this->last,$this->grants,$this->plans,$this->chats,$this->messages];
+        $this->backup=[$this->users,$this->codes,$this->devices,$this->jobs,$this->last,$this->grants,$this->plans,$this->chats,$this->messages,$this->work];
         return true;
     }
     public function commit(): bool {$this->backup=null;return true;}
     public function rollBack(): bool {
         if($this->backup===null)throw new LogicException('no transaction');
-        [$this->users,$this->codes,$this->devices,$this->jobs,$this->last,$this->grants,$this->plans,$this->chats,$this->messages]=$this->backup;
+        [$this->users,$this->codes,$this->devices,$this->jobs,$this->last,$this->grants,$this->plans,$this->chats,$this->messages,$this->work]=$this->backup;
         $this->backup=null;return true;
     }
     public function lastInsertId(): string {return (string)$this->last;}
@@ -41,6 +41,14 @@ function q(string $sql,array $p=[]): Result {
     // Strip lock syntax only to dispatch fixture operations. Actual source
     // retains locking; this fixture does not model MySQL locking semantics.
     $s=str_replace(' for update','',$s);
+    if(str_starts_with($s,'select revision,digest,allow_control,payload,updated from ph_device_work'))return new Result($d->work[implode(':',$p)]??false);
+    if(str_starts_with($s,'delete from ph_device_work where device_id=?')){foreach($d->work as $k=>$row)if($row['device_id']===(int)$p[0])unset($d->work[$k]);return new Result;}
+    if(str_starts_with($s,'insert into ph_device_work')){[$id,$gen,$rev,$digest,$control,$payload,$updated]=$p;$d->work[$id.':'.$gen]=['device_id'=>(int)$id,'generation'=>$gen,'revision'=>$rev,'digest'=>$digest,'allow_control'=>$control,'payload'=>$payload,'updated'=>$updated];return new Result;}
+    if(str_starts_with($s,'update ph_device_work set updated=?')){[$stamp,$id,$gen,$rev,$digest]=$p;$key=$id.':'.$gen;if(isset($d->work[$key])&&$d->work[$key]['revision']===$rev&&$d->work[$key]['digest']===$digest)$d->work[$key]['updated']=$stamp;return new Result;}
+    if(str_starts_with($s,'select id,delivery,message,created from ph_device_jobs where device_id=?'))return new Result(false);
+    if(str_starts_with($s,'update ph_device_jobs set delivery=rejected,message=compartilhamento de trabalho revogado')||str_starts_with($s,'update ph_device_jobs set delivery=rejected,message=autorização de trabalho mudou')){
+      foreach($d->jobs as &$j)if($j['device_id']===(int)$p[0]&&$j['generation']===$p[1]&&$j['kind']==='work_control'&&in_array($j['delivery'],['pending','sent'],true))$j['delivery']='rejected';unset($j);return new Result;
+    }
     if(str_starts_with($s,'select active from ph_plans where id=?'))return new Result($d->plans[(int)$p[0]]??false);
     if(str_starts_with($s,'select password_hash from ph_users where id=?'))return new Result($d->users[(int)$p[0]]['password_hash']??false);
     if(str_starts_with($s,'select * from ph_device_authorizations where request_id=?'))return new Result($d->grants[$p[0]]??false);
@@ -375,6 +383,34 @@ settings_clear_user((int)$a['id']);
 check($db->devices[$ida]['allow_task_control']===0&&$db->devices[$ida]['task_control_revision']===''&&$db->devices[$idb]['allow_task_control']===1,'account-wide password/block cleanup revokes only owned task-control grants');
 $snap['snapshot']['policy']['control']=false;device($ta,$ga,'poll',$snap);
 rejects(fn()=>task_control_request($a,$ida,$controlTarget,str_repeat('c',32),'resume'),'revocation prevents control');
+// Native work sync: bounded catalog, digest heartbeat, ownership and scheduling.
+$wid=substr(hash('sha256','native-queue'),0,32);$wrev=str_repeat('e',32);
+$counts=array_fill_keys(['missions','active','completed','failed','agents','agents_enabled','queue_total','queued','running','review','templates','workflows','operators'],0);$counts['missions']=2;$counts['agents']=6;$counts['queue_total']=1;
+$future=time()+86400;
+$workPayload=['counts'=>$counts,'states'=>['missions'=>['rascunho'=>2],'queue'=>['queued'=>1],'operators'=>[]],'queue_policy'=>['enabled'=>true,'paused'=>false,'can_dispatch'=>true,'can_computer'=>false,'desktop_available'=>false],
+ 'summary'=>['goals'=>2],'missions'=>[['id'=>str_repeat('1',32),'title'=>'C:'.chr(92).'Private'.chr(92).'secret.txt','status'=>'rascunho','objective'=>'DO NOT SHARE']],
+ 'agents'=>[['id'=>str_repeat('2',32),'name'=>'Equipe','enabled'=>true,'role'=>'PRIVATE']],
+ 'queue'=>[['id'=>$wid,'title'=>'Etapa','kind'=>'mission','status'=>'queued','hold'=>false,'not_before'=>$future,'controls'=>['cancel','pause']]],
+ 'operators'=>[],'templates'=>[],'workflows'=>[]];
+$wire=json_encode($workPayload,JSON_UNESCAPED_UNICODE);$digest=hash('sha256',$wire);
+$ws=['snapshot'=>['policy'=>['work'=>true,'work_control'=>true,'mission'=>true],
+ 'work_sync'=>['revision'=>$wrev,'digest'=>$digest,'control'=>true,'payload'=>$wire]]];
+$answer=device($ta,$ga,'poll',$ws);check($answer['work_ack']===$digest&&$answer['policy_ack']['work_control']===true,'real work snapshot acknowledged');
+$work=work_read($db->devices[$ida]);check($work['counts']['missions']===2&&$work['counts']['agents']===6&&$work['queue'][0]['not_before']===$future,'exact local counts, future epoch and queue state preserved');
+check(!str_contains(json_encode($work),'secret.txt')&&!str_contains(json_encode($work),'DO NOT SHARE')&&!str_contains(json_encode($work),'PRIVATE'),'workspace mirror strips paths/objectives/roles');
+check(work_read($db->devices[$idb])===null,'other device does not receive local mirror');
+$db->work[$ida.':'.$ga]['updated']=time()-31;
+$stale=work_read($db->devices[$ida]);check($stale['stale']===true&&!$stale['allow_control']&&$stale['queue'][0]['controls']===[],'stale local catalog never grants controls');
+unset($ws['snapshot']['work_sync']['payload']);check(device($ta,$ga,'poll',$ws)['work_ack']===$digest,'unchanged mirror acknowledges digest heartbeat without payload');
+$ws['snapshot']['work_sync']['digest']=str_repeat('a',64);check(device($ta,$ga,'poll',$ws)['work_ack']===null,'unseen digest cannot assert freshness');
+$ws['snapshot']['work_sync']['digest']=$digest;
+device($ta,$ga,'poll',$ws);
+$_POST=['device'=>(string)$ida,'request_id'=>substr(hash('sha256','work-pause'),0,32),'revision'=>$wrev,'source'=>'queue','target'=>$wid,'operation'=>'pause'];
+rejects(fn()=>acc_web_action('device_work_control',$b),'foreign account cannot use local work controls');
+try{acc_web_action('device_work_control',$a);}catch(Redirected $r){}
+$wcommand=device($ta,$ga,'poll',$ws)['command'];check($wcommand['kind']==='work_control'&&json_decode($wcommand['objective'],true)['target']===$wid,'local control uses exact grant-bound target');
+$ws['snapshot']['policy']['work']=false;$ws['snapshot']['policy']['work_control']=false;unset($ws['snapshot']['work_sync']);
+device($ta,$ga,'poll',$ws);check(work_read($db->devices[$ida])===null,'opt-out deletes work metadata');
 $rid3=str_repeat('3',32);submit($a,$ida,$rid3);
 device($ta,$gc,'activate');
 check($db->jobs[$rid3]['delivery']==='cancelled','generation change retires pending tasks');

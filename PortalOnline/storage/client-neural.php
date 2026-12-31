@@ -13,7 +13,7 @@ $panel=in_array($panel,['settings','account','overview','fila','agentes','recurs
 $drawerView=in_array($view,['billing','downloads','devices','profile','support'],true)?($view==='downloads'?'devices':$view):'';
 if(!$drawerView&&$panel==='overview')$drawerView='overview';
 if(!$drawerView&&in_array($panel,['settings','account','fila','agentes','recursos','memoria','trabalho','conhecimento','controle'],true))$drawerView=$panel;
-$contentView=$drawerView;$contentOpen=$contentView!=='';
+$contentView=$drawerView?:($mode==='mission'?'tasks':'');$contentOpen=$contentView!=='';
 $drawerTitle=['settings'=>'Configurações','account'=>'Conta','overview'=>'Painel','devices'=>'Computadores','billing'=>'Plano','profile'=>'Perfil','support'=>'Atendimento','fila'=>'Fila','agentes'=>'Agentes','recursos'=>'Recursos','memoria'=>'Memória','trabalho'=>'Trabalho','conhecimento'=>'Conhecimento','controle'=>'Controle'][$drawerView]??'';
 $pageLabel=$drawerTitle?:($mode==='mission'?'Tarefas':'Paty');
 $chatSuffix='';if(!empty($selectedDevice['allow_history'])&&$mode!=='mission'){
@@ -28,7 +28,7 @@ $contextView=$view==='downloads'?'devices':$view;
 $visiblePanel=$contentView==='overview'?'overview':(in_array($contentView,['settings','account','fila','agentes','recursos','memoria','trabalho','conhecimento','controle'],true)?$contentView:'');
 $refreshUrl=portal_view_url($contextView,$selectedDeviceId,$mode,$visiblePanel).$chatSuffix;
 ?>
-<div class="client-shell neural-shell<?=$contentOpen?' neural-content-view':''?>" id="portal-shell" data-active-device="<?=e($selectedDeviceId)?>" data-live-settings="<?=in_array($contentView,['settings','fila','agentes','recursos','memoria','trabalho','conhecimento','controle'],true)?'1':'0'?>">
+<div class="client-shell neural-shell<?=$contentOpen?' neural-content-view':''?>" id="portal-shell" data-active-device="<?=e($selectedDeviceId)?>" data-live-settings="<?=in_array($contentView,['settings','agentes','recursos','memoria','trabalho','conhecimento','controle'],true)?'1':'0'?>">
 <div class="neural-titlebar"><a class="neural-brand" href="<?=e(portal_view_url('operation',$selectedDeviceId))?>" title="Central PatyHub"><img src="<?=e(brand_logo_url())?>" width="30" height="30" alt=""><span><b><?=e(brand_name())?></b></span></a></div>
 <main class="neural-main">
 <?php if(($error??'')!==''||($flash??'')!==''):?><div class="neural-notices" aria-label="Avisos"><?php if(($error??'')!==''):?><div class="neural-alert error" role="alert"><span><?=e($error)?></span><button type="button" data-notice-dismiss aria-label="Fechar aviso" title="Fechar"><?=portal_icon('close')?></button></div><?php endif?><?php if(($flash??'')!==''):?><div class="neural-alert success" role="status" data-notice-auto><span><?=e($flash)?></span><button type="button" data-notice-dismiss aria-label="Fechar aviso" title="Fechar"><?=portal_icon('close')?></button></div><?php endif?></div><?php endif?>

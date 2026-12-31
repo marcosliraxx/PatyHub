@@ -42,6 +42,7 @@ function settings_clear(int $id):void{
 // so installation-specific portal.php need not be replaced.
 function settings_clear_user(int $uid):void{
  q("UPDATE ph_devices SET allow_task_control=0,task_control_revision='' WHERE user_id=?",[$uid]);
+ if(function_exists('work_clear_user'))work_clear_user($uid);
  foreach(q('SELECT id FROM ph_devices WHERE user_id=?',[$uid])->fetchAll() as $d)settings_clear((int)$d['id']);
 }
 function settings_text_valid(string $s):bool{return strlen($s)<=SETTINGS_TEXT_MAX&&preg_match('//u',$s)===1&&preg_match_all('/./us',$s)<=2000000;}
