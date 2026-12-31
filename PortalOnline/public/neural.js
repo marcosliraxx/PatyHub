@@ -32,6 +32,16 @@
       el.classList.toggle("active",active);el.setAttribute("aria-pressed",String(active));
     }
   }
+  const sidebarToggle=shell.querySelector("[data-sidebar-toggle]"), mobile=window.matchMedia("(max-width:820px)");
+  const sidebarKey="patyhub-sidebar-collapsed";
+  let desktopCollapsed=false;
+  try{desktopCollapsed=localStorage.getItem(sidebarKey)==="1"}catch{}
+  function sidebarState(){
+    const open=mobile.matches?shell.classList.contains("sidebar-visible"):!desktopCollapsed;
+    shell.classList.toggle("sidebar-collapsed",!mobile.matches&&desktopCollapsed);
+    if(sidebarToggle){sidebarToggle.setAttribute("aria-expanded",String(open));sidebarToggle.setAttribute("aria-label",open?"Recolher navegação":"Expandir navegação");sidebarToggle.title=open?"Recolher navegação":"Expandir navegação"}
+  }
+  sidebarState();mobile.addEventListener?.("change",()=>{shell.classList.remove("sidebar-visible");sidebarState()});
   shell.addEventListener("click",event=>{
     const control=event.target.closest?.("[data-remote-kind]");
     if(control&&!control.disabled){
@@ -40,14 +50,16 @@
       chooseKind(next);
     }
     const toggle=event.target.closest?.("[data-sidebar-toggle]");
-    if(toggle){const open=shell.classList.toggle("sidebar-visible");toggle.setAttribute("aria-expanded",String(open))}
+    if(toggle){if(mobile.matches)shell.classList.toggle("sidebar-visible");else{desktopCollapsed=!desktopCollapsed;try{localStorage.setItem(sidebarKey,desktopCollapsed?"1":"0")}catch{}}sidebarState()}
+    const navGroup=event.target.closest?.(".neural-nav-group>summary");
+    if(navGroup)for(const group of shell.querySelectorAll(".neural-nav-group[open]"))if(group!==navGroup.parentElement)group.open=false;
     const menu=event.target.closest?.(".neural-picker,.neural-profile");
     for(const d of shell.querySelectorAll(".neural-picker[open],.neural-profile[open]"))if(menu!==d&&!d.contains(event.target))d.open=false;
   });
   document.addEventListener("keydown",event=>{
     if(event.key==="Escape"){
       for(const d of shell.querySelectorAll(".neural-picker[open],.neural-profile[open]")){d.open=false;d.querySelector("summary")?.focus()}
-      shell.classList.remove("sidebar-visible");shell.querySelector("[data-sidebar-toggle]")?.setAttribute("aria-expanded","false");
+      if(mobile.matches){shell.classList.remove("sidebar-visible");sidebarState()}
     }
   });
   shell.addEventListener("keydown", event => {

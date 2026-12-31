@@ -12,7 +12,7 @@ class AutonomyShellTest(unittest.TestCase):
         queue=(WEB/"autonomy.js").read_text(encoding="utf-8")
         css=(WEB/"workflows.css").read_text(encoding="utf-8")
         index=(WEB/"index.html").read_text(encoding="utf-8")
-        self.assertIn('autonomy:"Fila de trabalho"',app)
+        self.assertIn('autonomy:"Fila"',app)
         self.assertIn('["autonomy","activity"]',app)
         self.assertIn('autonomy.mount(drawerTarget())',app)
         self.assertIn('autonomy?.deactivate()',app)
@@ -68,9 +68,9 @@ let c={document,window:{PatyHubWorkspace:{isPage:()=>false,mount(){mounts++},dea
  page:'overview',pages:{autonomy:'Fila de trabalho',overview:'Visão geral'},lastRender:'',renderNav:()=>navPages.push(c.page),
  stopVoiceConversation(){},stopDictation(){},realtimeSession:null,searchTerm:'',missionFilter:'',mission:null,missionId:null,
  overview:()=>'<h1>Overview</h1>',chatPage:()=>'',missionList:()=>'',agentsPage:()=>'',providersPage:()=>'',settingsPage:()=>'',detailPage:()=>'',patchChatShell:()=>false,chatKey:()=>'',chatFollow:new Set(),syncChatComposer:()=>{},
- openMission:async()=>{},updateNeuralTelemetry:async()=>{},setTimeout,crypto:{randomUUID:()=> 'fixture-request'}};
+ openMission:async()=>{},updateNeuralTelemetry:async()=>{},syncSidebar:()=>{},setTimeout,crypto:{randomUUID:()=> 'fixture-request'}};
 vm.createContext(c);vm.runInContext(app.slice(app.indexOf('function syncPresence()'),app.indexOf('function companionHead()')),c);
-vm.runInContext(app.slice(app.indexOf('function drawerTarget()'),app.indexOf('async function refresh(')),c);
+vm.runInContext(app.slice(app.indexOf('function settingsTargetPage('),app.indexOf('async function refresh(')),c);
 vm.runInContext(app.slice(app.indexOf('function navigate(p)'),app.indexOf('function providerOptions(')),c);
 vm.runInContext(queue,c);
 const settle=()=>new Promise(resolve=>setTimeout(resolve,5));

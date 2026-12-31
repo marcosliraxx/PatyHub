@@ -714,3 +714,55 @@ body:has(#shell[data-companion-mode=focus]) #modal.update-screen .modal-inner,bo
 .system-metrics .neural-metric{display:grid;gap:6px;align-items:center}
 .system-metrics dl{margin:0;display:grid;grid-template-columns:auto 1fr;gap:6px 12px}.system-metrics dd{margin:0;overflow-wrap:anywhere}
 @media(max-width:620px){.system-metrics{grid-template-columns:1fr}}
+
+/* 4.0.25: aligned window strip and structured native navigation. */
+#nativeWindowMenu{margin:0!important;padding:0!important;border:0!important;height:26px;align-items:stretch;gap:0}
+#nativeWindowMenu .native-window-icon{height:26px;align-self:stretch;padding:5px}
+#nativeWindowMenu .native-window-drag{min-height:0}
+#nativeWindowMenu .native-window-icon:focus-visible{outline-offset:-2px}
+#shell.update-modal-open .neural-orb-wrap,#shell.update-modal-open #companionDockVisual,#shell.update-modal-open .presence-particles{visibility:hidden!important;animation-play-state:paused!important}
+#shell.update-modal-open .update-checking .icon{animation:none!important}
+#shell.update-modal-open .neural-scan::before,#shell.update-modal-open .neural-scan::after{animation-play-state:paused!important}
+.update-stage{position:relative}
+.update-dismiss{position:absolute;right:10px;top:10px;margin:0!important;background:transparent!important;color:#d8efea!important;border:1px solid #315b65!important}
+.update-dismiss[hidden]{display:none!important}
+#shell[data-companion-mode=focus].central-page #content{width:100%;max-width:none;margin:0;padding:clamp(12px,1.5vw,24px);scrollbar-width:thin;scrollbar-color:#36545d #0a1c26;color-scheme:dark}
+#shell[data-companion-mode=focus].central-page #content :is(#patyConfigPage,.central-settings,.drawer-settings,.workbench-page){width:100%;max-width:none;margin:0}
+#shell[data-companion-mode=focus] #navigation{overflow-y:auto;scrollbar-width:none;overscroll-behavior:contain}
+#shell[data-companion-mode=focus] #navigation::-webkit-scrollbar{display:none}
+#shell[data-companion-mode=focus] #navigation .nav-section{flex:none;padding:0;margin:1px 0}
+#shell[data-companion-mode=focus] .nav-section-toggle,#shell[data-companion-mode=focus] .navbtn{color:#b8d8dc;padding:7px 10px;font-size:12px;border-color:transparent}
+#shell[data-companion-mode=focus] :is(.nav-section-toggle,.navbtn):hover,#shell[data-companion-mode=focus] .nav-section-toggle.selected,#shell[data-companion-mode=focus] .navbtn.active{background:#12323d;color:#e8fff7;border-color:#2c5b62}
+#shell[data-companion-mode=focus] .navgroup{padding-left:9px}
+#shell[data-companion-mode=focus] .chat-history-sidebar{min-height:80px;flex:1}
+#shell[data-companion-mode=focus] .settings-tabs{flex-wrap:wrap;overflow:visible;gap:3px;margin:6px 0 18px}
+#shell[data-companion-mode=focus] .settings-tabs button{color:#a9d6d6;white-space:normal;border:1px solid #28525b;font-weight:600;padding:9px 12px}
+#shell[data-companion-mode=focus] .settings-tabs button[aria-current=page]{background:#20564d;color:#f0fff9;border-color:#529f92}
+#shell[data-companion-mode=focus] .central-settings .drawer-section{width:100%;max-width:none}
+#shell[data-companion-mode=focus] #instructionsInput{width:100%;min-height:260px;resize:vertical;line-height:1.6}
+#shell[data-companion-mode=focus].central-page :is(.stat-label,.detailrow,.listrow .small,.empty p,.section-heading p,.panel-head small){color:#aecbd0!important}
+#shell[data-companion-mode=focus].central-page :is(.stat-value,.mini-stat strong,.detailrow strong){color:#e3fff5!important}
+#shell[data-companion-mode=focus].central-page #content::-webkit-scrollbar{width:6px;height:6px}
+#shell[data-companion-mode=focus].central-page #content::-webkit-scrollbar-track{background:#0a1c26}
+#shell[data-companion-mode=focus].central-page #content::-webkit-scrollbar-thumb{background:#36545d;border-radius:5px}
+@media(max-width:620px){#shell[data-companion-mode=focus] .settings-tabs button{font-size:11px;padding:7px 9px}#shell[data-companion-mode=focus] .settings-tabs{gap:4px}}
+#shell[data-companion-mode=focus].central-page #centralConfigMount>.chat-history{background:#0e2c37;border-color:#315b65;height:auto;max-height:none;min-height:160px;display:flex;flex-direction:column;padding:12px}
+#shell[data-companion-mode=focus].central-page #centralConfigMount>.chat-history .chat-history-list{display:grid;overflow:visible}
+#shell[data-companion-mode=focus].central-page #centralConfigMount>.chat-history .chat-history-item{width:100%;color:#d7efeb}
+#shell[data-companion-mode=focus].central-page #centralConfigMount>.chat-history .chat-history-row{width:100%;max-width:none}
+#shell[data-companion-mode=focus] #navigation .nav-section{border-color:#284851}
+#shell[data-companion-mode=focus] #navigation .nav-section .navgroup{border-color:#284851}
+#shell.update-modal-open .neural-orb-wrap *{animation-play-state:paused!important}
+/* A fixed settings toolbar; only the active settings content scrolls. */
+#shell[data-companion-mode=focus].central-page #content[data-settings-surface]{display:flex;flex-direction:column;overflow:hidden;gap:0;padding-bottom:0}
+#shell[data-companion-mode=focus] #content[data-settings-surface]>.section-heading,#shell[data-companion-mode=focus] #content[data-settings-surface]>.settings-tabs{flex:none}
+#shell[data-companion-mode=focus] #centralConfigMount{flex:1 1 auto;min-height:0;overflow-y:auto;overflow-x:hidden;padding:0 4px 20px 0;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#36545d #0a1c26}
+#centralConfigMount::-webkit-scrollbar{width:6px}#centralConfigMount::-webkit-scrollbar-track{background:#0a1c26}#centralConfigMount::-webkit-scrollbar-thumb{background:#36545d;border-radius:5px}
+.account-profile-avatar{display:block;width:84px;height:84px;object-fit:cover;border-radius:50%;margin:0 0 18px;border:1px solid #315b65}
+@media(max-width:620px){#shell[data-companion-mode=focus] #content[data-settings-surface]>.settings-tabs{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:thin;scrollbar-color:#36545d #0a1c26}#shell[data-companion-mode=focus] #content[data-settings-surface]>.settings-tabs button{flex:none;white-space:nowrap}}
+#shell[data-companion-mode=focus].central-page #content .field>span:first-child{color:#bddbdc!important}
+#shell[data-companion-mode=focus].central-page #content :is(.notice,.config-status,.config-confirm,.provider-summary,.computer-highlight,.empty,.wizard-advanced){background:#102b36!important;color:#d5edeb!important;border-color:#315b65!important}
+#shell[data-companion-mode=focus].central-page #content .notice.warn{background:#2a2c2d!important;color:#ffe0b0!important;border-color:#765c48!important}
+#shell[data-companion-mode=focus].central-page #content :is(.field .hint,.small,.muted){color:#a8c8cb}
+#shell[data-companion-mode=focus] .settings-tabs button{padding:8px 8px;font-size:13px}
+@media(max-width:620px){#shell[data-companion-mode=focus] .settings-tabs button{font-size:11px;padding:7px 9px}}

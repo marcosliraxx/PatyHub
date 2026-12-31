@@ -5,7 +5,7 @@ window.PatyCompanion=(()=>{
   const modes=new Set(["normal","focus","dock","widget"]);
   const stateLabels={idle:"Pronta para conversar",listening:"Ouvindo",speaking:"Falando",thinking:"Preparando resposta",
     vision:"Compartilhamento autorizado",pilot:"Piloto em execução",waiting:"Aguardando confirmação",connecting:"Conectando voz"};
-  let mode="normal",adapter=null;
+  let mode="normal",adapter=null,windowState="normal";
   const clean=(v,d="")=>typeof v==="string"?v.slice(0,100):d;
   function snapshot(){
     const raw=adapter?.state?.()||{};
@@ -26,8 +26,20 @@ window.PatyCompanion=(()=>{
         '<button type="button" class="presence-chip'+(chipActive(s[key])?" is-active":"")+'" data-action="'+chipActions[key]+'" data-presence-chip="'+key+'" aria-label="'+label+' · '+escape(s[key])+'"'+(key==="voice"||key==="pilot"?' aria-pressed="'+String(chipActive(s[key]))+'"':'')+'><i aria-hidden="true"></i><span><b>'+label+'</b><small data-presence-value="'+key+'">'+escape(s[key])+'</small></span></button>').join("")+'</div>';
   }
   function headline(s=snapshot()){return '<p class="presence-headline" data-presence-headline role="status" aria-live="polite">'+stateLabels[s.state]+'</p>';}
+  function nativeWindowState(state){
+    if(!["normal","maximized","minimized"].includes(state))return;
+    windowState=state;
+    const b=document.querySelector('[data-window="maximize"]');
+    if(!b)return;
+    if(b.dataset.windowState===state)return;
+    const expanded=state==="maximized",label=expanded?"Restaurar tamanho da janela":"Maximizar janela";
+    b.dataset.windowState=state;
+    b.setAttribute("aria-label",label);b.title=label;
+    b.innerHTML='<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">'+(expanded?'<path d="M8 4h12v12M4 8h12v12H4z"/>':'<rect x="4" y="4" width="16" height="16" rx="1"/>')+'</svg>';
+  }
   function sync(){
     const nativeMenu=document.getElementById("nativeWindowMenu");if(nativeMenu)nativeMenu.hidden=!nativeAvailable();
+    if(nativeAvailable())nativeWindowState(windowState);
     const s=snapshot();
     for(const node of document.querySelectorAll("[data-paty-orb]"))if(node.dataset.state!==s.state)node.dataset.state=s.state;
     for(const node of document.querySelectorAll("[data-presence-headline]"))if(node.textContent!==stateLabels[s.state])node.textContent=stateLabels[s.state];
@@ -70,7 +82,7 @@ window.PatyCompanion=(()=>{
     adapter=value;const dock=document.getElementById("companionDockVisual");
     if(dock)dock.innerHTML=orb("dock");
     sync();
-  },orb,indicators,headline,snapshot,sync,activate,nativeSuspend(){if(!adapter)return false;adapter.stopCapture?.();return true},nativeSelect:target=>activate(target,false),mode:()=>mode,nativeAvailable,exit(){if(nativeAvailable()){try{window.open("/?paty_companion=exit","_blank","noopener")}catch(e){}}else activate("normal")}};
+  },orb,indicators,headline,snapshot,sync,activate,nativeWindowState,nativeSuspend(){if(!adapter)return false;adapter.stopCapture?.();return true},nativeSelect:target=>activate(target,false),mode:()=>mode,nativeAvailable,exit(){if(nativeAvailable()){try{window.open("/?paty_companion=exit","_blank","noopener")}catch(e){}}else activate("normal")}};
 })();
 
 // Explicitly authorized window sharing uses the already active provider call.

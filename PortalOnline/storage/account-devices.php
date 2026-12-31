@@ -182,16 +182,39 @@ function acc_enroll_password(array $p): array {
         return ['ok'=>true,'device_id'=>(int)db()->lastInsertId(),'account'=>$account];
     });
 }
+// Native account pages use the same authenticated device session. Only the
+// account bound to that device is read; saving changes the existing safe name
+// field only, never a credential, plan or payment.
+function acc_profile_details(array $u,array $p,bool $save):array {
+    $allowed=['action','device_token','generation','identity_v','plan_v','avatar_v','avatar_etag'];
+    if($save)$allowed[]='name';
+    if(array_diff(array_keys($p),$allowed))throw new DomainException('Solicitação de perfil inválida.');
+    if($save){
+        $name=$p['name']??null;
+        if(!is_string($name)||strlen($name)>480||!preg_match('/^[^\p{Cc}]{1,120}$/uD',trim($name)))
+            throw new DomainException('Informe um nome válido de até 120 caracteres.');
+        $name=trim($name);
+        q('UPDATE ph_users SET name=? WHERE id=?',[$name,(int)$u['id']]);$u['name']=$name;
+    }
+    $plan=q('SELECT name,description,price_cents,active FROM ph_plans WHERE id=? AND active=1',[(int)$u['plan_id']])->fetch();
+    if(!$plan||empty($plan['active']))throw new DomainException('Plano ativo indisponível.');
+    $details=['name'=>acc_str($plan['name']??'',480),'description'=>acc_str($plan['description']??'',4000),
+              'price_cents'=>($plan['price_cents']??null)===null?null:(int)$plan['price_cents'],'active'=>true];
+    $identity=acc_identity($u,array_replace($p,['identity_v'=>2,'plan_v'=>1]));
+    $identity['plan']=$details['name'];
+    return ['ok'=>true,'licensed'=>true,'account'=>$identity,'plan_details'=>$details];
+}
 function acc_device(array $p): array {
     $a=$p['action']??null;if($a==='enroll')return acc_enroll($p);
     if($a==='enroll_account')return acc_enroll_password($p);
     $token=$p['device_token']??null;
-    if(!acc_secret($token)||!in_array($a,['activate','disable','poll','ack','verify','settings_fetch'],true))throw new DomainException('Dispositivo não autorizado.');
+    if(!acc_secret($token)||!in_array($a,['activate','disable','poll','ack','verify','settings_fetch','account_profile','account_profile_save'],true))throw new DomainException('Dispositivo não autorizado.');
     $hash=hash('sha256',$token);
     $hint=q('SELECT id,user_id FROM ph_devices WHERE token_hash=?',[$hash])->fetch();
     if(!$hint)throw new DomainException('Dispositivo não autorizado.');
     return acc_tx(function()use($p,$a,$hash,$hint){
-        $account=acc_identity(acc_lock_user((int)$hint['user_id']),$p);
+        $lockedUser=acc_lock_user((int)$hint['user_id']);
+        $account=in_array($a,['account_profile','account_profile_save'],true)?null:acc_identity($lockedUser,$p);
         $d=q('SELECT * FROM ph_devices WHERE id=? AND token_hash=? FOR UPDATE',[$hint['id'],$hash])->fetch();
         if(!$d||$d['revoked'])throw new DomainException('Dispositivo não autorizado.');
         $id=(int)$d['id'];$g=$p['generation']??null;
@@ -207,6 +230,7 @@ function acc_device(array $p): array {
             return ['ok'=>true,'licensed'=>true,'account'=>$account];
         }
         if(!$d['active']||!hash_equals($d['generation'],$g))throw new DomainException('Acesso desativado.');
+        if($a==='account_profile'||$a==='account_profile_save')return acc_profile_details($lockedUser,$p,$a==='account_profile_save');
         if($a==='settings_fetch')return settings_fetch($d,$p);
         if($a==='verify')return ['ok'=>true,'licensed'=>true,'account'=>$account];
         if($a==='ack'){
@@ -248,9 +272,9 @@ function acc_reply(array $out,int $status=200): never {http_response_code($statu
 // clients use their existing JSON device_token field. Never try one transport
 // after the other: reject mixed credentials and preserve explicit protocols.
 function acc_bearer_payload(array $p,mixed $authorization):array {
-    if($authorization===null||$authorization==='')return $p;
+    if($authorization===null||$authorization===''){if(in_array($p['action']??null,['account_profile','account_profile_save'],true))throw new DomainException('Dispositivo não autorizado.');return $p;}
     if(!is_string($authorization)||!preg_match('/^Bearer ([A-Za-z0-9_-]{32,128})$/Di',$authorization,$m)||
-       array_key_exists('device_token',$p)||!in_array($p['action']??null,['activate','verify','poll','ack','disable','settings_fetch'],true))
+       array_key_exists('device_token',$p)||!in_array($p['action']??null,['activate','verify','poll','ack','disable','settings_fetch','account_profile','account_profile_save'],true))
         throw new DomainException('Dispositivo não autorizado.');
     $p['device_token']=$m[1];
     return $p;

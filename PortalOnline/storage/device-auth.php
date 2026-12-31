@@ -40,8 +40,9 @@ function native_read_request(string $id,bool $lock=false):array|false {
 }
 // Browser consent only: caller has a valid portal session and checked CSRF.
 // Lock grant first, then the expected account, same order as token exchange.
-function native_consent(string $id,array $user,string $auth_version,bool $approve):void {
-    acc_tx(function()use($id,$user,$auth_version,$approve){
+function native_portal_consent_version(string $passwordHash):string{return hash('sha256','patyhub-portal-defaults-v1|'.$passwordHash);}
+function native_consent(string $id,array $user,string $auth_version,bool $approve,bool $portalDefaults=false):void {
+    acc_tx(function()use($id,$user,$auth_version,$approve,$portalDefaults){
         $r=native_read_request($id,true);if(!$r||(int)$r['expires']<=time()||$r['status']!=='pending')
             throw new DomainException('Solicitação expirada. Abra a Central e faça uma nova solicitação.');
         if(strtolower((string)$user['email'])!==$r['expected_email'])
@@ -51,7 +52,7 @@ function native_consent(string $id,array $user,string $auth_version,bool $approv
         if(!hash_equals(hash('sha256',(string)$hash),$auth_version)||strtolower((string)$u['email'])!==$r['expected_email'])
             throw new DomainException('Sessão expirada. Entre novamente.');
         q('UPDATE ph_device_authorizations SET status=?,approved_user=?,auth_version=? WHERE request_id=?',
-           [$approve?'approved':'denied',(int)$u['id'],$auth_version,$id]);
+           [$approve?'approved':'denied',(int)$u['id'],$approve&&$portalDefaults?native_portal_consent_version((string)$hash):$auth_version,$id]);
     });
 }
 function native_exchange(array $p):array {
@@ -78,8 +79,9 @@ function native_exchange(array $p):array {
         // session version; changes/revocation before exchange invalidate it.
         try{$uid=(int)$r['approved_user'];$u=acc_lock_user($uid);}catch(DomainException){return native_error('access_denied');}
         $version=q('SELECT password_hash FROM ph_users WHERE id=?',[$uid])->fetchColumn();
+        $portalDefaults=is_string($r['auth_version'])&&hash_equals($r['auth_version'],native_portal_consent_version((string)$version));
         if(strtolower((string)$u['email'])!==$r['expected_email']||!is_string($r['auth_version'])||
-            !hash_equals($r['auth_version'],hash('sha256',(string)$version)))return native_error('access_denied');
+            (!$portalDefaults&&!hash_equals($r['auth_version'],hash('sha256',(string)$version))))return native_error('access_denied');
         // An opaque server-issued bearer key, recoverable only by this exact
         // unexpired device grant + verifier and the private server key. Store
         // only its hash in ph_devices. No plaintext access token in the DB.
@@ -93,7 +95,7 @@ function native_exchange(array $p):array {
             if(!$existing||$existing['revoked']||!hash_equals($existing['token_hash'],$tokenhash)||!hash_equals($existing['generation'],$gen))
                 return native_error('invalid_grant');
             // Lost HTTPS reply: idempotent only for the same verifier and token.
-            return ['ok'=>true,'device_id'=>(int)$existing['id'],'account'=>acc_identity($u,['identity_v'=>2]),'access_token'=>$token,'token_type'=>'Bearer'];
+            return ['ok'=>true,'device_id'=>(int)$existing['id'],'account'=>acc_identity($u,['identity_v'=>2]),'access_token'=>$token,'token_type'=>'Bearer']+($portalDefaults?['portal_defaults'=>true]:[]);
         }
         if((int)q('SELECT COUNT(*) FROM ph_devices WHERE user_id=? AND revoked=0',[$uid])->fetchColumn()>=10)
             return native_error('device_limit');
@@ -102,7 +104,7 @@ function native_exchange(array $p):array {
         $id=(int)db()->lastInsertId();
         q('UPDATE ph_device_authorizations SET device_id=? WHERE request_id=?',[$id,$r['request_id']]);
         // Enrollment itself never grants remote task permission.
-        return ['ok'=>true,'device_id'=>$id,'account'=>acc_identity($u,['identity_v'=>2]),'access_token'=>$token,'token_type'=>'Bearer'];
+        return ['ok'=>true,'device_id'=>$id,'account'=>acc_identity($u,['identity_v'=>2]),'access_token'=>$token,'token_type'=>'Bearer']+($portalDefaults?['portal_defaults'=>true]:[]);
     });
 }
 function native_http_input():array {
@@ -133,9 +135,9 @@ function native_auth_page():never {
         if(($_SERVER['REQUEST_METHOD']??'')==='POST'){
             check_post();
             if(!is_string($_POST['request_id']??null)||!hash_equals($id,$_POST['request_id'])||
-               !in_array($_POST['decision']??null,['approve','deny'],true))throw new DomainException('Solicitação inválida.');
-            $approve=$_POST['decision']==='approve';
-            native_consent($id,$u,(string)($_SESSION['auth_version']??''),$approve);
+               !in_array($_POST['decision']??null,['approve','approve_portal','deny'],true))throw new DomainException('Solicitação inválida.');
+            $approve=in_array($_POST['decision'],['approve','approve_portal'],true);
+            native_consent($id,$u,(string)($_SESSION['auth_version']??''),$approve,$_POST['decision']==='approve_portal');
             $success=true;$message=$approve?'Computador autorizado. Volte à Central.':'Solicitação recusada.';
             unset($_SESSION['native_device_request']);
         }else{
@@ -150,9 +152,9 @@ function native_auth_page():never {
     <body class="public-site"><main class="section wrap narrow"><div class="auth-form"><h1>Autorizar computador</h1>
     <?php if($message!==''):?><p role="status" class="alert <?=$success?'success':'error'?>"><?=e($message)?></p><?php endif?>
     <?php if($request):?><p>Você está conectado como <strong><?=e($u['email'])?></strong>.</p><p>Computador solicitado: <strong><?=e($request['device_name'])?></strong>.</p>
-    <p>Confirme somente se você acabou de iniciar a conexão no aplicativo PatyHub. O dispositivo poderá entrar na Central desta conta; comandos remotos dependem das permissões locais. Nenhuma senha é enviada à Central.</p>
+    <p>Confirme somente se você acabou de iniciar a conexão no aplicativo PatyHub. A autorização vincula este computador à tua conta e permite, inicialmente, conversa e histórico sincronizados, configurações e instruções sincronizadas, ajustes remotos comuns e atualizações oficiais. Tudo pode ser revogado nas configurações locais. Não concede controle arbitrário do computador, câmera, captura de tela, microfone remoto, senhas nem acesso a arquivos. Nenhuma senha é enviada à Central.</p>
     <form method="post" action="/?view=native_authorize"><?=csrf()?><input type="hidden" name="request_id" value="<?=e($id)?>">
-    <button class="btn primary" name="decision" value="approve" type="submit">Autorizar este computador</button> <button class="btn ghost" name="decision" value="deny" type="submit">Recusar</button></form>
+    <button class="btn primary" name="decision" value="approve_portal" type="submit">Autorizar este computador</button> <button class="btn ghost" name="decision" value="deny" type="submit">Recusar</button></form>
     <?php elseif(!$success):?><p><a href="/?view=login">Entrar com outra conta</a></p><?php endif?>
     <p><a href="/?view=devices">Ir ao portal</a></p></div></main></body></html><?php exit;
 }

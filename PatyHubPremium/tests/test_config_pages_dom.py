@@ -70,7 +70,7 @@ const select=s=>document.querySelector(s);
  assert(!select("#navigation").textContent.includes("Conta PatyHub"));
  assert(select("#accountMenu").hidden);
  await click(select("#accountChip"));assert(!select("#accountMenu").hidden);assert.equal(select("#accountChip").getAttribute("aria-expanded"),"true");
- assert.equal(select("#accountMenu").querySelectorAll("a").length,2);assert.equal(select("#accountMenu").querySelectorAll("#assistantSettings").length,0);assert(select("#nativeWindowMenu").hidden);assert(select("#assistantSettings"));
+ assert.equal(select("#accountMenu").querySelectorAll("a").length,0);assert.equal(select("#accountMenu").querySelectorAll("#assistantSettings").length,0);assert(select("#nativeWindowMenu").hidden);assert(select("#assistantSettings"));
  await click(select("#breadcrumb"));assert(select("#accountMenu").hidden);
  await click(select("#assistantSettings"));
  assert(select("#accountMenu").hidden);assert(select("#content .settings-tabs"));assert(select("#drawerBackdrop").hidden);assert(select("#assistantDrawer").hidden);
@@ -141,8 +141,8 @@ class ConfigPageDOMTests(unittest.TestCase):
         app=(ROOT/"web/app.js").read_text()
         config=(ROOT/"web/remote-settings.js").read_text()
         css=(ROOT/"web/style.css").read_text()
-        self.assertIn('config.mount(host.querySelector("#centralConfigMount"),page)',app)
-        self.assertIn('data-action="security-open"',config)
+        self.assertIn('config.mount(drawerTarget(),page)',app)
+        self.assertIn('"security-open"',app)
         self.assertIn('const configPages=new Set(["remote-open","security-open","uninstall-open"])',config)
         self.assertNotIn("modalOpen(",config)
         self.assertIn("dialog::backdrop{background:rgba(21,54,79,.28)",css)

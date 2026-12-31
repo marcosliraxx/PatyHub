@@ -21,7 +21,7 @@ NATIVE_TOKEN = DEFAULT_ORIGIN + "/index.php?device_token=1"
 NATIVE_VERIFICATION = DEFAULT_ORIGIN + "/?view=native_authorize&request="
 NATIVE_CLIENT = "patyhub-windows"
 NATIVE_GRANT = "urn:ietf:params:oauth:grant-type:device_code"
-NATIVE_UA = "PatyHubPremium/4.0.24 (native device authorization)"
+NATIVE_UA = "PatyHubPremium/4.0.25 (native device authorization)"
 
 
 def account_mode(rec):
@@ -100,7 +100,7 @@ class HostedMobile:
         headers={"Content-Type":"application/json","Accept":"application/json","Cache-Control":"no-store","User-Agent":NATIVE_UA}
         # Uniform standard bearer authentication for native account requests.
         # This is never a fallback/retry of the legacy JSON-body credential.
-        if endpoint==ACCOUNT_ENDPOINT and payload.get("action") in ("activate","verify","poll","ack","disable","settings_fetch"):
+        if endpoint==ACCOUNT_ENDPOINT and payload.get("action") in ("activate","verify","poll","ack","disable","settings_fetch","account_profile","account_profile_save"):
             token=payload.pop("device_token",None)
             if not isinstance(token,str) or not TOKEN.fullmatch(token):raise RemoteError("Credencial local inválida.")
             headers["Authorization"]="Bearer "+token
@@ -292,13 +292,15 @@ class HostedMobile:
                 pending_login_identity="",pending_login_token="",pending_login_generation="")
             self._write(candidate)
             self.licensed=True;self.identity_confirmed=True;self.connected=True;self.last=time.monotonic();self.wake.set()
+            if answer.get("portal_defaults") is True and not rec.get("bound_account") and not rec.get("sealed") and not any(k in rec for k in ("remote_chat_enabled","remote_settings_enabled","remote_update_enabled","sync_history")):
+                self._portal_defaults(candidate)
             self.message="Computador vinculado e conta licenciada confirmada."
             return {"ok":True,"pending":False,"account_verified":True,"licensed":True,"message":self.message}
 
     def _call(self,rec,action,**payload):
         token=self.unseal(rec["sealed"])
         if not TOKEN.fullmatch(token):raise RemoteError("Credencial local inválida.")
-        if account_mode(rec) and action in ("activate","poll","verify"):
+        if account_mode(rec) and action in ("activate","poll","verify","account_profile","account_profile_save"):
             # Backwards-compatible capability; old clients never download a
             # photo. A cached image digest avoids retransmission every poll.
             payload["avatar_v"]=1;payload["identity_v"]=2;payload["plan_v"]=1
@@ -515,12 +517,54 @@ class HostedMobile:
             self.wake.set()
             return self.settings()
 
+    def _portal_defaults(self,rec):
+        """Only the documented one-time scope; arbitrary remote actions stay off."""
+        generation=rec.get("generation")
+        if not account_mode(rec) or not rec.get("enabled") or not generation:raise RemoteError("Computador não vinculado.")
+        rec.update(remote_chat_enabled=True,sync_history=True,chat_generation=generation,
+            remote_settings_enabled=True,settings_generation=generation,
+            remote_update_enabled=True,update_generation=generation)
+        self.chat_mirror.reset(generation);self.remote_settings.reset()
+        self._write(rec);self.wake.set()
+
+    def _account_profile(self,rec,data):
+        action=data["action"]
+        if set(data)!=( {"action","name"} if action=="account_profile_save" else {"action"}):
+            raise RemoteError("Configuração de conta inválida.")
+        if not account_mode(rec) or not rec.get("enabled") or not self.access_verified():
+            raise RemoteError("Confirme a conta licenciada no portal.")
+        payload={"generation":rec["generation"]}
+        if action=="account_profile_save":
+            name=data["name"]
+            if not isinstance(name,str) or not 1<=len(name.strip())<=120 or any(ord(c)<32 or ord(c)==127 for c in name):raise RemoteError("Informe um nome válido.")
+            payload["name"]=name.strip()
+        answer=self._call(rec,action,**payload)
+        identity=safe_account(answer.get("account")) if isinstance(answer,dict) and answer.get("ok") is True else None
+        prior=self._identity(rec)
+        if not identity or answer.get("licensed") is not True or not prior or identity.get("id")!=prior.get("id") or not self._binding_matches(rec,identity):
+            raise RemoteError("O portal não confirmou a mesma conta licenciada.")
+        self._account_from_response(rec,answer);self.connected=True;self.last=time.monotonic()
+        raw=answer.get("plan_details")
+        plan=None
+        if isinstance(raw,dict) and raw.get("active") is True and isinstance(raw.get("name"),str) and raw["name"].strip() and len(raw["name"])<=120:
+            desc=raw.get("description","")
+            cents=raw.get("price_cents")
+            plan={"name":raw["name"],"description":desc[:4000] if isinstance(desc,str) else "",
+                  "price_cents":cents if type(cents) is int and 0<=cents<10000000000 else None,"active":True}
+        return {"account":self._identity(rec),"plan_details":plan,"licensed":True}
+
     def configure(self,data):
         if not isinstance(data,dict):raise RemoteError("Configuração inválida.")
         action=data.get("action")
         with self.lock:
             rec=self._record()
             if action=="refresh":return self.settings()
+            if action in ("account_profile","account_profile_save"):return self._account_profile(rec,data)
+            if action=="remote_defaults":
+                if set(data)!={"action","confirmed"} or data["confirmed"] is not True or not self.access_verified():
+                    raise RemoteError("Confirme o acesso do portal.")
+                self._portal_defaults(rec)
+                return self.settings()
             if action=="remote_settings":
                 try:self.remote_settings.configure(rec,data)
                 except StoreError as exc:raise RemoteError(str(exc)) from None

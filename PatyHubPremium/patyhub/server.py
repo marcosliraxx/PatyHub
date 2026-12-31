@@ -466,6 +466,7 @@ class Handler(BaseHTTPRequestHandler):
                 if set(d)!={"values","expected_revision"}:raise EngineError("Configuração inválida.")
                 value.update(save(e.store,d["values"],expected_revision=d["expected_revision"]))
             elif path=="/api/hosted-mobile/settings":
+                if d.get("action") in ("account_profile","account_profile_save","remote_defaults") and not self._origin_guard(required=True):return
                 hosted=getattr(e,"hosted_mobile",None)
                 if not hosted:raise EngineError("Acesso próprio indisponível.")
                 value.update(hosted.configure(d))

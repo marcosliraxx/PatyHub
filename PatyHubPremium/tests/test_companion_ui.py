@@ -24,7 +24,7 @@ class CompanionTests(unittest.TestCase):
             self.assertLessEqual(x+w,250); self.assertLessEqual(y+h,130)
         with self.assertRaises(ValueError):corner_bounds((0,0,100,100),96,"bad")
     def test_widget_bounds_appearance_atlas(self):
-        self.assertEqual(widget_bounds((0,0,1920,1040),96),(1788,880,120,148))
+        self.assertEqual(widget_bounds((0,0,1920,1040),96),(1788,908,120,120))
         for dpi in (72,96,144,192,384):
             for screen in ((-1920,-100,1920,1040),(0,0,120,80),(0,0,1,1)):
                 x,y,w,h=widget_bounds(screen,dpi)
@@ -57,7 +57,7 @@ class CompanionTests(unittest.TestCase):
                 self.assertLess(x+w,sx+sw)
                 self.assertLess(y+h,sy+sh)
                 layout=widget_layout(w,h)
-                self.assertEqual(set(layout),{"art","caption"})
+                self.assertEqual(set(layout),{"art"})
                 for name,(rx,ry,rw,rh) in layout.items():
                     self.assertGreaterEqual(rx,0);self.assertGreaterEqual(ry,0)
                     self.assertLessEqual(rx+rw,w);self.assertLessEqual(ry+rh,h)
@@ -69,7 +69,7 @@ class CompanionTests(unittest.TestCase):
         source=(ROOT/"patyhub/desktop_companion/compact.py").read_text()
         self.assertIn("UpdateLayeredWindow",source)
         self.assertIn("Format32bppPArgb",source)
-        self.assertIn("TextRenderingHint.AntiAliasGridFit",source)
+        self.assertNotIn('g.DrawString("PATY"',source)
         self.assertNotIn("orb.TransparencyKey=",source)
         self.assertNotIn('close.Text=',source)
 
@@ -165,9 +165,11 @@ class CompanionTests(unittest.TestCase):
             self.assertEqual(form.WindowState,"Minimized")
             c.select("maximize")
             self.assertEqual(form.WindowState,"Maximized")
+            self.assertTrue(any('nativeWindowState("maximized")' in call.args[0] for call in form.webview.CoreWebView2.ExecuteScriptAsync.call_args_list))
             self.assertIs(form.MaximizedBounds,work)
             c.select("maximize")
             self.assertEqual(form.WindowState,"Normal")
+            self.assertTrue(any('nativeWindowState("normal")' in call.args[0] for call in form.webview.CoreWebView2.ExecuteScriptAsync.call_args_list))
             c.select("close")
             form.Close.assert_called_once()
             self.assertFalse(c.exiting)
@@ -243,7 +245,7 @@ class CompanionTests(unittest.TestCase):
             c.select("full",sync=True)
             form.Show.assert_called_once();form.Activate.assert_called_once()
             self.assertFalse(c.main_hidden)
-            self.assertIn('nativeSelect("focus")',form.webview.CoreWebView2.ExecuteScriptAsync.call_args.args[0])
+            self.assertTrue(any('nativeSelect("focus")' in call.args[0] for call in form.webview.CoreWebView2.ExecuteScriptAsync.call_args_list))
             c.select("dock");c.suspend_timer.Tick.fn(None,None)
             self.assertTrue(c.main_hidden)
             # Hidden native timer invokes existing authenticated lease checker.

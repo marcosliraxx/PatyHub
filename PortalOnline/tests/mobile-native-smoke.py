@@ -5,7 +5,7 @@ from playwright.sync_api import sync_playwright,expect
 here=Path(__file__).resolve().parents[1];php=os.getenv('PHP_BIN','php');ua='Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 Safari/604.1'
 with tempfile.TemporaryDirectory(prefix='paty-native-mobile-') as td:
  root=Path(td);(root/'public').mkdir();(root/'storage').mkdir();shutil.copytree(here/'public/mobile',root/'public/mobile');shutil.copy(here/'public/index.php',root/'public/index.php')
- for n in ['portal.css','admin-layout.css','customer-layout.css','sidebar.css','device-settings.css','device-settings.js','pwa.js']:shutil.copy(here/'public'/n,root/'public'/n)
+ for n in ['portal.css','admin-layout.css','customer-layout.css','sidebar.css','device-settings.css','device-settings.js','pwa.js','update-receipt.js','update-receipt.css']:shutil.copy(here/'public'/n,root/'public'/n)
  for n in ['mobile-shell.php','mobile-panel-view.php','device-update-view.php','settings-view.php']:shutil.copy(here/'storage'/n,root/'storage'/n)
  shutil.copy(here.parent/'PatyHubPremium/web/brand-default.png',root/'public/brand.png');(root/'state.json').write_text(json.dumps({'posts':[]}))
  # Actual settings view render fixture with mobile nav; endpoint itself covered separately.
@@ -55,6 +55,8 @@ function q($sql,$p){$rows=[];
   assert get('/?view=login&desktop=1')[0]==200
   assert get('/?view=login',agent='Desktop')[0]==200
   assert get('/?view=account','qa=a')[1]['Location']=='/mobile/?open=1'
+  assert get('/?view=operation&device=11&panel=overview','qa=a')[1]['Location']=='/mobile/panel.php?section=dashboard&device=11'
+  assert get('/?view=operation&device=11&panel=settings&tab=fila','qa=a')[1]['Location']=='/device-settings.php?device=11&from=mobile&tab=fila'
   assert get('/?view=native_authorize')[2]=='native'
   assert get('/mobile/panel.php?section=account','qa=owner')[1]['Location']=='/?view=admin'
   print('PASS mobile auto route/login/register; explicit desktop and native/owner flows preserved')
@@ -64,17 +66,18 @@ function q($sql,$p){$rows=[];
    browser=pw.chromium.launch(**opts)
    for w,h in [(390,844),(320,740)]:
     ctx=browser.new_context(viewport={'width':w,'height':h},user_agent=ua,is_mobile=True,has_touch=True);ctx.add_cookies([{'name':'qa','value':'a','url':base}]);page=ctx.new_page();page.goto(base+'/mobile/panel.php?section=account&device=11')
-    nav=page.get_by_role('navigation',name='Navegação principal');expect(nav.get_by_role('link')).to_have_count(5)
+    nav=page.get_by_role('navigation',name='Navegação principal');expect(nav.get_by_role('link')).to_have_count(6)
     def no_overflow():assert page.evaluate('document.documentElement.scrollWidth<=innerWidth'),page.url
     no_overflow();expect(nav.get_by_role('link',name='Conta')).to_have_attribute('aria-current','page')
-    page.get_by_role('link',name='Perfil e segurança').click();expect(page.get_by_role('heading',name='Foto e dados pessoais')).to_be_visible();no_overflow();page.locator('input[name=name]').fill('Cliente QA atualizado');page.get_by_role('button',name='Salvar dados').click();expect(page.get_by_role('heading',name='Perfil',exact=True)).to_be_visible();assert 'section=profile' in page.url
-    page.get_by_role('navigation').get_by_role('link',name='Conta').click();page.get_by_role('link',name='Planos').click();expect(page.get_by_role('heading',name='Plano atual')).to_be_visible();no_overflow();page.get_by_role('button',name='Solicitar').click();assert 'section=billing' in page.url
+    nav.get_by_role('link',name='Painel').click();expect(page.get_by_role('heading',name='Painel')).to_be_visible();expect(page.locator('.mobile-dashboard-task')).to_contain_text('Relatório QA');expect(page.locator('.mobile-card a')).to_have_count(0);no_overflow();page.get_by_role('navigation').get_by_role('link',name='Conta').click()
+    page.get_by_role('link',name='Perfil').click();expect(page.get_by_role('heading',name='Foto e dados pessoais')).to_be_visible();no_overflow();page.locator('input[name=name]').fill('Cliente QA atualizado');page.get_by_role('button',name='Salvar dados').click();expect(page.get_by_role('heading',name='Perfil',exact=True)).to_be_visible();assert 'section=profile' in page.url
+    page.get_by_role('navigation').get_by_role('link',name='Conta').click();page.get_by_role('link',name='Plano').click();expect(page.get_by_role('heading',name='Plano atual')).to_be_visible();no_overflow();page.get_by_role('button',name='Solicitar').click();assert 'section=billing' in page.url
     page.get_by_role('navigation').get_by_role('link',name='Conta').click();page.get_by_role('link',name='Atendimento').click();expect(page.get_by_role('heading',name='Novo atendimento')).to_be_visible();page.locator('input[name=subject]').fill('Teste QA');page.locator('textarea[name=message]').fill('Mensagem QA');page.get_by_role('button',name='Enviar',exact=True).click();assert 'section=support' in page.url;no_overflow()
     page.get_by_role('navigation').get_by_role('link',name='Tarefas').click();expect(page.get_by_role('heading',name='Nova tarefa')).to_be_visible();expect(page.locator('select[name=kind]')).to_have_value('mission');page.locator('select[name=kind]').select_option('computer');page.locator('textarea[name=objective]').fill('Operação QA');page.get_by_role('button',name='Enviar tarefa').click();expect(page.get_by_text('Relatório QA')).to_be_visible();assert 'section=tasks' in page.url;no_overflow()
     page.get_by_role('navigation').get_by_role('link',name='Computadores').click();expect(page.get_by_role('heading',name='Instalar PatyHub no Windows')).to_be_visible();expect(page.get_by_role('heading',name='Meu PC QA')).to_be_visible();expect(page.get_by_role('heading',name='PC offline')).to_be_visible();page.locator('details').first.locator(':scope > summary').click();page.locator('input[name=name]').first.fill('PC QA renomeado');page.get_by_role('button',name='Salvar nome').first.click();assert 'section=computers' in page.url;no_overflow()
     page.get_by_role('navigation').get_by_role('link',name='Ajustes').click();expect(page.get_by_role('heading',name='Configurações',exact=True)).to_be_visible();expect(page.get_by_role('navigation').get_by_role('link',name='Ajustes')).to_have_attribute('aria-current','page');no_overflow()
     if os.getenv('QA_SCREENSHOT_DIR'):page.screenshot(path=str(Path(os.environ['QA_SCREENSHOT_DIR'])/f'native-settings-{w}.png'))
-    page.get_by_role('navigation').get_by_role('link',name='Conta').click();expect(page.get_by_role('heading',name='Minha conta')).to_be_visible();no_overflow()
+    page.get_by_role('navigation').get_by_role('link',name='Conta').click();expect(page.get_by_role('heading',name='Conta')).to_be_visible();no_overflow()
     if os.getenv('QA_SCREENSHOT_DIR'):page.screenshot(path=str(Path(os.environ['QA_SCREENSHOT_DIR'])/f'native-account-{w}.png'))
     print(f'PASS Chromium {w}x{h}: all native bottom tabs, account/profile/billing/support, task/pilot submit, computers/deploy, settings and no horizontal overflow')
     ctx.close()

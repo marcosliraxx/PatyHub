@@ -14,9 +14,9 @@ from playwright.sync_api import sync_playwright, expect
 HERE = Path(__file__).resolve().parent
 php = os.environ.get("PHP_BIN", "php")
 pages = {case: subprocess.check_output([php, "-n", str(HERE / "device-selection-fixture.php"), case, "page"], text=True)
-         for case in ("owned", "update", "update-running", "update-old", "history", "history-foreign", "mission", "offline", "foreign", "missing", "overview",
+         for case in ("owned", "update", "update-running", "update-success", "update-error", "update-old", "history", "history-foreign", "mission", "offline", "foreign", "missing", "overview",
                       "paused-operation", "devices", "devices-paused", "devices-renamed", "devices-removed",
-                      "settings", "account-menu", "overview-panel", "billing", "profile", "support", "devices-empty")}
+                      "settings", "settings-fila", "account-menu", "overview-panel", "billing", "profile", "support", "devices-empty")}
 assert all("<!doctype html>" in html for html in pages.values())
 
 with sync_playwright() as pw:
@@ -76,8 +76,8 @@ with sync_playwright() as pw:
                 case = devices_case[0]
             elif view in ("billing", "profile", "support"):
                 case = view
-            elif panel in ("settings","account","overview"):
-                case = {"settings":"settings","account":"account-menu","overview":"overview-panel"}[panel]
+            elif panel in ("settings","account","overview","fila"):
+                case = {"settings":"settings","account":"account-menu","overview":"overview-panel","fila":"settings-fila"}[panel]
             else:
                 case = ("foreign" if stale[0] else "offline" if dev == "102"
                         else "missing" if not dev else "overview" if view == "account"
@@ -111,6 +111,25 @@ with sync_playwright() as pw:
         if os.environ.get("QA_SCREENSHOT_DIR"):
             page.screenshot(path=str(Path(os.environ["QA_SCREENSHOT_DIR"])/f"portal-neural-{width}.png"),full_page=True,animations="disabled")
 
+        # Sidebar state chevron and informational dashboard (no buried redirects).
+        toggle=page.locator("[data-sidebar-toggle]")
+        if width>820:
+            expect(toggle).to_have_attribute("aria-expanded","true")
+            toggle.click();expect(toggle).to_have_attribute("aria-expanded","false");expect(page.locator(".neural-sidebar")).to_be_hidden()
+            toggle.click();expect(toggle).to_have_attribute("aria-expanded","true")
+        else:
+            expect(toggle).to_have_attribute("aria-expanded","false");toggle.click()
+        page.locator(".neural-sidebar").get_by_role("link",name="Painel",exact=True).click()
+        page.wait_for_url("**panel=overview")
+        expect(page.locator(".neural-view-content").get_by_role("heading",name="Painel")).to_be_visible()
+        expect(page.locator(".client-hero a,.client-kpi a,.client-grid a")).to_have_count(0)
+        if width<=820: page.locator("[data-sidebar-toggle]").click()
+        page.locator(".neural-sidebar").get_by_role("link",name="Fila",exact=True).click()
+        page.wait_for_url("**panel=fila")
+        expect(page.locator("#settings-app")).to_have_attribute("data-direct-group","fila")
+        expect(page.locator("[data-settings-tab]")).to_have_count(0)
+        page.goto("http://portal.test/?view=operation&device=101")
+
         # One click dispatches only to the currently selected computer. A blocked
         # or running instance exposes an informative receipt instead of a duplicate POST.
         page.goto("http://portal.test/?view=operation&device=101&qa_update=update")
@@ -124,6 +143,20 @@ with sync_playwright() as pw:
         expect(page.locator(".device-update")).to_contain_text("Instalando pacote oficial");expect(page.locator(".update-compact-form")).to_have_count(0)
         if os.environ.get("QA_SCREENSHOT_DIR"):
             page.screenshot(path=str(Path(os.environ["QA_SCREENSHOT_DIR"])/f"portal-update-{width}.png"),full_page=True,animations="disabled")
+        expect(page.locator(".update-spinner")).to_have_count(1)
+        update_override[0]="update-success";page.clock.fast_forward(8000)
+        expect(page.locator('[data-update-outcome="success"]')).to_be_visible()
+        expect(page.locator(".update-spinner")).to_have_count(0)
+        expect(page.locator("[data-dismiss-update]")).to_have_count(0)
+        page.clock.fast_forward(4100)
+        expect(page.locator(".update-compact-receipt")).not_to_have_attribute("open","")
+        update_override[0]=None
+        page.goto("http://portal.test/?view=operation&device=101&qa_update=update-error")
+        expect(page.locator('[data-update-outcome="error"]')).to_be_visible()
+        page.clock.fast_forward(4100)
+        expect(page.locator('[data-update-outcome="error"]')).to_be_visible()
+        page.get_by_role("button",name="Fechar aviso de atualização").click()
+        expect(page.locator(".update-compact-receipt")).not_to_have_attribute("open","")
         page.goto("http://portal.test/?view=operation&device=101&qa_update=update-old")
         expect(page.locator(".device-update")).to_contain_text("Permitir atualização pelo portal");expect(page.locator(".update-compact-form")).to_have_count(0)
         page.goto("http://portal.test/?view=operation&device=101")
@@ -205,25 +238,27 @@ with sync_playwright() as pw:
         expect(page.locator(".neural-view-content")).to_be_visible()
         expect(page.locator(".neural-drawer")).to_have_count(0)
         expect(page.locator(".neural-orb")).to_have_count(0)
-        expect(page.locator("[data-settings-tab]")).to_have_count(6)
-        page.get_by_role("button",name="Conversa pelo portal",exact=True).click()
+        expect(page.locator("[data-settings-tab]")).to_have_count(13)
+        page.get_by_role("button",name="Portal",exact=True).click()
         expect(page.locator("#conversa-portal")).to_be_visible()
         if width<=820: page.locator("[data-sidebar-toggle]").click()
         page.locator(".neural-profile>summary").click()
         expect(page.locator(".neural-profile-menu")).to_be_visible()
         expect(page.locator(".neural-profile>summary")).to_contain_text("Profissional")
-        page.locator(".neural-profile-menu").get_by_role("link",name="Minha conta").click()
+        page.locator(".neural-profile-menu").get_by_role("link",name="Conta").click()
         page.wait_for_url("**panel=account")
-        for label, view, field in [("Planos","billing",'input[name="action"][value="request_plan"]'),
+        for label, view, field in [("Plano","billing",'input[name="action"][value="request_plan"]'),
                                    ("Perfil","profile",'input[name="action"][value="profile"]'),
                                    ("Atendimento","support",'input[name="action"][value="ticket"]')]:
-            page.locator(".neural-account-links").get_by_role("link",name=label,exact=True).click()
+            if width<=820: page.locator("[data-sidebar-toggle]").click()
+            page.locator(".neural-profile>summary").click()
+            page.locator(".neural-profile-menu").get_by_role("link",name=label,exact=True).click()
             page.wait_for_url(f"**view={view}&device=101")
             expect(page.locator(".neural-board")).to_have_count(1)
             expect(page.locator(".neural-view-content").locator(field)).to_have_count(1)
             page.goto("http://portal.test/?view=operation&device=101&panel=account")
-        page.locator(".neural-picker>summary").click()
-        page.locator(".neural-picker").get_by_role("link",name="Gerenciar computadores").click()
+        if width<=820: page.locator("[data-sidebar-toggle]").click()
+        page.locator(".neural-sidebar").get_by_role("link",name="Computadores",exact=True).click()
         page.wait_for_url("**view=devices&device=101")
         expect(page.locator(".neural-view-content .computer-toolbar")).to_have_count(1)
         expect(page.locator(".computer-download")).to_have_attribute("href","https://github.com/marcosliraxx/PatyHub/archive/refs/heads/homologacao-3.zip")

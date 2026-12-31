@@ -153,8 +153,8 @@ class StartupTests(unittest.TestCase):
     def test_installer_and_ui_require_explicit_preference(self):
         root=Path(__file__).resolve().parents[1]
         ps=(root/"Instalador.ps1").read_text("utf-8-sig")
-        self.assertIn("$startup.Checked=[bool]$startupBefore.Owned",ps)
-        self.assertIn("if(!$AutoInstall -and $startupActionAvailable)",ps)
+        self.assertIn("$startup.Checked=([bool]$startupBefore.Owned -or [bool]$script:freshStartup)",ps)
+        self.assertIn("if((!$AutoInstall -or $script:freshStartup) -and $startupActionAvailable)",ps)
         self.assertIn("@($startupHelper,'--repair')",ps)
         self.assertLess(ps.index("if(!$accountReady)"),ps.index("$startupChoice=if($startupSelected)"))
         self.assertIn("RegistryValueKind]::String",ps)

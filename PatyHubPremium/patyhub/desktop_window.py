@@ -404,7 +404,7 @@ def run_native(directory,record):
         (Path(directory)/"desktop-window"/"title").write_text(title,encoding="utf-8")
     except Exception:pass
     window=webview.create_window(title,record["url"]+"/",width=1260,height=820,
-        min_size=(300,300),background_color="#f4f6f8",text_select=True,zoomable=True,
+        min_size=(300,300),background_color="#07131c",text_select=True,zoomable=True,
         frameless=True,easy_drag=False,resizable=True,js_api=None)
     if not window:
         raise RuntimeError("Desktop window unavailable")

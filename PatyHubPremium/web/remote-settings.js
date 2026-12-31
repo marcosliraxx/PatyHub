@@ -117,7 +117,7 @@
       '<div class="fieldgrid single"><div id="patyHostedBody" role="status">Conferindo este computador…</div>'+
       '<a class="secondary" href="'+accountUrl+'" target="_blank" rel="noopener noreferrer">Gerenciar computadores no portal</a>'+
       '<div class="config-status"><strong>Acessar pelo celular</strong><p>Abra o portal PatyHub no celular e entre com a mesma conta. Escolha o apelido deste computador para enviar tarefas e conferir os resultados.</p><p class="small muted">O computador precisa estar ligado e a Paty em execução. Não é necessário código de ativação ou pareamento manual. Permissões locais continuam valendo.</p><button class="secondary compact" type="button" id="patyCopyMobile">Copiar endereço do portal</button></div>'+
-      '<button class="secondary" type="button" data-action="security-open">Proteção adicional neste computador</button></div>');
+      '</div>');
     const target=root.querySelector("#patyHostedBody"),copy=root.querySelector("#patyCopyMobile");
     if(!target)return;
     copy.onclick=async()=>{try{await navigator.clipboard.writeText("https://patyhub.digital.log.br/");toast("Endereço copiado.")}catch(e){toast("Abra patyhub.digital.log.br no celular.")}};
@@ -154,6 +154,12 @@
       card.append(el("p",d.connected?"Conectado · disponível no portal":d.message||"Verificando conexão…","small muted"));
       target.append(card);
       if(d.enabled&&d.mode==="account"){
+        const all=!!(d.sync_history&&(d.remote_update_saved??d.remote_update)&&(d.remote_settings_saved??d.remote_settings));
+        if(!all&&d.licensed){
+          const setup=el("div",null,"config-status");setup.append(el("strong","Integração com o portal"),el("p","Uma autorização reúne conversas e histórico, configurações e atualizações oficiais. Não permite executar ações, acessar arquivos protegidos, tela, câmera ou microfone.","small muted"));
+          const grantAll=el("button","Ativar integração","primary compact");grantAll.type="button";grantAll.onclick=()=>confirm("Ativar integração?","Sincroniza conversas e instruções com tua conta privada e permite atualizações oficiais. Podes revogar cada acesso abaixo. Não concede controle de computador ou captura.",async()=>{const result=await timedPost("/api/hosted-mobile/settings",{action:"remote_defaults",confirmed:true},30000);render(result);},"Autorizar",false);
+          setup.append(grantAll);target.append(setup);
+        }
         const share=el("div",null,"config-status");
         share.append(el("strong","Conversas e histórico no portal"),el("p",d.sync_history?"Sincronização autorizada neste computador":"Sincronização desativada","small"),el("p","As conversas de texto deste computador, inclusive o histórico anterior, serão copiadas ao portal privado da tua conta. A IA local continua respondendo neste computador. Arquivos, chaves e imagens da tela não são sincronizados.","small muted"));
         const grant=el("button",d.sync_history?"Desativar sincronização":"Sincronizar conversas com o portal",d.sync_history?"secondary compact":"primary compact");

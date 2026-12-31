@@ -39,6 +39,9 @@ function q(string $sql,array $p=[]): Result {
     // Strip lock syntax only to dispatch fixture operations. Actual source
     // retains locking; this fixture does not model MySQL locking semantics.
     $s=str_replace(' for update','',$s);
+    if(str_starts_with($s,'select name,description,price_cents,active from ph_plans where id=?'))return new Result(!empty($d->plans[(int)$p[0]])?['name'=>'Plano QA','description'=>'Descrição QA','price_cents'=>5000,'active'=>1]:false);
+    if(str_starts_with($s,'select name from ph_plans where id=?'))return new Result(!empty($d->plans[(int)$p[0]])?['name'=>'Plano QA']:false);
+    if(str_starts_with($s,'update ph_users set name=? where id=?')){$d->users[(int)$p[1]]['name']=$p[0];return new Result;}
     if(str_starts_with($s,'select active from ph_plans where id=?'))return new Result($d->plans[(int)$p[0]]??false);
     if(str_starts_with($s,'select password_hash from ph_users where id=?'))return new Result($d->users[(int)$p[0]]['password_hash']??false);
     if(str_starts_with($s,'select * from ph_device_authorizations where request_id=?'))return new Result($d->grants[$p[0]]??false);

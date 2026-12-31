@@ -1,3 +1,13 @@
+PATYHUB 4.0.25
+
+- Janela: faixa superior alinhada ao topo e ícone de maximizar/restaurar acompanha o estado real do Windows; orb flutuante transparente apenas com a animação.
+- Atualização: somente uma animação no modal; sucesso e sistema atualizado fecham automaticamente. Falhas permanecem visíveis com ícone de dispensar.
+- Painel informativo sem atalhos duplicados, sidebar recolhível por seta, ferramentas em menus diretos e configurações em abas de uma palavra com rolagem exclusiva do conteúdo. Instruções completas editáveis na própria aba.
+- Perfil e Plano no aplicativo por consulta autenticada da conta selecionada; nome editável, plano e licença confirmados pelo portal. Foto, e-mail, senha e alterações de plano continuam no portal oficial.
+- Primeira vinculação consentida pode integrar conversas/histórico, configurações e atualizações oficiais de uma só vez; permissões separadas e revogações anteriores preservadas. Não concede controle remoto arbitrário nem captura.
+- Instalação nova apresenta início com o Windows ativado por padrão, ajustável; opção anterior preservada em atualizações e reinstalações com dados existentes.
+- Interfaces e fluxos verificados em testes locais; confirmação física do Windows e hospedagem necessária após publicar.
+
 PATYHUB 4.0.24
 
 - Atualização oficial: metadados pequenos no portal, manifesto imutável e pacote verificado no GitHub, sem distribuir executáveis no cPanel.

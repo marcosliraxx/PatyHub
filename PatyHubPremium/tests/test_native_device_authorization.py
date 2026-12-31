@@ -19,7 +19,7 @@ class NativeFixture(unittest.TestCase):
         self.tmp=tempfile.TemporaryDirectory()
         self.store=Store(self.tmp.name)
         self.engine=types.SimpleNamespace(store=self.store,account_access_required=True)
-        self.oauth=[];self.api=[];self.approved=False;self.identity=ACCOUNT
+        self.oauth=[];self.api=[];self.approved=False;self.portal_defaults=False;self.identity=ACCOUNT
         self.mobile=self.make(self.engine)
     def tearDown(self):self.mobile.close();self.tmp.cleanup()
     def make(self,engine,start=False):
@@ -30,7 +30,7 @@ class NativeFixture(unittest.TestCase):
         if url==NATIVE_AUTHORIZATION:
             return {"ok":True,"device_code":CODE,"verification_uri_complete":PUBLIC,"expires_in":600,"interval":5}
         if not self.approved:return {"ok":False,"error":"authorization_pending","interval":5}
-        return {"ok":True,"device_id":7,"account":self.identity,"access_token":BEARER,"token_type":"Bearer"}
+        return {"ok":True,"device_id":7,"account":self.identity,"access_token":BEARER,"token_type":"Bearer",**({"portal_defaults":True} if self.portal_defaults else {})}
     def request(self,url,p):
         self.api.append((url,p.copy()))
         return {"ok":True,"licensed":True,"account":self.identity,"command":None}
@@ -67,6 +67,39 @@ class NativeFixture(unittest.TestCase):
         self.assertEqual(self.api[-1][1]["device_token"],BEARER)
         self.assertNotIn("device_token",exchanged)
         self.assertNotIn(BEARER,str(self.mobile.settings()))
+
+    def test_informed_default_portal_scope_and_revocations(self):
+        self.portal_defaults=True
+        self.link();state=self.mobile.settings();rec=self.mobile._record()
+        self.assertTrue(state["remote_chat"] and state["sync_history"] and state["remote_settings_saved"] and state["remote_update_saved"])
+        self.assertTrue(all(rec[k]==rec["generation"] for k in ("chat_generation","settings_generation","update_generation")))
+        self.assertFalse(state["raw_screen"])
+        self.mobile.configure({"action":"remote_chat","enabled":False})
+        self.mobile.configure({"action":"remote_settings","enabled":False})
+        self.mobile.configure({"action":"remote_update","enabled":False})
+        self.mobile.configure({"action":"disable"})
+        self.start();self.ready_poll()
+        state=self.mobile.settings()
+        self.assertFalse(state["sync_history"] or state["remote_settings_saved"] or state["remote_update_saved"])
+        with self.assertRaises(RemoteError):self.mobile.configure({"action":"remote_defaults"})
+        self.mobile.configure({"action":"remote_defaults","confirmed":True})
+        self.assertTrue(self.mobile.settings()["sync_history"])
+    def test_account_profile_reads_and_name_only_save(self):
+        self.link()
+        def request(url,p):
+            self.api.append((url,p.copy()))
+            if p["action"]=="account_profile_save":self.identity={**self.identity,"name":p["name"]}
+            return {"ok":True,"licensed":True,"account":self.identity,"plan_details":{"active":True,"name":"Profissional","description":"Plano QA","price_cents":10000}}
+        self.mobile.request=request
+        result=self.mobile.configure({"action":"account_profile"})
+        self.assertEqual(result["account"]["id"],ACCOUNT["id"]);self.assertEqual(result["plan_details"]["price_cents"],10000)
+        self.assertEqual(self.api[-1][1]["generation"],self.mobile._record()["generation"])
+        with self.assertRaises(RemoteError):self.mobile.configure({"action":"account_profile_save","name":"Novo","email":"outro@example.invalid"})
+        result=self.mobile.configure({"action":"account_profile_save","name":"Novo Nome"})
+        self.assertEqual(result["account"]["name"],"Novo Nome");self.assertEqual(self.mobile.settings()["account"]["name"],"Novo Nome")
+        self.identity=OTHER
+        with self.assertRaises(RemoteError):self.mobile.configure({"action":"account_profile"})
+        self.assertEqual(self.mobile.settings()["account"]["id"],ACCOUNT["id"])
 
     def test_bad_verification_url_never_opened_or_saved(self):
         for url in ("https://other.example.invalid/","https://patyhub.digital.log.br/?view=native_authorize&request="+CODE,

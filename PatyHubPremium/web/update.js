@@ -14,7 +14,7 @@
     if(Number.isFinite(pct)){const p=Math.max(0,Math.min(100,Math.round(pct)));bar.value=p;fill.setAttribute("width",String(p));number.textContent=p+"%";display.dataset.measured="1";}else{bar.removeAttribute("value");fill.setAttribute("width","0");number.textContent="";display.dataset.measured="0";}
     display.dataset.phase=phase;
     const orb=display.querySelector("[data-paty-orb]");if(orb)orb.dataset.visualState=phase==="done"?"idle":phase==="error"?"idle":"thinking";
-    const close=document.getElementById("githubUpdateDismiss");close.hidden=phase==="working"||phase==="restarting";
+    const close=document.getElementById("githubUpdateDismiss");close.hidden=phase!=="error";
     for(const id of ["closeModal","cancelModal"]){const control=document.getElementById(id);if(control)control.disabled=phase==="restarting"||(phase==="working"&&modal.dataset.updateInstalling==="1");}
     modal.dataset.updateInstalling=phase==="restarting"?"1":(modal.dataset.updateInstalling||"0");
   }
@@ -24,12 +24,12 @@
     const current=session;if(ok)setTimeout(()=>{if(current===session&&display?.isConnected&&modal.open)modalClose();},1800);
   }
   function showScreen(){
-    modalOpen("Atualização do sistema",'<div class="update-stage" id="githubUpdateStage" data-phase="working"><div class="update-orb">'+(window.PatyCompanion?.orb?.("hero","thinking")||"")+'</div><span class="update-brand">PATY</span><strong id="githubUpdateStatus" role="status" aria-live="polite">Verificando versão…</strong><p id="githubUpdateDetail">Consultando o canal de atualizações</p><div class="update-progress"><div class="update-meter"><progress class="sr-only" id="githubProgressBar" max="100" aria-label="Progresso da atualização"></progress><svg viewBox="0 0 100 5" preserveAspectRatio="none" aria-hidden="true"><rect width="100" height="5" rx="1" fill="#14353e"/><rect id="githubProgressFill" width="0" height="5" rx="1" fill="#51e4cb"/></svg><span class="update-meter-indeterminate" aria-hidden="true"></span></div><span id="githubProgressNumber"></span></div><button type="button" id="githubUpdateDismiss" class="secondary" hidden>Fechar</button></div>',null,"Fechar","ATUALIZAÇÃO");
-    modal.classList.add("update-screen");modal.dataset.updateInstalling="0";
+    modalOpen("Atualização do sistema",'<div class="update-stage" id="githubUpdateStage" data-phase="working"><div class="update-orb">'+(window.PatyCompanion?.orb?.("hero","thinking")||"")+'</div><span class="update-brand">PATY</span><strong id="githubUpdateStatus" role="status" aria-live="polite">Verificando versão…</strong><p id="githubUpdateDetail">Consultando o canal de atualizações</p><div class="update-progress"><div class="update-meter"><progress class="sr-only" id="githubProgressBar" max="100" aria-label="Progresso da atualização"></progress><svg viewBox="0 0 100 5" preserveAspectRatio="none" aria-hidden="true"><rect width="100" height="5" rx="1" fill="#14353e"/><rect id="githubProgressFill" width="0" height="5" rx="1" fill="#51e4cb"/></svg><span class="update-meter-indeterminate" aria-hidden="true"></span></div><span id="githubProgressNumber"></span></div><button type="button" id="githubUpdateDismiss" class="iconbutton update-dismiss" title="Dispensar aviso de atualização" aria-label="Dispensar aviso de atualização" hidden><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div>',null,"Fechar","ATUALIZAÇÃO");
+    modal.classList.add("update-screen");document.getElementById("shell").classList.add("update-modal-open");modal.dataset.updateInstalling="0";
     display=document.getElementById("githubUpdateStage");
     const orb=display.querySelector("[data-paty-orb]");if(orb){orb.dataset.patyLookOverride="orb";orb.dataset.visualState="thinking";}
     document.getElementById("githubUpdateDismiss").addEventListener("click",modalClose);
-    modalCleanup=()=>{session++;display=null;running=false;remoteId="";remoteReceipt=null;buttonBusy(false);modal.classList.remove("update-screen");delete modal.dataset.updateInstalling;for(const id of ["closeModal","cancelModal"]){const control=document.getElementById(id);if(control)control.disabled=false;}};
+    modalCleanup=()=>{session++;display=null;running=false;remoteId="";remoteReceipt=null;buttonBusy(false);modal.classList.remove("update-screen");document.getElementById("shell").classList.remove("update-modal-open");delete modal.dataset.updateInstalling;for(const id of ["closeModal","cancelModal"]){const control=document.getElementById(id);if(control)control.disabled=false;}};
   }
   async function poll(run,result){
     if(!active(run))return;

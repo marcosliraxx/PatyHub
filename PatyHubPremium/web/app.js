@@ -9,6 +9,7 @@ const icons={
   providers:'<rect x="3" y="4" width="18" height="6" rx="1.8"/><rect x="3" y="14" width="18" height="6" rx="1.8"/><path d="M6 7h.01M6 17h.01M10 7h7M10 17h7"/>',
   settings:'<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1-2 2-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5v.2h-2.9v-.2a1.7 1.7 0 0 0-1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1-2-2 .1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H5.8v-2.9H6a1.7 1.7 0 0 0 1.5-1 1.7 1.7 0 0 0-.3-1.8l-.1-.1 2-2 .1.1a1.7 1.7 0 0 0 1.8.3 1.7 1.7 0 0 0 1-1.5V5h2.9v.2a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1 2 2-.1.1a1.7 1.7 0 0 0-.3 1.8 1.7 1.7 0 0 0 1.5 1h.2v2.9h-.2a1.7 1.7 0 0 0-1.5 1Z" transform="translate(-1.3 -1.3)"/>',
   minimize:'<path d="M5 17h14"/>',maximize:'<rect x="4" y="4" width="16" height="16" rx="2"/>',
+  collapse:'<path d="m15 6-6 6 6 6M4 4v16"/>',expand:'<path d="m9 6 6 6-6 6M20 4v16"/>',
   plus:'<path d="M12 5v14M5 12h14"/>',close:'<path d="m6 6 12 12M18 6 6 18"/>',menu:'<path d="M4 6h16M4 12h16M4 18h16"/>',refresh:'<path d="M20 7v5h-5M4 17v-5h5"/><path d="M6 8a7 7 0 0 1 11-2l3 6m-16 0 3 6a7 7 0 0 0 11-2"/>',
   arrow:'<path d="M5 12h14m-6-6 6 6-6 6"/>',back:'<path d="M19 12H5m6-6-6 6 6 6"/>',check:'<path d="m5 12 4 4L19 6"/>',
   clock:'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',activity:'<path d="M3 12h4l3-8 4 16 3-8h4"/>',
@@ -31,7 +32,7 @@ const icons={
   sparkle:'<path d="m12 2 2.7 7.3L22 12l-7.3 2.7L12 22l-2.7-7.3L2 12l7.3-2.7L12 2Z"/>'
 };
 function ico(name){return '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">'+(icons[name]||icons.info)+'</svg>'}
-const VERSION = document.querySelector("meta[name=paty-version]")?.content||"4.0.24";
+const VERSION = document.querySelector("meta[name=paty-version]")?.content||"4.0.25";
 const TOKEN = $('meta[name="paty-token"]').content;
 let data={providers:[],catalogue:[],agents:[],missions:[],settings:{},platform:{},chats:[],assistant_profile:{}}, mission=null, page=window.PatyHubWorkspace.initial||"chat", missionId=null, missionTab="runs";
 const chatFollow=new Set(),deletedChats=new Set();
@@ -41,7 +42,7 @@ let providerGrants=[],grantsLoaded=false,realtimeSession=null,realtimeSequence=0
 let pilotMode=false,pilotChanging=false; // authorization state is read from computerConfig, not a forced execution toggle
 let searchTerm="", missionFilter="", busy=false, online=false, lastRender="", modalSubmit=null, interval=null;
 let neuralTelemetryBusy=false,neuralTelemetry=null;
-const pages={chat:"Conversar",control:"Configurações",history:"Histórico",overview:"Visão geral",missions:"Tarefas",agents:"Agentes",providers:"Provedores",resources:"Central de Recursos",settings:"Permissões",autonomy:"Fila de trabalho","remote-open":"Conversa pelo portal","security-open":"Login local opcional","uninstall-open":"Desinstalar",...Object.fromEntries(window.PatyHubWorkspace.quickLinks().map(x=>[x.id,x.title]))};
+const pages={"account-profile":"Perfil","account-plan":"Plano",chat:"Conversas",control:"Configurações",history:"Histórico",overview:"Painel",missions:"Tarefas",agents:"Agentes",providers:"Provedores",resources:"Recursos",settings:"Permissões",autonomy:"Fila","remote-open":"Portal","security-open":"Segurança","uninstall-open":"Desinstalar",...Object.fromEntries(window.PatyHubWorkspace.quickLinks().map(x=>[x.id,x.title]))};
 const statusMap={
   rascunho:["Rascunho",""],planejando:["Planejando","active"],executando:["Executando","active"],sintetizando:["Sintetizando","active"],aplicando:["Aplicando","active"],
   pausada:["Pausada","paused"],cancelando:["Cancelando","pending"],cancelada:["Cancelada","bad"],interrompida:["Interrompida","pending"],aguardando_acoes:["Aguardando ações","pending"],
@@ -94,12 +95,11 @@ async function timedPost(path,body,ms=10000){
 }
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const navGroups=[
-  ["central","Central","dashboard",[["chat","chat"],["overview","dashboard"],["missions","missions"],["agents","team"]]],
-  ["work","Trabalho autônomo","activity",[["autonomy","activity"],["goals","activity"],["watches","clock"],["inbox","chat"]]],
-  ["knowledge","Conhecimento","layers",[["facts","layers"],["research","search"]]],
-  ["projects","Projetos e criação","folder",[["spaces","folder"],["files","file"],["storage","folder"]]],
-  ["security","Segurança","shield",[["drafts","check"],["audit","shield"],["settings","shield"]]],
-  ["config","Configurações","settings",[["providers","providers"],["resources","download"],["security-open","shield","Login local opcional"],["uninstall-open","settings","Desinstalar"]]]
+  ["central","Central","dashboard",[["chat","chat"],["overview","dashboard"],["missions","missions"],["autonomy","activity"]]],
+  ["work","Trabalho","team",[["agents","team"],["goals","activity"],["watches","clock"],["inbox","chat"]]],
+  ["knowledge","Conhecimento","layers",[["research","search"],["spaces","folder"],["files","file"],["storage","folder"]]],
+  ["security","Controle","shield",[["drafts","check"],["audit","shield"]]],
+  ["config","Configurações","settings",[["control","settings"],["providers","providers"],["resources","download"],["facts","layers"],["history","clock"],["settings","shield"],["remote-open","network"],["security-open","shield"],["uninstall-open","settings"]]]
 ];
 let expandedNav=new Set(["central"]),lastNavPage=null;
 try{const saved=JSON.parse(localStorage.getItem("patyhub-nav-groups")||"null");if(Array.isArray(saved))expandedNav=new Set(saved.filter(id=>navGroups.some(g=>g[0]===id)).slice(0,1))}catch(e){}
@@ -113,7 +113,7 @@ function renderNav(){
     const group=navGroups.find(g=>g[3].some(([name])=>name===selectedPage));if(group){expandedNav.clear();expandedNav.add(group[0]);saveNav()}
   }
   const focus=window.PatyCompanion?.mode?.()==="focus";
-  let markup=navGroups.map(([id,title,groupIcon,items])=>{
+  let markup=(focus?navGroups.filter(g=>!["central","config"].includes(g[0])):navGroups).map(([id,title,groupIcon,items])=>{
     const open=expandedNav.has(id),activeGroup=items.some(([name])=>name===selectedPage);
     return '<section class="nav-section"><button class="nav-section-toggle'+(activeGroup?' selected':'')+'" data-action="nav-group" data-id="'+id+'" type="button" aria-expanded="'+open+'" aria-controls="nav-'+id+'">'+ico(groupIcon)+'<span>'+title+'</span><span class="nav-chevron" aria-hidden="true">⌄</span></button><div class="navgroup" id="nav-'+id+'"'+(open?'':' hidden')+'>'+items.map(([name,icon,label])=>{
       const active=selectedPage===name,action=label?name:"nav";
@@ -121,7 +121,7 @@ function renderNav(){
     }).join("")+'</div></section>'
   }).join("");
   if(focus){
-    markup='<div class="focus-nav-links">'+button("Nova conversa","plus","chat-new","focus-nav-button")+button("Visão geral","dashboard","nav","focus-nav-button"+(page==="overview"?" selected":""),'data-page="overview"')+button("Paty","chat","nav","focus-nav-button"+(page==="chat"?" selected":""),'data-page="chat"')+button("Tarefas","missions","nav","focus-nav-button"+(page==="missions"||page==="detail"?" selected":""),'data-page="missions"')+'</div>'+chatHistory(true);
+    markup='<div class="focus-nav-links">'+button("Nova","plus","chat-new","focus-nav-button",'aria-label="Nova conversa" title="Nova conversa"')+button("Painel","dashboard","nav","focus-nav-button"+(page==="overview"?" selected":""),'data-page="overview"')+button("Paty","chat","nav","focus-nav-button"+(page==="chat"?" selected":""),'data-page="chat"')+button("Tarefas","missions","nav","focus-nav-button"+(page==="missions"||page==="detail"?" selected":""),'data-page="missions"')+button("Fila","activity","nav","focus-nav-button"+(page==="autonomy"?" selected":""),'data-page="autonomy"')+'</div>'+markup+chatHistory(true);
   }
   const nav=$("#navigation");
   if(nav.dataset.markup!==markup){
@@ -135,17 +135,16 @@ function renderNav(){
   $("#breadcrumb").textContent=page==="detail"?"Detalhes da tarefa":pages[page]||"Central";
 
 }
-function workspaceLinks(){
-  return '<section class="panel workbench-shortcuts"><header class="panel-head"><div><h2>Central de ferramentas</h2><small>Conhecimento, projetos e trabalho autônomo em um só lugar.</small></div></header><div class="workbench-shortcut-grid">'+window.PatyHubWorkspace.quickLinks().map(({id,title,icon})=>'<button class="workbench-shortcut" type="button" data-action="nav" data-page="'+id+'"><span class="avatar">'+ico(icon)+'</span><strong>'+esc(title)+'</strong>'+ico("arrow")+'</button>').join("")+'</div></section>';
-}
 function stat(icon,label,value,variant=""){return '<div class="stat"><div class="stat-icon '+variant+'">'+ico(icon)+'</div><div><div class="stat-value">'+esc(value)+'</div><div class="stat-label">'+esc(label)+'</div></div></div>'}
-function missionRow(m){return '<div class="listrow"><div class="avatar">'+ico("missions")+'</div><div class="grow"><h3>'+esc(m.title||"Tarefa")+'</h3><div class="small muted">'+esc(m.workspace||"Sem pasta definida")+'</div></div>'+badge(m.status)+ib("Abrir tarefa","arrow","mission-open",idAttr(m.id))+'</div>'}
+function missionRow(m){return '<div class="listrow"><div class="avatar">'+ico("missions")+'</div><div class="grow"><h3>'+esc(m.title||"Tarefa")+'</h3><div class="small muted">'+esc(m.workspace||"Sem pasta definida")+'</div></div>'+badge(m.status)+'</div>'}
 function agentRow(a){return '<div class="listrow"><div class="avatar">'+ico("robot")+'</div><div class="grow"><h3>'+esc(a.name)+'</h3><div class="small muted">'+esc(a.role||"Agente")+'</div></div>'+badge(a.enabled?"enabled":"disabled")+'</div>'}
 function systemMetrics(){const last=safeData(chat?.messages).filter(m=>m.role==="assistant"&&(m.provider||m.model)).at(-1);return panel("Sistema","Recursos locais confirmados pela Central",'<div class="system-metrics"><div class="neural-metric"><span>CPU</span><strong id="neuralCpu">—</strong><progress id="neuralCpuBar" max="100"></progress></div><div class="neural-metric"><span>RAM</span><strong id="neuralRam">—</strong><progress id="neuralRamBar" max="100"></progress></div><dl><dt>Provedor</dt><dd>'+esc(last?.provider||(bootstrapInfo.state==="ready"?"Ollama local":"Aguardando IA"))+'</dd><dt>Modelo</dt><dd>'+esc(last?.model||bootstrapInfo.model||"Ainda não utilizado")+'</dd></dl></div>');}
 function overview(){
   const active=data.missions.filter(m=>activeStatuses.has(m.status)).length, completed=data.missions.filter(m=>m.status==="concluida").length;
-  return '<section class="hero"><div class="hero-mark">'+ico("network")+'</div><span class="eyebrow">PATYHUB · EMPRESA DIGITAL</span><h1>Você define a tarefa.<br>O gerente organiza a equipe.</h1><p>Coordene agentes de IA, acompanhe a execução e mantenha o controle das ações locais em uma única central.</p><div class="buttonset">'+button("Nova tarefa","plus","mission-new","primary")+button("Trabalho autônomo","activity","autonomy-open","secondary")+button("Configurar provedores","providers","nav","secondary",'data-page="providers"')+'</div></section><div class="stats-grid">'+stat("missions","Tarefas registradas",data.missions.length)+stat("activity","Em execução",active,"cyan")+stat("check","Concluídas",completed,"green")+stat("team","Agentes ativos",data.agents.filter(a=>a.enabled).length,"amber")+'</div><div class="grid-2">'+panel("Tarefas recentes","Estado real das últimas tarefas",data.missions.length?'<div class="list">'+data.missions.slice(0,7).map(missionRow).join("")+'</div>':empty("missions","Nenhuma tarefa registrada","Descreva o que precisa; a Central prepara tudo.",button("Criar tarefa","plus","mission-new","secondary")),button("Ver todas","arrow","nav","textbutton",'data-page="missions"'))+panel("Equipe digital","Agentes configurados na central",data.agents.length?'<div class="list">'+data.agents.slice(0,6).map(agentRow).join("")+'</div>':empty("team","Equipe ainda vazia","Cadastre seus especialistas e associe um provedor de IA."),button("Gerenciar","arrow","nav","textbutton",'data-page="agents"'))+'</div>'+systemMetrics()+workspaceLinks()+'<div class="panel panel-gap"><div class="panel-head"><div><h2>Proteção por tarefa</h2><small>O controle local pertence a você, não ao modelo.</small></div>'+button("Permissões","shield","nav","secondary compact",'data-page="settings"')+'</div>'+note("O trabalho é executado com acesso limitado à pasta e ao destino definidos. Ações fora da autonomia configurada aguardam sua aprovação.")+'</div>';
+  return heading("Painel","Acompanhe a Central, seus agentes e suas tarefas.")+
+    '<div class="stats-grid">'+stat("missions","Tarefas registradas",data.missions.length)+stat("activity","Em execução",active,"cyan")+stat("check","Concluídas",completed,"green")+stat("team","Agentes ativos",data.agents.filter(a=>a.enabled).length,"amber")+'</div><div class="grid-2">'+panel("Tarefas recentes","Estado real das últimas tarefas",data.missions.length?'<div class="list">'+data.missions.slice(0,7).map(missionRow).join("")+'</div>':empty("missions","Nenhuma tarefa registrada","As tarefas aparecerão aqui quando forem registradas."))+panel("Equipe digital","Agentes configurados na Central",data.agents.length?'<div class="list">'+data.agents.slice(0,6).map(agentRow).join("")+'</div>':empty("team","Equipe ainda vazia","Os agentes cadastrados aparecerão aqui."))+'</div>'+systemMetrics()+'<div class="panel panel-gap"><h2>Proteção por tarefa</h2>'+note("O trabalho é executado com acesso limitado à pasta e ao destino definidos. Ações fora da autonomia configurada aguardam sua aprovação.")+'</div>';
 }
+
 function missionList(){
   return heading("Tarefas","Organize os trabalhos e acompanhe as equipes em tempo real.",button("Nova tarefa","plus","mission-new","primary"))+
     '<div class="toolbar"><div class="search">'+ico("search")+'<input type="search" id="missionSearch" placeholder="Buscar por título ou pasta" value="'+esc(searchTerm)+'" aria-label="Buscar tarefa"></div><select id="missionFilter" aria-label="Filtrar tarefas"><option value="">Todos os estados</option><option value="active"'+(missionFilter==="active"?" selected":"")+'>Em execução</option><option value="aguardando_acoes"'+(missionFilter==="aguardando_acoes"?" selected":"")+'>Aguardando ações</option><option value="concluida"'+(missionFilter==="concluida"?" selected":"")+'>Concluídas</option><option value="rascunho"'+(missionFilter==="rascunho"?" selected":"")+'>Rascunhos</option></select></div><div id="missionResults">'+missionResults()+'</div>';
@@ -256,7 +255,7 @@ function providerGrantModal(id,enabled){
 function settingsPage(){
   const p=data.platform||{};
   return heading("Permissões e ambiente","Escolha a autonomia da Central e veja os recursos disponíveis.")+computerPermissionPanel()+consentManagement()+modelFallbackPanel()+
-  '<div class="grid-2">'+panel("Permissões por tarefa","Selecione uma tarefa para ajustar o que ela pode fazer.",data.missions.length?'<div class="list">'+data.missions.map(m=>'<div class="listrow"><div class="avatar">'+ico("shield")+'</div><div class="grow"><h3>'+esc(m.title)+'</h3><div class="small muted">'+esc(m.workspace||"Sem pasta")+'</div></div>'+ib("Configurar permissões","edit","mission-permissions",idAttr(m.id))+'</div>').join("")+'</div>':empty("shield","Sem tarefa configurada","As permissões são definidas por tarefa, não globalmente.",button("Nova tarefa","plus","mission-new")))+panel("Recursos locais","Informações fornecidas pela central",Object.keys(p).length?'<div class="info-list">'+Object.entries(p).map(([k,v])=>'<div class="info-cell"><small>'+esc(k.replace(/_/g," "))+'</small><strong>'+esc(typeof v==="boolean"?(v?"Disponível":"Indisponível"):str(v))+'</strong></div>').join("")+'</div>':empty("terminal","Dados de ambiente indisponíveis","Verifique o serviço local."))+'</div>'+
+  '<div class="grid-2">'+panel("Permissões por tarefa","Selecione uma tarefa para ajustar o que ela pode fazer.",data.missions.length?'<div class="list">'+data.missions.map(m=>'<div class="listrow"><div class="avatar">'+ico("shield")+'</div><div class="grow"><h3>'+esc(m.title)+'</h3><div class="small muted">'+esc(m.workspace||"Sem pasta")+'</div></div>'+ib("Configurar permissões","edit","mission-permissions",idAttr(m.id))+'</div>').join("")+'</div>':empty("shield","Sem tarefa configurada","As permissões são definidas por tarefa, não globalmente."))+panel("Recursos locais","Informações fornecidas pela central",Object.keys(p).length?'<div class="info-list">'+Object.entries(p).map(([k,v])=>'<div class="info-cell"><small>'+esc(k.replace(/_/g," "))+'</small><strong>'+esc(typeof v==="boolean"?(v?"Disponível":"Indisponível"):str(v))+'</strong></div>').join("")+'</div>':empty("terminal","Dados de ambiente indisponíveis","Verifique o serviço local."))+'</div>'+
   '<div class="panel panel-gap"><h2>Limites de autonomia</h2>'+note("Ao autorizar a leitura ou criação automática, o acesso permanece limitado à pasta da tarefa. Edições, interações sensíveis, exportações e outros efeitos exigem revisão e aprovação específica.")+note("O conteúdo obtido localmente não é enviado para o provedor sem autorização para incluir o contexto. Não coloque senhas nem dados confidenciais nos objetivos ou nas informações enviadas às IAs.",true)+'</div>';
 }
 function tabs(m){
@@ -276,7 +275,7 @@ function detailPage(){
   const lastError=[...safeData(m.events)].reverse().find(e=>e.kind==="error");
   const failed=m.status==="falhou"?'<section class="failure-summary" role="alert"><div class="avatar">'+ico("alert")+'</div><div><strong>A tarefa falhou'+(!runs.length?' antes de iniciar a equipe':'')+'.</strong><p>'+esc(lastError?.text||"Nenhum erro detalhado foi registrado. Consulte a atividade.")+'</p><small>Confira a conexão e o modelo do provedor ou tente executar novamente. Para ver cliques e digitação, escolha a operação visível.</small></div><div class="buttonset">'+button("Ver atividade","activity","tab","secondary compact",'data-tab="events"')+button("Tentar novamente","refresh","mission-start","secondary compact")+'</div></section>':"";
 
-  return '<button type="button" class="back" data-action="nav" data-page="missions">'+ico("back")+'Todas as tarefas</button><div class="mission-header"><div class="mission-title"><span class="eyebrow">TAREFA · '+esc(fmt(m.created_at))+'</span><h1>'+esc(m.title)+'</h1><p class="subtitle muted">'+badge(m.status)+' &nbsp; '+esc(providerName(m.provider_id))+(safeData(m.fallback_provider_ids).length?' &nbsp; · &nbsp; <span class="badge good">'+safeData(m.fallback_provider_ids).length+' alternativa(s)</span>':"")+' &nbsp; · &nbsp; <span class="mono">'+esc(m.workspace||"Nenhuma pasta")+'</span></p></div><div class="mission-controls">'+controls.join("")+'</div></div>'+failed+note("Tarefas coordenam agentes e propostas de arquivos. Para operações visíveis, descreva o pedido diretamente em Conversar.")+'<div class="mission-overview">'+panel("Objetivo","Instrução que você definiu",m.objective?'<div class="mission-summary">'+esc(m.objective)+'</div>':'<p class="muted">Nenhum objetivo definido. Clique em Executar para iniciar a tarefa.</p>',ib("Editar dados da tarefa","edit","mission-settings"))+panel("Produção","Contagem real dos registros",'<div class="mini-grid"><div class="mini-stat"><strong>'+runs.filter(r=>r.status==="concluido").length+'/'+runs.length+'</strong><span>Agentes concluídos</span></div><div class="mini-stat"><strong>'+actions.filter(a=>a.status==="pendente").length+'</strong><span>Ações pendentes</span></div><div class="mini-stat"><strong>'+safeData(m.changed).length+'</strong><span>Arquivos alterados</span></div><div class="mini-stat"><strong>'+[p.auto_read,p.auto_create].filter(Boolean).length+'/2</strong><span>Permissões ativas</span></div></div>')+'</div>'+tabs(m)+missionTabBody(m);
+  return '<div class="mission-header"><div class="mission-title"><span class="eyebrow">TAREFA · '+esc(fmt(m.created_at))+'</span><h1>'+esc(m.title)+'</h1><p class="subtitle muted">'+badge(m.status)+' &nbsp; '+esc(providerName(m.provider_id))+(safeData(m.fallback_provider_ids).length?' &nbsp; · &nbsp; <span class="badge good">'+safeData(m.fallback_provider_ids).length+' alternativa(s)</span>':"")+' &nbsp; · &nbsp; <span class="mono">'+esc(m.workspace||"Nenhuma pasta")+'</span></p></div><div class="mission-controls">'+controls.join("")+'</div></div>'+failed+note("Tarefas coordenam agentes e propostas de arquivos. Para operações visíveis, descreva o pedido diretamente em Conversar.")+'<div class="mission-overview">'+panel("Objetivo","Instrução que você definiu",m.objective?'<div class="mission-summary">'+esc(m.objective)+'</div>':'<p class="muted">Nenhum objetivo definido. Clique em Executar para iniciar a tarefa.</p>',ib("Editar dados da tarefa","edit","mission-settings"))+panel("Produção","Contagem real dos registros",'<div class="mini-grid"><div class="mini-stat"><strong>'+runs.filter(r=>r.status==="concluido").length+'/'+runs.length+'</strong><span>Agentes concluídos</span></div><div class="mini-stat"><strong>'+actions.filter(a=>a.status==="pendente").length+'</strong><span>Ações pendentes</span></div><div class="mini-stat"><strong>'+safeData(m.changed).length+'</strong><span>Arquivos alterados</span></div><div class="mini-stat"><strong>'+[p.auto_read,p.auto_create].filter(Boolean).length+'/2</strong><span>Permissões ativas</span></div></div>')+'</div>'+tabs(m)+missionTabBody(m);
 }
 function runBody(m){
  const runs=safeData(m.runs);
@@ -345,12 +344,52 @@ function patchChatShell(target,html){
   const input=target.querySelector("#chatInput");if(input&&input.value!==chatDraft())input.value=chatDraft();
   syncChatComposer();patchChatLog(oldLog,next,anchor);return true;
 }
-function drawerTarget(){return $("#content");}
+function settingsTargetPage(p=page){return ["control","providers","resources","facts","history","settings","remote-open","security-open","uninstall-open"].includes(p);}
+let accountPane={loading:false,loaded:false,error:"",identity:null,plan:null,name:"",saving:false};
+async function loadAccountPane(){
+ if(accountPane.loading)return;
+ accountPane={loading:true,loaded:false,error:"",identity:null,plan:null,name:"",saving:false};render(true);
+ try{
+  const result=await timedPost("/api/hosted-mobile/settings",{action:"account_profile"},12000);
+  if(result.licensed!==true||!result.account||typeof result.account.name!=="string")throw Error("O portal não confirmou a conta licenciada.");
+  accountPane={loading:false,loaded:true,error:"",identity:result.account,plan:result.plan_details,name:result.account.name,saving:false};
+ }catch(e){accountPane.loading=false;accountPane.error=e.message;}
+ if(["account-profile","account-plan"].includes(page))render(true);
+}
+function accountPanePage(){
+ const d=accountPane,profile=page==="account-profile";
+ if(!d.loaded)return heading(profile?"Perfil":"Plano","Informações confirmadas pelo portal.")+panel("Conta","",'<p role="status">'+esc(d.loading?"Consultando conta…":d.error||"Conta ainda não verificada.")+'</p>'+(!d.loading?button("Recarregar","refresh","account-load","secondary"):""));
+ if(!profile){
+   const p=d.plan;
+   return heading("Plano","Licença vinculada a esta conta.")+panel(p?.name||d.identity.plan||"Plano ativo","Dados confirmados pelo portal",'<div class="info-list"><div class="info-cell"><small>Situação</small><strong>Licença ativa</strong></div>'+(p&&p.price_cents!==null?'<div class="info-cell"><small>Valor informado</small><strong>'+esc(new Intl.NumberFormat("pt-BR",{style:"currency",currency:"BRL"}).format(p.price_cents/100))+'</strong></div>':"")+'</div>'+(p?.description?'<p>'+esc(p.description)+'</p>':"")+note("Alterações de plano e cobranças exigem confirmação no portal oficial."),button("Recarregar","refresh","account-load","secondary compact"));
+ }
+ const avatar=typeof d.identity.avatar==="string"&&/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(d.identity.avatar)?'<img class="account-profile-avatar" src="'+esc(d.identity.avatar)+'" alt="Foto do perfil">':"";
+ return heading("Perfil","A conta do PatyHub sincroniza com o portal.")+panel("Dados da conta","",avatar+field("Nome","name",d.name,"text",'id="accountProfileName" required maxlength="120"',null,true)+field("E-mail","email",d.identity.email,"email","readonly",null,true)+note("Nome pode ser atualizado aqui. Foto, e-mail e senha são gerenciados no portal oficial.")+(d.error?'<p class="form-error" role="alert">'+esc(d.error)+'</p>':"")+'<div class="buttonset">'+button(d.saving?"Salvando…":"Salvar","check","account-save","primary","",d.saving)+button("Recarregar","refresh","account-load","secondary","",d.saving)+'</div>');
+}
+async function saveAccountPane(){
+ const d=accountPane;if(!d.loaded||d.saving)return;const name=d.name.trim();if(!name||name.length>120){toast("Informe um nome válido.",true);return;}
+ d.saving=true;d.error="";render(true);
+ try{const result=await timedPost("/api/hosted-mobile/settings",{action:"account_profile_save",name},15000);if(result.licensed!==true||result.account?.id!==d.identity.id)throw Error("A conta não foi confirmada.");d.identity=result.account;d.name=result.account.name;d.plan=result.plan_details;toast("Perfil salvo no portal.");}
+ catch(e){d.error=e.message;}
+ finally{d.saving=false;if(page==="account-profile")render(true);}
+}
+function drawerTarget(){return settingsTargetPage()?($("#centralConfigMount")||$("#content")):$("#content");}
+function prepareSettingsSurface(){
+ const host=$("#content");
+ if(!settingsTargetPage())return;
+ const tab=selectedSettingsTab();
+ if(host.dataset.settingsSurface!==tab||!host.querySelector("#centralConfigMount")){
+   host.innerHTML=heading("Configurações","Personalize e controle a Central.")+settingsTabs()+'<div id="centralConfigMount" class="central-settings"></div>';
+   host.dataset.settingsSurface=tab;
+ }
+}
+
 function render(force=false){
   const shell=$("#shell"),drawer=$("#assistantDrawer"),background=$("#content");
   shell.classList.toggle("chat-view",page==="chat");
   shell.classList.toggle("central-page",page!=="chat");
   if(drawer){drawer.hidden=true;shell.classList.remove("drawer-open");background.inert=Boolean(window.PatyOverlay?.isOpen());const backdrop=$("#drawerBackdrop");if(backdrop)backdrop.hidden=true;}
+  if(settingsTargetPage())prepareSettingsSurface();else delete background.dataset.settingsSurface;
   renderNav();
   const workspace=window.PatyHubWorkspace;
   const autonomy=window.patyAutonomy;
@@ -360,15 +399,15 @@ function render(force=false){
   if(page==="autonomy"&&autonomy){window.PatyRemoteSettings?.deactivate();workspace.deactivate();autonomy.mount(drawerTarget());lastRender="autonomy";return;}
   autonomy?.deactivate();
   const config=window.PatyRemoteSettings;
-  if(config?.isPage(page)){workspace.deactivate();const host=drawerTarget();if(!host.querySelector("#centralConfigMount")){host.innerHTML=heading("Configurações","Personalize e controle a Central.")+settingsTabs()+'<div id="centralConfigMount"></div>';}config.mount(host.querySelector("#centralConfigMount"),page);lastRender="config:"+page;return;}
+  if(config?.isPage(page)){workspace.deactivate();config.mount(drawerTarget(),page);lastRender="config:"+page;return;}
   config?.deactivate();
   if(workspace.isPage(page)){workspace.mount(drawerTarget(),page,{api,toast,navigate,icon:ico,confirm,modal:modalOpen,escape:esc,openMission});lastRender="workspace:"+page;return;}
   workspace.deactivate();
-  let html=page==="chat"?chatPage():page==="control"?controlPage():page==="history"?chatHistory():page==="missions"?missionList():page==="agents"?agentsPage():page==="providers"?providersPage():page==="settings"?settingsPage():page==="detail"?detailPage():overview();
+  let html=["account-profile","account-plan"].includes(page)?accountPanePage():page==="chat"?chatPage():page==="control"?controlPage():page==="history"?chatHistory():page==="missions"?missionList():page==="agents"?agentsPage():page==="providers"?providersPage():page==="settings"?settingsPage():page==="detail"?detailPage():overview();
   if(!force&&html===lastRender){syncPresence();return;}
   const target=drawerTarget();
   if(page==="chat"&&patchChatShell(target,html)){lastRender=html;syncPresence();return;}
-  const priorFocus=document.activeElement, editableFocus=["missionSearch","chatInput"].includes(priorFocus?.id)?priorFocus.id:null;
+  const priorFocus=document.activeElement, editableFocus=["missionSearch","chatInput","instructionsInput","accountProfileName"].includes(priorFocus?.id)?priorFocus.id:null;
   const selection=editableFocus?[priorFocus.selectionStart,priorFocus.selectionEnd]:null;
   const oldLog=$("#chatLog"),oldId=oldLog?.dataset.chat,oldTop=oldLog?.scrollTop||0;
   const stick=!oldLog||oldLog.scrollHeight-oldLog.scrollTop-oldLog.clientHeight<100;
@@ -383,7 +422,7 @@ async function refresh(force=false,showError=false){
 async function openMission(id,tab=null){
   const m=await api("/api/missions/"+encodeURIComponent(id));mission=m;missionId=id;missionTab=tab||(m.status==="falhou"?"events":"runs");page="detail";render(true);drawerTarget().scrollTop=0;$("#shell").classList.remove("menu-open");
 }
-function navigate(p){if(window.PatyOverlay?.isOpen())window.PatyOverlay.close();if(p!=="chat"){window.PatyLocalVoice?.stop?.();window.PatyVision?.stop?.();stopVoiceConversation();stopDictation();if(realtimeSession)realtimeStop();}page=Object.hasOwn(pages,p)?p:"chat";if(page==="remote-open")settingsTab="remote";if(page==="control"&&settingsTab==="remote")settingsTab="assistant";if(p!=="missions"){searchTerm="";missionFilter=""}mission=null;missionId=null;lastRender="";$("#shell").classList.remove("menu-open");render(true);if(page==="control")loadStartupPreference();if(page==="overview")void updateNeuralTelemetry();if(["chat","providers","settings"].includes(page))refresh(true,true);drawerTarget().scrollTop=0;}
+function navigate(p){if(window.PatyOverlay?.isOpen())window.PatyOverlay.close();if(p!=="chat"){window.PatyLocalVoice?.stop?.();window.PatyVision?.stop?.();stopVoiceConversation();stopDictation();if(realtimeSession)realtimeStop();}page=Object.hasOwn(pages,p)?p:"chat";if(p!=="missions"){searchTerm="";missionFilter=""}mission=null;missionId=null;lastRender="";$("#shell").classList.remove("menu-open");syncSidebar();render(true);if(["account-profile","account-plan"].includes(page))void loadAccountPane();if(page==="control"&&settingsTab==="windows")loadStartupPreference();if(page==="control"&&settingsTab==="instructions")void loadInstructions();if(page==="overview")void updateNeuralTelemetry();if(["chat","providers","settings"].includes(page))refresh(true,true);$("#content").scrollTop=0;}
 function providerOptions(selected=null,inherit=false){return (inherit?'<option value="">Escolha automática</option>':'<option value="" disabled'+(selected==null?" selected":"")+'>Selecione o provedor</option>')+data.providers.map(p=>'<option value="'+esc(p.id)+'"'+(String(p.id)===String(selected)?" selected":"")+(!providerReady(p)&&String(p.id)!==String(selected)?" disabled":"")+'>'+esc(p.name)+' · '+esc(modelLabel(p))+(providerReady(p)?"":" · pendente")+'</option>').join("")}
 function field(label,name,value="",type="text",attrs="",hint="",full=false){return '<label class="field'+(full?" full":"")+'"><span>'+esc(label)+'</span><input type="'+esc(type)+'" name="'+esc(name)+'" value="'+esc(value)+'" '+attrs+'>'+(hint?'<span class="hint">'+esc(hint)+'</span>':"")+'</label>'}
 function select(label,name,options,attrs="",hint="",full=false){return '<label class="field'+(full?" full":"")+'"><span>'+esc(label)+'</span><select name="'+esc(name)+'" '+attrs+'>'+options+'</select>'+(hint?'<span class="hint">'+esc(hint)+'</span>':"")+'</label>'}
@@ -909,24 +948,51 @@ async function saveAppearance(key,value){
 }
 window.PatyVoicePrefs={rate:()=>appearance.rate,localVoice:()=>appearance.localVoice,realtimeVoice:()=>appearance.realtimeVoice,style:()=>appearance.voiceStyle,maturity:()=>appearance.voiceMaturity};
 function voiceChoices(id,label,options,value){return '<label class="field"><span>'+esc(label)+'</span><select id="'+esc(id)+'">'+options.map(([k,t])=>'<option value="'+esc(k)+'"'+(k===value?' selected':'')+'>'+esc(t)+'</option>').join("")+'</select></label>';}
-function appearancePanel(){
+function appearancePanel(part="all"){
  const local=appearance.voiceMode==="local",selected=local?appearance.localVoice:appearance.realtimeVoice;
- return '<section class="drawer-section"><h2>APARÊNCIA E VOZ</h2><div class="drawer-choice-list look-picks">'+[["orb","Nuvem neural"],["humanoid","Humanoide holográfico"]].map(([k,t])=>'<button type="button" class="drawer-choice '+(appearance.look===k?"active":"")+'" data-action="paty-look" data-look="'+k+'" aria-pressed="'+(appearance.look===k)+'"><strong>'+t+'</strong></button>').join("")+'</div><div class="theme-picks" aria-label="Cor da Paty">'+[["teal","Turquesa"],["blue","Azul"],["violet","Violeta"],["amber","Âmbar"],["rose","Rosa"]].map(([k,t])=>'<button type="button" class="theme-pick theme-'+k+'" title="'+t+'" aria-label="'+t+'" aria-pressed="'+(appearance.theme===k)+'"></button>'.replace(' aria-pressed',' data-action="paty-theme" data-theme="'+k+'" aria-pressed')).join("")+'</div><h3>Modo de voz</h3><div class="drawer-choice-list">'+[["local","Voz local","Funciona offline; três vozes brasileiras."],["realtime","Conversar em tempo real","Voz OpenAI; exige conta API direta e autorização."]].map(([k,t,d])=>'<button type="button" class="drawer-choice '+(appearance.voiceMode===k?"active":"")+'" data-action="paty-voice-mode" data-mode="'+k+'" aria-pressed="'+String(appearance.voiceMode===k)+'"><strong>'+t+'</strong><small>'+d+'</small></button>').join("")+'</div>'+voiceChoices("patyVoiceChoice","Voz",local?localVoiceOptions:realtimeVoiceOptions,selected)+voiceChoices("patyVoiceStyle","Tom de conversa",voiceStyleOptions,appearance.voiceStyle)+voiceChoices("patyVoiceMaturity","Estilo adulto (linguagem)",voiceMaturityOptions,appearance.voiceMaturity)+'<p class="small muted">O estilo ajusta a conversa; não simula idade real nem altera o timbre escolhido.</p><label class="field"><span>Velocidade da voz <strong id="voiceRateValue">'+appearance.rate.toFixed(2)+'×</strong></span><input type="range" id="patyVoiceRate" min="0.75" max="1.5" step="0.05" value="'+appearance.rate+'"></label><button type="button" class="secondary compact" data-action="voice-preview">'+(local?"Ouvir amostra local":"Ouvir amostra OpenAI")+'</button></section>';
+ const markup='<section class="drawer-section"><h2>APARÊNCIA E VOZ</h2><div class="drawer-choice-list look-picks">'+[["orb","Nuvem neural"],["humanoid","Humanoide holográfico"]].map(([k,t])=>'<button type="button" class="drawer-choice '+(appearance.look===k?"active":"")+'" data-action="paty-look" data-look="'+k+'" aria-pressed="'+(appearance.look===k)+'"><strong>'+t+'</strong></button>').join("")+'</div><div class="theme-picks" aria-label="Cor da Paty">'+[["teal","Turquesa"],["blue","Azul"],["violet","Violeta"],["amber","Âmbar"],["rose","Rosa"]].map(([k,t])=>'<button type="button" class="theme-pick theme-'+k+'" title="'+t+'" aria-label="'+t+'" aria-pressed="'+(appearance.theme===k)+'"></button>'.replace(' aria-pressed',' data-action="paty-theme" data-theme="'+k+'" aria-pressed')).join("")+'</div><h3>Modo de voz</h3><div class="drawer-choice-list">'+[["local","Voz local","Funciona offline; três vozes brasileiras."],["realtime","Conversar em tempo real","Voz OpenAI; exige conta API direta e autorização."]].map(([k,t,d])=>'<button type="button" class="drawer-choice '+(appearance.voiceMode===k?"active":"")+'" data-action="paty-voice-mode" data-mode="'+k+'" aria-pressed="'+String(appearance.voiceMode===k)+'"><strong>'+t+'</strong><small>'+d+'</small></button>').join("")+'</div>'+voiceChoices("patyVoiceChoice","Voz",local?localVoiceOptions:realtimeVoiceOptions,selected)+voiceChoices("patyVoiceStyle","Tom de conversa",voiceStyleOptions,appearance.voiceStyle)+voiceChoices("patyVoiceMaturity","Estilo adulto (linguagem)",voiceMaturityOptions,appearance.voiceMaturity)+'<p class="small muted">O estilo ajusta a conversa; não simula idade real nem altera o timbre escolhido.</p><label class="field"><span>Velocidade da voz <strong id="voiceRateValue">'+appearance.rate.toFixed(2)+'×</strong></span><input type="range" id="patyVoiceRate" min="0.75" max="1.5" step="0.05" value="'+appearance.rate+'"></label><button type="button" class="secondary compact" data-action="voice-preview">'+(local?"Ouvir amostra local":"Ouvir amostra OpenAI")+'</button></section>';
+ const marker="<h3>Modo de voz</h3>",offset=markup.indexOf(marker);
+ if(part==="appearance")return markup.slice(0,offset).replace("APARÊNCIA E VOZ","Aparência")+"</section>";
+ if(part==="voice")return '<section class="drawer-section"><h2>Voz</h2>'+markup.slice(offset);
+ return markup;
+
 }
 
 function getBrainMode(){return brainMode;}
 let settingsTab="assistant";
-function settingsTabs(){return '<div class="settings-tabs" role="navigation" aria-label="Categorias das configurações">'+[["assistant","Assistente"],["appearance","Aparência e voz"],["remote","Conversa pelo portal"],["work","Trabalho"],["knowledge","Conhecimento"],["security","Segurança e Windows"]].map(([id,label])=>'<button type="button" data-action="settings-tab" data-id="'+id+'" aria-current="'+(settingsTab===id?"page":"false")+'">'+label+'</button>').join("")+'</div>';}
+const configTabs=[["assistant","Assistente","control"],["appearance","Aparência","control"],["voice","Voz","control"],["instructions","Instruções","control"],["remote","Portal","remote-open"],["providers","Provedores","providers"],["resources","Recursos","resources"],["memory","Memória","facts"],["conversations","Conversas","history"],["permissions","Permissões","settings"],["windows","Windows","control"],["security","Segurança","security-open"],["uninstall","Desinstalar","uninstall-open"]];
+function selectedSettingsTab(){return page==="control"?settingsTab:configTabs.find(([, ,p])=>p===page)?.[0]||"assistant";}
+function settingsTabs(){return '<div class="settings-tabs" role="navigation" aria-label="Categorias das configurações">'+configTabs.map(([id,label])=>'<button type="button" data-action="settings-tab" data-id="'+id+'" aria-current="'+(selectedSettingsTab()===id?"page":"false")+'">'+label+'</button>').join("")+'</div>';}
+let instructionState={loaded:false,loading:false,saving:false,original:"",draft:"",error:""};
+function instructionsPanel(){
+ const d=instructionState;
+ if(!d.loaded)return '<section class="drawer-section"><h2>Instruções da Paty</h2><p role="status">'+esc(d.loading?"Carregando…":d.error||"Carregar as instruções salvas.")+'</p>'+(!d.loading?button("Carregar","refresh","instructions-load","secondary"):"")+'</section>';
+ return '<section class="drawer-section"><h2>Instruções da Paty</h2>'+area("Escreva do seu jeito","instructions",d.draft,'id="instructionsInput" rows=14',"Salvas nesta Central; trechos relevantes podem ser enviados às IAs autorizadas.")+note("Não inclua senhas ou segredos. O texto é local, sem criptografia.")+(d.error?'<p role="alert" class="form-error">'+esc(d.error)+'</p>':"")+'<div class="buttonset">'+button(d.saving?"Salvando…":"Salvar","check","instructions-save","primary","",d.saving)+button("Recarregar","refresh","instructions-load","secondary","",d.saving)+'</div></section>';
+}
+async function loadInstructions(force=false){
+ if(instructionState.loading||(!force&&instructionState.loaded))return;
+ if(force&&instructionState.loaded&&instructionState.draft!==instructionState.original){confirm("Recarregar instruções?","As alterações ainda não salvas serão descartadas.",()=>loadInstructionsConfirmed(),"Recarregar");return;}
+ return loadInstructionsConfirmed();
+}
+async function loadInstructionsConfirmed(){
+ instructionState.loading=true;instructionState.error="";render(true);
+ try{const p=await api("/api/chat/profile");const text=str(p.unified_instructions??p.instructions);instructionState={loaded:true,loading:false,saving:false,original:text,draft:text,error:""};}
+ catch(e){instructionState.loading=false;instructionState.error=e.message;}
+ if(page==="control"&&settingsTab==="instructions")render(true);
+}
+async function saveInstructions(){
+ const d=instructionState;if(!d.loaded||d.saving)return;d.saving=true;d.error="";render(true);
+ try{const p=await api("/api/chat/profile");if(str(p.unified_instructions??p.instructions)!==d.original)throw Error("As instruções mudaram em outro dispositivo. Recarregue antes de salvar.");const text=d.draft;await post("/api/chat/profile",{instructions:text},"Instruções da Paty salvas.");d.original=text;chatApprovals.clear();}
+ catch(e){d.error=e.message;}
+ finally{d.saving=false;if(page==="control"&&settingsTab==="instructions")render(true);}
+}
 function controlPage(){
   const brains=[["auto","Automático","IA local primeiro; online só com autorização"],["local","Somente local","Usa modelos preparados no computador"],["online","Online","Usa as contas que tu conectou"]];
   const brain=brains.map(([v,label,desc])=>'<button type="button" class="drawer-choice '+(brainMode===v?'active':'')+'" data-action="brain-mode" data-mode="'+v+'" aria-pressed="'+(brainMode===v)+'"><strong>'+label+'</strong><small>'+desc+'</small></button>').join("");
-  const groups=[["Assistente", [["history","clock","Conversas"],["resources","download","Recursos"],["providers","providers","Provedores de IA"],["facts","layers","Memória"],["settings","shield","Permissões e piloto"],["remote-open","network","Conversa pelo portal"]]],["Trabalho",[["overview","dashboard","Visão geral"],["agents","team","Agentes"],["autonomy","activity","Fila de trabalho"],["goals","activity","Metas"],["watches","clock","Monitoramento"],["inbox","chat","Entrada"]]],["Arquivos e conhecimento",[["research","search","Pesquisa"],["spaces","folder","Espaços"],["files","file","Arquivos"],["storage","folder","Armazenamento"],["drafts","check","Aprovações"],["audit","shield","Auditoria"]]],["Conta",[["security-open","shield","Segurança local"],["uninstall-open","settings","Desinstalar"]]]];
-  const assistant='<section class="drawer-section"><h2>COMPANHEIRA</h2><p class="muted">Escolhe como a Paty conversa contigo.</p><div class="drawer-choice-list">'+brain+'</div><div class="local-bootstrap" role="status"><strong>IA local</strong><span id="bootstrapMessage">'+esc(bootstrapInfo.message||"Verificando o Ollama…")+'</span><button type="button" class="secondary compact" data-action="bootstrap-toggle">'+(bootstrapInfo.enabled===false?"Ativar preparação automática":"Desativar preparação automática")+'</button></div><div class="drawer-tile-grid"><button type="button" class="drawer-tile" data-action="chat-profile">'+ico("user")+'<span>Personalizar Paty</span>'+ico("arrow")+'</button></div></section>';const cards=group=>[group].map(([label,items])=>'<section class="drawer-section"><h2>'+label.toUpperCase()+'</h2><div class="drawer-tile-grid">'+items.filter(([id])=>Object.hasOwn(pages,id)).map(([id,icon,t])=>'<button type="button" class="drawer-tile" data-action="nav" data-page="'+id+'">'+ico(icon)+'<span>'+esc(t)+'</span>'+ico("arrow")+'</button>').join("")+'</div></section>').join("");
-  const remote='<section class="drawer-section"><h2>Conversa pelo portal</h2><p class="muted">Sincronização, permissões e atualização remota.</p>'+button("Configurar conversa pelo portal","network","nav","secondary",'data-page="remote-open"')+'</section>';
-  const view=settingsTab==="appearance"?appearancePanel():settingsTab==="remote"?remote:settingsTab==="work"?cards(groups[1]):settingsTab==="knowledge"?cards(groups[2]):settingsTab==="security"?windowsStartupPanel()+cards(groups[3]):assistant+cards(groups[0]);
-  return heading("Configurações","Personalize e controle a Central.")+settingsTabs()+'<div class="drawer-settings central-settings">'+view+'</div>';
-
+  const assistant='<section class="drawer-section"><h2>Assistente</h2><p class="muted">Escolhe como a Paty conversa contigo.</p><div class="drawer-choice-list">'+brain+'</div><div class="local-bootstrap" role="status"><strong>IA local</strong><span id="bootstrapMessage">'+esc(bootstrapInfo.message||"Verificando o Ollama…")+'</span><button type="button" class="secondary compact" data-action="bootstrap-toggle">'+(bootstrapInfo.enabled===false?"Ativar preparação automática":"Desativar preparação automática")+'</button></div></section>';
+  return '<div class="drawer-settings central-settings">'+(settingsTab==="appearance"?appearancePanel("appearance"):settingsTab==="voice"?appearancePanel("voice"):settingsTab==="instructions"?instructionsPanel():settingsTab==="windows"?windowsStartupPanel():assistant)+'</div>';
 }
+
 function companionHead(){
   const companion=window.PatyCompanion,mode=companion?.mode?.()||"normal",presence=companionState();
   const orb=companion?.orb?.(mode==="normal"?"small":"hero")||'<span class="avatar paty-avatar">'+ico("sparkle")+'</span>';
@@ -957,7 +1023,7 @@ function chatPage(){
 async function openChat(id){
   if(deletedChats.has(String(id)))return;
   stopVoiceConversation();stopDictation();chatSelected=true;chatId=id;chat=null;page="chat";const m=await api("/api/chat/"+encodeURIComponent(id));
-  if(String(chatId)!==String(id))return;chat=m;recoverChatJob(m);render(true);$("#shell").classList.remove("menu-open");$("#content").scrollTop=0;
+  if(String(chatId)!==String(id))return;chat=m;recoverChatJob(m);render(true);$("#shell").classList.remove("menu-open");syncSidebar();$("#content").scrollTop=0;
 }
 async function newChat(){
   stopVoiceConversation();stopDictation();if(chatPreparing)throw Error("Aguarde a preparação da mensagem atual.");
@@ -978,11 +1044,8 @@ function deleteChat(id){
     toast("Conversa excluída.");
   },"Excluir conversa");
 }
-async function profileModal(){
- const p=await api("/api/chat/profile");
- modalOpen("Instruções da Paty",area("Escreva do seu jeito","instructions",str(p.unified_instructions??p.instructions),"rows=10 placeholder='Ex.: Sou Marcos. Me chame de Papasito e seja direta e natural. Preferências de trabalho…'","Este texto fica salvo na Central. As IAs autorizadas recebem apenas trechos adequados ao contexto, dentro da capacidade do modelo.")+note("Não inclua senhas ou segredos. Este texto é local, sem criptografia; os trechos pertinentes podem ser enviados às IAs que você autorizou. Esta é a assistente particular do PatyHub.",true),
- async fd=>{await post("/api/chat/profile",{instructions:String(fd.get("instructions")||"")},"Instruções da Paty salvas.");chatApprovals.clear();},"Salvar","PERSONALIDADE");
-}
+async function profileModal(){settingsTab="instructions";navigate("control");}
+
 function exactProviders(providers){return providers.map(p=>({id:p.id,url:p.url,model:p.model,adapter:p.adapter}))}
 function chatConsent(id,text,providers,key,session=null){
   const names=providers.map(p=>String(p.name||"Provedor")).join(", ");
@@ -1322,7 +1385,11 @@ async function handle(btn){
    case "security-open":await window.PatyRemoteSettings.localSecurity();break;
    case "chat-send":await sendComposer();break;
    case "chat-cancel":await cancelChat();break;
-   case "settings-tab":if(["assistant","appearance","remote","work","knowledge","security"].includes(id)){settingsTab=id;if(id==="remote")navigate("remote-open");else if(page!=="control")navigate("control");else render(true);}break;
+   case "settings-tab":{const tab=configTabs.find(([key])=>key===id);if(tab){if(tab[2]==="control")settingsTab=id;navigate(tab[2]);}break;}
+   case "account-load":await loadAccountPane();break;
+   case "account-save":await saveAccountPane();break;
+   case "instructions-load":await loadInstructions(true);break;
+   case "instructions-save":await saveInstructions();break;
    case "chat-profile":await profileModal();break;
    case "chat-dictate":window.PatyLocalVoice?.startConversation?.();break;
    case "chat-voice":window.PatyLocalVoice?.startConversation?.();break;
@@ -1343,7 +1410,7 @@ async function handle(btn){
    case "chat-proposal":btn.disabled=true;try{await prepareChatMission(id)}finally{btn.disabled=false};break;
    case "chat-proposal-folder":await prepareChatMission(id,true);break;
    case "chat-example":setChatDraft("Me ajude a organizar meus projetos digitais. Podemos começar com três ideias práticas?");break;
-   case "nav":navigate(btn.dataset.page);break;
+   case "nav":if(btn.id==="assistantSettings")settingsTab="assistant";navigate(btn.dataset.page);break;
    case "refresh":await refresh(true,true);break;
    case "mission-new":missionNew();break;
    case "mission-open":await openMission(id);break;
@@ -1380,7 +1447,7 @@ document.addEventListener("click",e=>{
   const b=e.target.closest("button[data-action]");if(!b||b.disabled)return;e.preventDefault();
   Promise.resolve(handle(b)).catch(err=>toast(err.message,true));
 });
-document.addEventListener("input",e=>{if(e.target.id==="missionSearch"){searchTerm=e.target.value;$("#missionResults").innerHTML=missionResults()}if(e.target.id==="chatInput"){if(chatRecognition&&!voiceSession)stopDictation();chatDrafts.set(chatKey(),e.target.value);syncChatComposer()}});
+document.addEventListener("input",e=>{if(e.target.id==="instructionsInput")instructionState.draft=e.target.value;if(e.target.id==="accountProfileName")accountPane.name=e.target.value;if(e.target.id==="missionSearch"){searchTerm=e.target.value;$("#missionResults").innerHTML=missionResults()}if(e.target.id==="chatInput"){if(chatRecognition&&!voiceSession)stopDictation();chatDrafts.set(chatKey(),e.target.value);syncChatComposer()}});
 document.addEventListener("keydown",e=>{if(e.key==="Escape"&&page!=="chat"&&!modal.open){e.preventDefault();navigate("chat");return;}if(e.target.id==="chatInput"&&e.key==="Enter"&&!e.shiftKey&&!e.isComposing){e.preventDefault();sendComposer().catch(err=>toast(err.message,true));}});
 document.addEventListener("change",e=>{
  const id=e.target.id;
@@ -1391,8 +1458,18 @@ document.addEventListener("change",e=>{
  }
  if(id==="missionFilter"){missionFilter=e.target.value;$("#missionResults").innerHTML=missionResults()}
 });
-$("#menuToggle").innerHTML=ico("menu");$("#refreshButton").innerHTML=ico("refresh");$("#closeModal").innerHTML=ico("close");$("#assistantSettings").innerHTML=ico("settings");for(const b of document.querySelectorAll(".native-window-icon"))b.innerHTML=ico(b.dataset.window);
-$("#menuToggle").addEventListener("click",()=>{const shell=$("#shell");if(window.PatyCompanion?.mode?.()==="focus"){if(matchMedia("(max-width:850px)").matches){const show=shell.classList.toggle("menu-open");$("#menuToggle").setAttribute("aria-expanded",String(show))}else{const hide=shell.classList.toggle("focus-sidebar-hidden");$("#menuToggle").setAttribute("aria-expanded",String(!hide))}}else navigate(page==="chat"?"control":"chat")});$("#scrim").addEventListener("click",()=>$("#shell").classList.remove("menu-open"));
+function syncSidebar(){
+ const shell=$("#shell"),b=$("#menuToggle");if(!shell||!b)return;
+ const narrow=typeof matchMedia==="function"&&matchMedia("(max-width:850px)").matches;
+ const expanded=narrow?shell.classList.contains("menu-open"):!shell.classList.contains("focus-sidebar-hidden");
+ const label=expanded?"Recolher menu":"Expandir menu";
+ b.innerHTML=ico(expanded?"collapse":"expand");b.title=label;b.setAttribute("aria-label",label);b.setAttribute("aria-expanded",String(expanded));
+}
+syncSidebar();$("#refreshButton").innerHTML=ico("refresh");$("#closeModal").innerHTML=ico("close");$("#assistantSettings").innerHTML=ico("settings");for(const b of document.querySelectorAll(".native-window-icon"))b.innerHTML=ico(b.dataset.window);
+$("#menuToggle").addEventListener("click",()=>{const shell=$("#shell");if(window.PatyCompanion?.mode?.()==="focus"){if(matchMedia("(max-width:850px)").matches)shell.classList.toggle("menu-open");else shell.classList.toggle("focus-sidebar-hidden");syncSidebar();}else navigate(page==="chat"?"control":"chat")});
+$("#scrim").addEventListener("click",()=>{$("#shell").classList.remove("menu-open");syncSidebar()});
+window.addEventListener("resize",syncSidebar);
+
 $("#refreshButton").addEventListener("click",()=>window.openGitHubUpdate());
 window.PatyCompanion?.bind({state:companionState,ensureChat:()=>{if(page!=="chat")navigate("chat")},refresh:()=>render(true),notice:toast,
  stopCapture:()=>{window.PatyOverlay?.close();window.PatyVision?.stop?.();if($("#modal")?.open)modalClose();stopVoiceConversation();stopDictation();if(realtimeSession)realtimeStop();window.stage?.stopSharing?.();window.PatyLocalVoice?.stop?.();}});

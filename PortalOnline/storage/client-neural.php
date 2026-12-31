@@ -9,12 +9,12 @@ $deviceContext=$deviceContext??portal_devices_context($u,$_GET['device']??null);
 $selectedDevice=$deviceContext['selected'];$selectedDeviceId=$deviceContext['id'];
 $mode=($mode??'')==='mission'?'mission':'';
 $panel=is_string($_GET['panel']??null)?$_GET['panel']:'';
-$panel=in_array($panel,['settings','account','overview'],true)?$panel:'';
+$panel=in_array($panel,['settings','account','overview','fila','agentes','recursos','memoria'],true)?$panel:'';
 $drawerView=in_array($view,['billing','downloads','devices','profile','support'],true)?($view==='downloads'?'devices':$view):'';
 if(!$drawerView&&$panel==='overview')$drawerView='overview';
-if(!$drawerView&&in_array($panel,['settings','account'],true))$drawerView=$panel;
+if(!$drawerView&&in_array($panel,['settings','account','fila','agentes','recursos','memoria'],true))$drawerView=$panel;
 $contentView=$drawerView;$contentOpen=$contentView!=='';
-$drawerTitle=['settings'=>'Configurações','account'=>'Minha conta','overview'=>'Visão geral','devices'=>'Computadores','billing'=>'Planos','profile'=>'Perfil','support'=>'Atendimento'][$drawerView]??'';
+$drawerTitle=['settings'=>'Configurações','account'=>'Conta','overview'=>'Painel','devices'=>'Computadores','billing'=>'Plano','profile'=>'Perfil','support'=>'Atendimento','fila'=>'Fila','agentes'=>'Agentes','recursos'=>'Recursos','memoria'=>'Memória'][$drawerView]??'';
 $chatSuffix='';if(!empty($selectedDevice['allow_history'])&&$mode!=='mission'){
     $requested=$_GET['chat']??'';$request=$_GET['request']??'';
     if(is_string($requested)&&($requested==='new'||preg_match('/^[a-f0-9]{32}$/D',$requested)))$chatSuffix='&chat='.rawurlencode($requested);
@@ -24,20 +24,20 @@ $home=portal_view_url('operation',$selectedDeviceId,$mode).$chatSuffix;
 $settings=portal_view_url('operation',$selectedDeviceId,$mode,'settings').$chatSuffix;
 $accountUrl=portal_view_url('operation',$selectedDeviceId,$mode,'account').$chatSuffix;
 $contextView=$view==='downloads'?'devices':$view;
-$visiblePanel=$contentView==='overview'?'overview':(in_array($contentView,['settings','account'],true)?$contentView:'');
+$visiblePanel=$contentView==='overview'?'overview':(in_array($contentView,['settings','account','fila','agentes','recursos','memoria'],true)?$contentView:'');
 $refreshUrl=portal_view_url($contextView,$selectedDeviceId,$mode,$visiblePanel).$chatSuffix;
 ?>
-<div class="client-shell neural-shell<?=$contentOpen?' neural-content-view':''?>" id="portal-shell" data-active-device="<?=e($selectedDeviceId)?>" data-live-settings="<?=$contentView==='settings'?'1':'0'?>">
+<div class="client-shell neural-shell<?=$contentOpen?' neural-content-view':''?>" id="portal-shell" data-active-device="<?=e($selectedDeviceId)?>" data-live-settings="<?=in_array($contentView,['settings','fila','agentes','recursos','memoria'],true)?'1':'0'?>">
 <header class="neural-topbar">
   <div class="neural-top-left">
-    <button type="button" class="neural-iconbutton neural-mobile-menu" data-sidebar-toggle aria-controls="neural-sidebar" aria-expanded="false" aria-label="Conversas" title="Conversas"><?=portal_icon('menu')?></button>
+    <button type="button" class="neural-iconbutton neural-mobile-menu" data-sidebar-toggle aria-controls="neural-sidebar" aria-expanded="true" aria-label="Recolher navegação" title="Recolher navegação"><?=portal_icon('arrow')?></button>
     <div class="neural-device-picker" data-live-panel="device-selector">
       <details class="neural-picker"><summary class="neural-iconbutton" aria-label="<?=e($selectedDevice?'Computador selecionado: '.$selectedDevice['name']:'Selecionar computador')?>" title="<?=e($selectedDevice?$selectedDevice['name'].' · '.(acc_online($selectedDevice)?'Online':'Offline'):'Selecionar computador')?>"><?=$selectedDevice?device_identity_markup($selectedDevice):portal_icon('computer')?></summary>
         <div class="neural-picker-popover"><h2>Computadores</h2>
-          <form method="get" action="/" aria-label="Computador ativo"><input type="hidden" name="view" value="<?=e($contextView)?>"><?php if($mode):?><input type="hidden" name="mode" value="<?=e($mode)?>"><?php endif?><?php if($visiblePanel):?><input type="hidden" name="panel" value="<?=e($visiblePanel)?>"><?php endif?>
+          <form method="get" action="/" aria-label="Computador ativo"><input type="hidden" name="view" value="<?=e($contextView)?>"><?php if($mode):?><input type="hidden" name="mode" value="<?=e($mode)?>"><?php endif?><?php if($visiblePanel):?><input type="hidden" name="panel" value="<?=e($visiblePanel)?>"><?php endif?><?php if($visiblePanel==='settings'&&is_string($_GET['tab']??null)&&preg_match('/^[a-z]{1,20}$/D',$_GET['tab'])):?><input type="hidden" name="tab" value="<?=e($_GET['tab'])?>"><?php endif?>
             <?php foreach($deviceContext['devices'] as $d):?><button type="submit" class="neural-picker-option<?=((int)$d['id']===$selectedDeviceId)?' selected':''?>" name="device" value="<?=e($d['id'])?>" <?=((int)$d['id']===$selectedDeviceId)?'aria-current="true"':''?>><?=device_identity_markup($d)?><span><strong><?=e($d['name'])?></strong><small><?=acc_online($d)?'Online':'Offline'?><?=!empty($d['paused'])?' · Pausado':''?></small></span><i class="connection-dot <?=acc_online($d)?'online':'offline'?>"></i></button><?php endforeach?>
             <?php if(!$deviceContext['devices']):?><p class="neural-muted">Nenhum computador vinculado.</p><?php endif?>
-          </form><a class="neural-secondary-link" href="<?=e(portal_view_url('devices',$selectedDeviceId))?>"><?=portal_icon('computer')?>Gerenciar computadores</a>
+          </form>
         </div>
       </details>
     </div>

@@ -399,6 +399,7 @@ $script:app=Join-Path $env:LOCALAPPDATA 'Programs\PatyHubPremium'
 $script:runtime=Join-Path $script:data 'runtime'
 $script:browser=Join-Path $script:data 'browsers'
 $script:log=Join-Path $script:data 'instalacao.log'
+$script:freshStartup=(!(Test-Path -LiteralPath $script:app) -and !(Test-Path -LiteralPath (Join-Path $script:data 'patyhub.sqlite3')))
 [void][IO.Directory]::CreateDirectory($script:data)
 if ([IO.File]::Exists($script:log) -and (Get-Item -LiteralPath $script:log).Length -gt 65536) {
     Set-Content -LiteralPath $script:log -Value '' -Encoding UTF8
@@ -423,8 +424,8 @@ $script:ollamaOptOut=Join-Path $script:data 'ollama-auto.disabled'
 $ollama.Checked=!(Test-Path -LiteralPath $script:ollamaOptOut)
 $startupBefore=Get-PatyStartupState (Get-UninstallPaths)
 $startup=Check 'Iniciar PatyHub com o Windows (em segundo plano, após entrar)' 25 295
-# Fresh installs are explicit opt-in; upgrades preserve a previous choice.
-$startup.Checked=[bool]$startupBefore.Owned
+# Primeira instalação: ativo e visível; atualização preserva a escolha anterior.
+$startup.Checked=([bool]$startupBefore.Owned -or [bool]$script:freshStartup)
 if($startupBefore.Present -and !$startupBefore.Owned){$startup.Enabled=$false;$startup.Text='Inicialização: existe outra entrada; preservada sem alterações.'}
 $progress=New-Object Windows.Forms.ProgressBar;$progress.Location=New-Object Drawing.Point(25,329);$progress.Size=New-Object Drawing.Size(600,20)
 $box=New-Object Windows.Forms.TextBox;$box.Multiline=$true;$box.ReadOnly=$true;$box.ScrollBars='Vertical';$box.Location=New-Object Drawing.Point(25,360);$box.Size=New-Object Drawing.Size(600,137)
@@ -1087,7 +1088,7 @@ $install.Add_Click({
             Status 'Arquivos instalados, autorização pendente. Abra a Central para concluir a conexão; não há uso sem licença ativa.' 99
             return
         }
-        if(!$AutoInstall -and $startupActionAvailable){
+        if((!$AutoInstall -or $script:freshStartup) -and $startupActionAvailable){
             $startupChoice=if($startupSelected){'--enable'}else{'--disable'}
             try{Run-Step $venv @($startupHelper,$startupChoice) 'Preferência de inicialização do Windows' 20}catch{Status 'Inicialização automática pendente; confira nas Configurações da PatyHub.' 99}
         }

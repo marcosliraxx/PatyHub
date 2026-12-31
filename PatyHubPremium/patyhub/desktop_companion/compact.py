@@ -39,9 +39,9 @@ def widget_appearance(value):
 
 
 def widget_bounds(work,dpi):
-    """A compact but labeled shortcut inside the monitor work area.
+    """A compact animation-only shortcut inside the monitor work area.
 
-    The animation and caption belong inside the selected monitor's actual
+    The animation belongs inside the selected monitor's actual
     work area, not beyond a mixed-DPI virtual desktop edge.
     """
     x,y,w,h=(int(v) for v in work)
@@ -49,33 +49,29 @@ def widget_bounds(work,dpi):
     scale=max(.75,min(4,int(dpi or 96)/96))
     margin=min(round(12*scale),max(0,(min(w,h)-1)//2))
     width=max(1,min(w-margin*2,round(120*scale)))
-    height=max(1,min(h-margin*2,round(148*scale)))
+    height=max(1,min(h-margin*2,round(120*scale)))
     return x+w-width-margin,y+h-height-margin,width,height
 
 
 
 def widget_layout(width,height):
-    """One pixel-space surface: only animation and PATY caption.
+    """One square pixel-space surface: animation only.
 
     A single coordinate system avoids WinForms child-control autoscaling.
     Every returned rectangle is inside the actual layered-window client area.
     """
     w,h=int(width),int(height)
-    if w<32 or h<42:raise ValueError("insufficient widget area")
+    if w<32 or h<32:raise ValueError("insufficient widget area")
     pad=max(2,min(w//8,h//10,round(min(w,h)*.055)))
-    footer=max(8,round(w*.21))
-    side=min(w-2*pad,h-3*pad-footer)
+    side=min(w-2*pad,h-2*pad)
     if side<8:raise ValueError("insufficient widget area")
-    return {"art":((w-side)//2,pad,side,side),
-            "caption":(pad,h-pad-footer,w-2*pad,footer)}
+    return {"art":((w-side)//2,(h-side)//2,side,side)}
 
 
 def widget_hit(layout,x,y):
-    """Resolve left clicks only on the drawn animation/caption hitboxes."""
-    for name in ("art","caption"):
-        a,b,w,h=layout[name]
-        if a<=x<a+w and b<=y<b+h:return "open"
-    return None
+    """Resolve left clicks only within the visible animation's footprint."""
+    a,b,w,h=layout["art"]
+    return "open" if a<=x<a+w and b<=y<b+h else None
 
 
 def _hwnd(form):
@@ -207,7 +203,7 @@ class _LayeredSurface:
         from System.Drawing.Imaging import PixelFormat,ImageLockMode
         ct=self.ct;w=self.w;user=self.user
         x,y,width,height=(int(v) for v in bounds)
-        if not (32<=width<=480 and 42<=height<=592 and
+        if not (32<=width<=480 and 32<=height<=480 and
                 bitmap.Width==width and bitmap.Height==height):
             raise ValueError("invalid alpha canvas size")
         screen=user.GetDC(None)
@@ -276,6 +272,9 @@ class CompanionWindow:
         self.tray_handlers=[]
         self.tray_key_handler=None
         self.tray_key_form=None
+        self.resize_handler=None
+        self.resize_form=None
+        self.last_window_state=None
         self.tray_dock=None
         self.orb=None
         self.orb_timer=None
@@ -310,6 +309,29 @@ class CompanionWindow:
             from System import Action
             form.BeginInvoke(Action(lambda:action(form)))
         else:action(form)
+
+    def _sync_window_state(self,form,force=False):
+        """Native WindowState is the sole source of truth for the icon."""
+        try:
+            from System.Windows.Forms import FormWindowState
+            state="maximized" if form.WindowState==FormWindowState.Maximized else "minimized" if form.WindowState==FormWindowState.Minimized else "normal"
+            if not force and state==self.last_window_state:return
+            form.webview.CoreWebView2.ExecuteScriptAsync('window.PatyCompanion?.nativeWindowState("'+state+'")')
+            self.last_window_state=state
+        except Exception:pass
+
+    def _bind_window_state(self,form):
+        if self.resize_form is not form:
+            if self.resize_form is not None and self.resize_handler is not None:
+                try:self.resize_form.Resize-=self.resize_handler
+                except Exception:pass
+            try:
+                def changed(sender,event):self._sync_window_state(form)
+                form.Resize+=changed
+                self.resize_handler=changed;self.resize_form=form
+            except Exception:pass
+        # Explicit initialization also runs after every authenticated reload.
+        self._sync_window_state(form,True)
 
     def _sync_renderer(self,form,mode):
         # Fixed, non-sensitive presentation actions only. The local page
@@ -435,6 +457,7 @@ class CompanionWindow:
             return
         if mode=="minimize":
             if not self.main_hidden:form.WindowState=FormWindowState.Minimized
+            self._sync_window_state(form,True)
             return
         if mode=="maximize":
             # Restore a compact or independently hidden main form first,
@@ -451,6 +474,7 @@ class CompanionWindow:
                 form.WindowState=FormWindowState.Maximized
             try:form.Show();form.Activate()
             except Exception:pass
+            self._sync_window_state(form,True)
             return
         if mode=="full":
             self._finish_suspend()
@@ -469,6 +493,7 @@ class CompanionWindow:
                 try:form.Show();form.Activate()
                 except Exception:pass
             self._update_orb(form)
+            self._sync_window_state(form,True)
             return
         if mode not in COMPACT_SIZES:return
         if mode=="dock" and not compact_fallback:
@@ -493,6 +518,7 @@ class CompanionWindow:
             form.BackColor=Color.FromArgb(8,26,43)
         self.mode=mode;self.keep_orb=True
         self._update_orb(form)
+        self._sync_window_state(form,True)
 
     def select(self,mode,sync=False):
         if mode not in ("dock","widget","full","exit","minimize","maximize","close"):return
@@ -561,7 +587,9 @@ class CompanionWindow:
         if not self.account_ready:
             self.recovery();return
         if self.orb_enabled:self.keep_orb=True
-        self._ui(self._update_orb)
+        def loaded(form):
+            self._bind_window_state(form);self._update_orb(form)
+        self._ui(loaded)
 
     def toggle_orb(self):
         if not self.account_ready:return
@@ -682,12 +710,10 @@ class CompanionWindow:
             except Exception:pass
 
     def _render_orb(self):
-        """Compose only the animation and clean PATY caption on one alpha canvas."""
-        from System.Drawing import (Bitmap,Graphics,Color,SolidBrush,Rectangle,RectangleF,
-                                    Font,FontStyle,GraphicsUnit,StringFormat,StringAlignment)
+        """Compose only the animation on one alpha canvas."""
+        from System.Drawing import Bitmap,Graphics,Color,SolidBrush,Rectangle,GraphicsUnit
         from System.Drawing.Drawing2D import SmoothingMode,InterpolationMode,CompositingMode
         from System.Drawing.Imaging import PixelFormat
-        from System.Drawing.Text import TextRenderingHint
         if self.orb is None or self.orb_bounds is None:raise OSError("alpha surface unavailable")
         hwnd=_hwnd(self.orb)
         if self.orb_surface is None or self.orb_surface.hwnd!=hwnd:
@@ -703,9 +729,6 @@ class CompanionWindow:
                 g.Clear(Color.FromArgb(0,0,0,0))
                 g.SmoothingMode=SmoothingMode.AntiAlias
                 g.InterpolationMode=InterpolationMode.HighQualityBicubic
-                # Grayscale antialiasing works with an alpha buffer. Never
-                # ClearType on a transparent surface (it creates RGB fringes).
-                g.TextRenderingHint=TextRenderingHint.AntiAliasGridFit
                 ax,ay,aw,ah=layout["art"]
                 dest=Rectangle(ax,ay,aw,ah)
                 image=self.orb_assets.get(self.orb_look)
@@ -734,16 +757,6 @@ class CompanionWindow:
                         brush=SolidBrush(Color.FromArgb(*(max(1,int(c*bright)) for c in rgb)))
                         try:g.FillEllipse(brush,float(px),float(py),float(max(1,aw*.014)),float(max(1,aw*.014)))
                         finally:brush.Dispose()
-                # Same alpha surface for the caption; no X or visual close
-                # control. Hide remains in the tray/right-click menu.
-                tx,ty,tw,th=layout["caption"]
-                label=SolidBrush(Color.FromArgb(*WIDGET_PALETTE[self.orb_theme]))
-                font=Font("Segoe UI",float(max(7,th*.63)),FontStyle.Bold,GraphicsUnit.Pixel)
-                fmt=StringFormat()
-                try:
-                    fmt.Alignment=StringAlignment.Center;fmt.LineAlignment=StringAlignment.Center
-                    g.DrawString("PATY",font,label,RectangleF(float(tx),float(ty),float(tw),float(th)),fmt)
-                finally:fmt.Dispose();font.Dispose();label.Dispose()
             finally:g.Dispose()
             self.orb_surface.present(bitmap,self.orb_bounds)
         finally:bitmap.Dispose()
@@ -856,5 +869,9 @@ class CompanionWindow:
 
     def dispose(self):
         self.exiting=True
+        if self.resize_form is not None and self.resize_handler is not None:
+            try:self.resize_form.Resize-=self.resize_handler
+            except Exception:pass
+        self.resize_form=None;self.resize_handler=None;self.last_window_state=None
         self._finish_suspend();self.lease_task=None
         self._dispose_orb();self._dispose_tray()
