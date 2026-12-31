@@ -4,8 +4,10 @@ from __future__ import annotations
 import ast
 import base64
 import errno
+from email.utils import parsedate_to_datetime
 import hashlib
 import io
+import math
 import stat
 import zipfile
 import json
@@ -27,6 +29,11 @@ REPOSITORY = "marcosliraxx/PatyHub"
 BRANCH = "homologacao-3"
 API = "https://api.github.com/repos/" + REPOSITORY
 MANIFEST = "patyhub-release.json"
+CHANNEL_METADATA = "https://patyhub.digital.log.br/patyhub-channel.json"
+RAW_BASE = "https://raw.githubusercontent.com/" + REPOSITORY
+CHECK_CACHE_SECONDS = 120
+RATE_STATE = "github-update-rate-limit.json"
+MAX_METADATA = 4096
 APP_DIR = "PatyHubPremium"
 MAX_FILE = 3_000_000
 MAX_TOTAL = 40_000_000
@@ -47,6 +54,61 @@ STATE_FILE = "github-update-status.json"
 
 class UpdateError(ValueError):
     """Sanitized message safe for the local UI."""
+
+
+class UpdateRateLimit(UpdateError):
+    """Retry timestamp from the server; no automatic request retries."""
+    def __init__(self, retry_at):
+        self.retry_at = float(retry_at)
+        super().__init__("Limite temporário de atualização. Aguarde antes de tentar novamente.")
+
+
+def rate_retry_at(error, now=None):
+    """Return a conservative retry deadline for 429/primary/secondary limits."""
+    now = time.time() if now is None else now
+    headers = error.headers or {}
+    remaining = headers.get("X-RateLimit-Remaining", "")
+    retry = headers.get("Retry-After", "")
+    if error.code == 403 and not retry and remaining != "0":
+        try:
+            limited = b"rate limit" in error.read(4096).lower()
+        except OSError:
+            limited = False
+        if not limited:
+            return None
+    elif error.code not in (403, 429):
+        return None
+    deadlines = [now + 60]
+    if retry:
+        try:
+            deadlines.append(now + max(0, int(retry)))
+        except (TypeError, ValueError, OverflowError):
+            try:
+                deadlines.append(parsedate_to_datetime(retry).timestamp())
+            except (TypeError, ValueError, OverflowError):
+                pass
+    if remaining == "0":
+        try:
+            deadlines.append(float(int(headers.get("X-RateLimit-Reset", ""))) + 1)
+        except (TypeError, ValueError, OverflowError):
+            pass
+    return max(deadlines)
+
+
+def parse_channel(data):
+    """A small pointer to the official immutable repository, never a URL."""
+    try:
+        obj = json.loads(data, object_pairs_hook=_unique_pairs)
+        if (not isinstance(obj, dict) or set(obj) != {"format", "repository", "branch", "version", "commit", "manifest_sha256"}
+            or type(obj["format"]) is not int or obj["format"] != 1
+            or obj["repository"] != REPOSITORY or obj["branch"] != BRANCH
+            or not isinstance(obj["commit"], str) or not HEX40.fullmatch(obj["commit"])
+            or not isinstance(obj["manifest_sha256"], str) or not HEX64.fullmatch(obj["manifest_sha256"])):
+            raise ValueError()
+        version_tuple(obj["version"])
+        return obj
+    except (ValueError, TypeError, UnicodeError, KeyError):
+        raise UpdateError("Metadados oficiais de atualização inválidos.") from None
 
 
 def version_tuple(value):
@@ -228,6 +290,7 @@ class GitHubClient:
         # Public channel: never send local GitHub credentials. The optional
         # positional argument keeps the client constructor compatible with old tests.
         self._opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
+        self.api_retry_at = 0.0
 
     def _get(self, endpoint, *, allow_missing=False, max_bytes=5_000_000):
         # Endpoint comes exclusively from fixed literals or validated paths.
@@ -239,6 +302,12 @@ class GitHubClient:
             with self._opener.open(request, timeout=20) as response:
                 if response.status != 200 or response.geturl() != url:
                     raise UpdateError("Resposta inesperada do GitHub.")
+                headers = getattr(response, "headers", {})
+                if headers.get("X-RateLimit-Remaining") == "0":
+                    try:
+                        self.api_retry_at = max(time.time()+60, int(headers.get("X-RateLimit-Reset", ""))+1)
+                    except (TypeError, ValueError, OverflowError):
+                        self.api_retry_at = time.time()+60
                 raw = response.read(max_bytes + 1)
                 if len(raw) > max_bytes:
                     raise UpdateError("Resposta do GitHub excede o limite permitido.")
@@ -246,8 +315,9 @@ class GitHubClient:
         except urllib.error.HTTPError as e:
             if allow_missing and e.code == 404:
                 return None
-            if e.code == 429 or (e.code == 403 and e.headers.get("X-RateLimit-Remaining") == "0"):
-                raise UpdateError("O limite temporário do GitHub foi atingido. Tente mais tarde.") from None
+            deadline = rate_retry_at(e)
+            if deadline is not None:
+                raise UpdateRateLimit(deadline) from None
             if e.code in {401, 403, 404}:
                 raise UpdateError("O canal público do PatyHub não está acessível no GitHub. Tente de novo mais tarde.") from None
             raise UpdateError("O GitHub não retornou a versão solicitada.") from None
@@ -287,24 +357,43 @@ class GitHubClient:
             raise UpdateError("Tamanho publicado não confere.")
         return b
 
+    def _static(self, url, max_bytes, *, optional=False, allow_missing=False, timeout=20, accept="application/json"):
+        """Read one bounded fixed-HTTPS object; never forward tokens or redirect."""
+        request = urllib.request.Request(url, headers={"Accept": accept, "User-Agent": "PatyHubPremium-Updater"})
+        try:
+            with self._opener.open(request, timeout=timeout) as response:
+                if response.status != 200 or response.geturl() != url:
+                    raise UpdateError("Resposta inesperada do canal oficial.")
+                data = response.read(max_bytes+1)
+                if len(data) > max_bytes:
+                    raise UpdateError("Arquivo publicado excede o limite permitido.")
+                return data
+        except urllib.error.HTTPError as exc:
+            deadline = rate_retry_at(exc)
+            if deadline is not None:
+                raise UpdateRateLimit(deadline) from None
+            if (allow_missing and exc.code == 404) or (optional and (exc.code in (403,404,408,410) or 500<=exc.code<600)):
+                return None
+            raise UpdateError("O arquivo oficial de atualização não está disponível.") from None
+        except OSError:
+            if optional:
+                return None
+            raise UpdateError("Falha de conexão com o canal oficial de atualização.") from None
+
+    def channel(self):
+        raw = self._static(CHANNEL_METADATA, MAX_METADATA, optional=True, timeout=8)
+        return None if raw is None else parse_channel(raw)
+
+    def static_manifest(self, commit, *, missing=False):
+        if not isinstance(commit, str) or not HEX40.fullmatch(commit):
+            raise UpdateError("Commit inválido.")
+        return self._static(RAW_BASE+"/"+commit+"/"+MANIFEST, MAX_FILE, allow_missing=missing)
+
     def archive(self, commit):
         if not isinstance(commit, str) or not HEX40.fullmatch(commit):
             raise UpdateError("Commit inválido.")
         url = "https://codeload.github.com/" + REPOSITORY + "/zip/" + commit
-        request = urllib.request.Request(url, headers={"Accept":"application/zip",
-                                                     "User-Agent":"PatyHubPremium-Updater"})
-        try:
-            with self._opener.open(request, timeout=45) as response:
-                if response.status != 200 or response.geturl() != url:
-                    raise UpdateError("O GitHub não retornou o pacote do commit solicitado.")
-                data = response.read(MAX_ARCHIVE + 1)
-                if len(data) > MAX_ARCHIVE:
-                    raise UpdateError("O pacote publicado excede o limite de tamanho.")
-                return data
-        except (OSError, ValueError) as exc:
-            if isinstance(exc, UpdateError):
-                raise
-            raise UpdateError("Não foi possível baixar o pacote publicado do GitHub.") from None
+        return self._static(url, MAX_ARCHIVE, timeout=45, accept="application/zip")
 
 
 def unpack_verified(data, files, commit, stage, progress=lambda n: None):
@@ -434,6 +523,8 @@ class GitHubUpdater:
         self.active = False
         self._status_memory = None
         self._detached = False
+        self._release_cache = None
+        self._rate_memory = {}
 
     def state(self):
         with self.lock:
@@ -485,34 +576,106 @@ class GitHubUpdater:
                 raise UpdateError("Não é preciso informar um token; o canal de atualização é público.")
             return self.state()
 
+    def _rate_state(self):
+        record = read_json(self.directory/RATE_STATE, {})
+        if not isinstance(record, dict):
+            record = {}
+        # Keep the most conservative record even if writing failed.
+        deadline=record.get("retry_at",0)
+        if type(deadline) not in (int,float) or not math.isfinite(deadline):
+            record={}
+        if self._rate_memory.get("retry_at",0) >= record.get("retry_at",0):
+            record=self._rate_memory or record
+        return record
+
+    def _save_rate(self, retry_at, *, retry_failure=False):
+        record = self._rate_state()
+        failures = int(record.get("failures", 0)) if type(record.get("failures",0)) is int else 0
+        failures = min(6, max(0, failures)+1) if retry_failure else 0
+        retry_at = max(float(retry_at), time.time()+60*(2**(failures-1))) if failures else float(retry_at)
+        value = {"retry_at":retry_at, "failures":failures}
+        self._rate_memory = value
+        try:
+            atomic_json(self.directory/RATE_STATE, value)
+        except OSError:
+            pass
+        return retry_at
+
+    def _rate_guard(self):
+        value = self._rate_state().get("retry_at",0)
+        if type(value) in (int,float) and value > time.time():
+            wait = max(1, int((value-time.time()+59)//60))
+            raise UpdateError("Limite temporário de atualização. Tente novamente em cerca de "+str(wait)+" min. Nenhum arquivo local foi alterado.")
+
+    def _discover(self, client):
+        # The fixed metadata channel is the intended normal discovery path;
+        # fallback to the existing REST branch only for unavailable metadata,
+        # never in response to a rate-limit rejection or invalid pointer.
+        pointer = client.channel() if hasattr(client, "channel") else None
+        if pointer is not None and version_tuple(pointer["version"]) >= version_tuple(read_version(self.root)):
+            commit = pointer["commit"]
+            raw = client.static_manifest(commit)
+            if raw is None or hashlib.sha256(raw).hexdigest()!=pointer["manifest_sha256"]:
+                raise UpdateError("O manifesto oficial não confere com os metadados da versão.")
+            release = parse_manifest(raw)
+            if release["version"] != pointer["version"]:
+                raise UpdateError("A versão oficial não confere com os metadados.")
+            return commit, release
+        commit = client.commit()
+        cutoff = getattr(client,"api_retry_at",0)
+        if isinstance(cutoff,(int,float)) and cutoff>time.time():
+            self._save_rate(cutoff)
+        # Branch resolution consumes a single REST request; the pinned static
+        # manifest is part of the normal CDN path, not a REST retry.
+        raw = client.static_manifest(commit, missing=True) if hasattr(client,"static_manifest") else client.content(MANIFEST,commit,missing=True)
+        return commit, None if raw is None else parse_manifest(raw)
+
     def check(self):
-        # Do not trust a moving branch between manifest and downloads.
+        # Serialize local/remote requests, reuse recently verified discovery
+        # and its challenge, and never burn the shared upstream quota repeatedly.
         with self.lock:
             if self.active:
                 raise UpdateError("Já existe uma atualização em andamento.")
-            self.pending = None
-            client = self.client_class(None)
-            commit = client.commit()
-            raw = client.content(MANIFEST, commit, missing=True)
-            if raw is None:
-                return {"available": False, "release_available": False, "version": read_version(self.root), "message": "Ainda não há uma versão publicada no canal de atualizações."}
-            release = parse_manifest(raw)
-            version = release["version"]
+            if self._rate_state().get("failures",0):
+                self._rate_guard()
+            snapshot = self._release_cache
+            if snapshot is not None and 0 <= time.monotonic()-snapshot["at"] < CHECK_CACHE_SECONDS:
+                commit, release = snapshot["commit"], snapshot["release"]
+            else:
+                self._rate_guard()
+                client = self.client_class(None)
+                try:
+                    commit, release = self._discover(client)
+                except UpdateRateLimit as exc:
+                    self._save_rate(exc.retry_at,retry_failure=True)
+                    self._rate_guard()
+                    raise
+                if self._rate_state().get("failures",0):
+                    self._save_rate(0)
+                self._release_cache = {"at":time.monotonic(),"commit":commit,"release":release}
             current = read_version(self.root)
+            if release is None:
+                self.pending = None
+                return {"available": False, "release_available": False, "version": current, "message": "Ainda não há uma versão publicada no canal de atualizações."}
+            version = release["version"]
             if version_tuple(version) <= version_tuple(current):
+                self.pending = None
                 return {"available": False, "version": current, "message": "Nenhuma versão publicada mais recente."}
-            challenge = secrets.token_urlsafe(24)
-            self.pending = {"release": release, "commit": commit, "challenge": challenge,
-                            "expires": time.monotonic() + 600}
-            return {"available": True, "version": current, "target": version, "commit": commit,
-                    "files": len(release["files"]), "challenge": challenge,
-                    "url": "https://github.com/" + REPOSITORY + "/commit/" + commit}
+            pending = self.pending
+            if (not pending or pending["expires"] < time.monotonic() or pending["commit"] != commit or pending["release"] != release):
+                pending = {"release":release,"commit":commit,"challenge":secrets.token_urlsafe(24),"expires":time.monotonic()+600}
+                self.pending = pending
+            return {"available":True,"version":current,"target":version,"commit":commit,
+                    "files":len(release["files"]),"challenge":pending["challenge"],
+                    "url":"https://github.com/"+REPOSITORY+"/commit/"+commit}
 
     def install(self, data, *, authorize=None):
         with self.lock:
             if authorize is not None:authorize()
             if self.active:
                 raise UpdateError("Já existe uma atualização em andamento.")
+            if self._rate_state().get("failures",0):
+                self._rate_guard()
             if not installed_root_ok(self.root, self.directory):
                 raise UpdateError("A atualização automática requer a Central instalada pelo instalador oficial no Windows.")
             pending = self.pending
@@ -613,7 +776,18 @@ class GitHubUpdater:
             with self.engine.lock:
                 if not handed_off:
                     self.engine.closing = False
-            if isinstance(exc, UpdateError):
+            if isinstance(exc, UpdateRateLimit):
+                with self.lock:
+                    self._save_rate(exc.retry_at, retry_failure=True)
+                    self._release_cache = None
+                    self.pending = None
+                try:
+                    self._rate_guard()
+                except UpdateError as blocked:
+                    message=str(blocked)
+                else:
+                    message=str(exc)
+            elif isinstance(exc, UpdateError):
                 message=str(exc)
             elif isinstance(exc,OSError):
                 message="Falha local na " + operation + " (" + io_diagnostic(exc) + "). A instalação anterior foi preservada."

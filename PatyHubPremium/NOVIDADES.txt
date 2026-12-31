@@ -1,3 +1,10 @@
+PATYHUB 4.0.24
+
+- Atualização oficial: metadados pequenos no portal, manifesto imutável e pacote verificado no GitHub, sem distribuir executáveis no cPanel.
+- Consultas locais e remotas compartilham uma verificação recente; limites temporários respeitam Retry-After e o horário de liberação, inclusive após reiniciar.
+- Transferência, validação de todos os arquivos, preservação dos dados e porta local, autorização remota e restauração da instalação anterior mantidas.
+- Testes offline de descoberta, limites temporários e atualização remota; a instalação real no Windows deve ser confirmada no computador.
+
 PATYHUB 4.0.23
 
 - Interface central: controles da janela no topo, configurações por categoria e Tarefas na área principal; menu de conta dedicado ao perfil, plano e saída.

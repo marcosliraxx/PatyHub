@@ -11,11 +11,14 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
+from urllib.error import HTTPError
+from email.utils import formatdate
 from unittest.mock import patch
 import threading
 
 from patyhub.github_update import (GitHubUpdater, GitHubClient, UpdateError, REQUIRED,
-                                  checked_path, parse_manifest, read_version, busy_engine, unpack_verified, atomic_json, retry_io)
+                                  checked_path, parse_manifest, read_version, busy_engine, unpack_verified, atomic_json, retry_io,
+                                  UpdateRateLimit, rate_retry_at, parse_channel, CHANNEL_METADATA, RAW_BASE, REPOSITORY, BRANCH, RATE_STATE)
 from patyhub.github_apply import backup_db, restore_db, status as worker_status, retry_io as worker_retry_io
 import sqlite3
 
@@ -90,6 +93,58 @@ class TestGitHubTransport(unittest.TestCase):
         with self.assertRaises(UpdateError):client.archive("moving-branch")
 
 
+class TestChannel(unittest.TestCase):
+    def setUp(self):
+        self.raw=json.dumps(payload()).encode()
+        self.pointer={"format":1,"repository":REPOSITORY,"branch":BRANCH,"version":"2.3.0",
+                      "commit":"a"*40,"manifest_sha256":hashlib.sha256(self.raw).hexdigest()}
+    def test_channel_strict_repo_branch_sha_version_and_no_urls(self):
+        self.assertEqual(parse_channel(json.dumps(self.pointer)),self.pointer)
+        for key,val in (("format",True),("repository","other/repo"),("branch","main"),("commit","floating"),
+                        ("manifest_sha256","bad"),("version","2_latest"),("url","https://other.invalid/x")):
+            with self.subTest(key=key),self.assertRaises(UpdateError):
+                parse_channel(json.dumps(dict(self.pointer,**{key:val})))
+    def test_fixed_metadata_and_immutable_manifest_no_credentials(self):
+        client=GitHubClient("secret-never-used");calls=[]
+        def respond(req,timeout):
+            calls.append(req)
+            raw=json.dumps(self.pointer).encode() if req.full_url==CHANNEL_METADATA else self.raw
+            class Response:
+                status=200
+                def __enter__(self):return self
+                def __exit__(self,*_):pass
+                def read(self,*_):return raw
+                def geturl(self):return req.full_url
+            return Response()
+        with patch.object(client._opener,"open",side_effect=respond):
+            self.assertEqual(client.channel(),self.pointer)
+            self.assertEqual(client.static_manifest("a"*40),self.raw)
+        self.assertEqual([r.full_url for r in calls],[CHANNEL_METADATA,RAW_BASE+"/"+"a"*40+"/patyhub-release.json"])
+        self.assertTrue(all(r.get_header("Authorization") is None for r in calls))
+        with self.assertRaises(UpdateError):client.static_manifest("main")
+    def test_rate_limit_deadlines(self):
+        def error(code,headers,body=b""):
+            return HTTPError("https://api.github.com/",code,"Error",headers,io.BytesIO(body))
+        self.assertEqual(rate_retry_at(error(429,{"Retry-After":"90"}),1000),1090)
+        self.assertEqual(rate_retry_at(error(403,{"X-RateLimit-Remaining":"0","X-RateLimit-Reset":"1240"}),1000),1241)
+        self.assertEqual(rate_retry_at(error(429,{"Retry-After":formatdate(1350,usegmt=True)}),1000),1350)
+        self.assertEqual(rate_retry_at(error(403,{},b"secondary rate limit"),1000),1060)
+        self.assertIsNone(rate_retry_at(error(403,{},b"Not permitted"),1000))
+    def test_no_rate_fallback_and_non_missing_manifest_network_failure(self):
+        client=GitHubClient()
+        for code in (429,403):
+            headers={"Retry-After":"90"} if code==403 else {}
+            e=HTTPError(CHANNEL_METADATA,code,"limit",headers,io.BytesIO(b""))
+            with patch.object(client._opener,"open",side_effect=e) as call:
+                with self.assertRaises(UpdateRateLimit):client.channel()
+                self.assertEqual(call.call_count,1)
+        with patch.object(client._opener,"open",side_effect=HTTPError(CHANNEL_METADATA,503,"unavailable",{},io.BytesIO(b""))):
+            self.assertIsNone(client.channel())
+            with self.assertRaises(UpdateError):client.static_manifest("a"*40,missing=True)
+        with patch.object(client._opener,"open",side_effect=HTTPError(CHANNEL_METADATA,404,"missing",{},io.BytesIO(b""))):
+            self.assertIsNone(client.static_manifest("a"*40,missing=True))
+
+
 class TestUpdater(unittest.TestCase):
     def setUp(self):
         self.tmp=TemporaryDirectory()
@@ -106,6 +161,70 @@ class TestUpdater(unittest.TestCase):
         self.assertEqual(result["commit"],"a"*40);self.assertTrue(result["available"])
         self.assertEqual(result["target"],"2.3.0")
         self.assertNotIn("secret-token",str(self.up.state()))
+    def test_cached_discovery_reuses_challenge_and_serialized_request(self):
+        calls=[]
+        class Cached(FakeClient):
+            def commit(self):calls.append("api");return super().commit()
+            def content(self,*a,**k):calls.append("manifest");return super().content(*a,**k)
+        self.up.client_class=Cached
+        first=self.up.check();second=self.up.check()
+        self.assertEqual(first,second);self.assertEqual(calls,["api","manifest"])
+        self.up._release_cache["at"]-=121
+        self.assertEqual(self.up.check()["challenge"],first["challenge"])
+        self.assertEqual(calls,["api","manifest","api","manifest"])
+    def test_pointer_avoids_rest_and_checks_manifest_hash_version(self):
+        raw=json.dumps(payload()).encode();calls=[]
+        pointer={"format":1,"repository":REPOSITORY,"branch":BRANCH,"version":"2.3.0",
+                 "commit":"b"*40,"manifest_sha256":hashlib.sha256(raw).hexdigest()}
+        class WithPointer(FakeClient):
+            def channel(self):calls.append("metadata");return pointer
+            def static_manifest(self,commit,missing=False):calls.append(commit);return raw
+            def commit(self):raise AssertionError("REST request not needed")
+        self.up.client_class=WithPointer
+        self.assertEqual(self.up.check()["commit"],"b"*40)
+        self.assertEqual(calls,["metadata","b"*40])
+        self.up._release_cache=None
+        pointer["manifest_sha256"]="0"*64
+        with self.assertRaises(UpdateError):self.up.check()
+        self.up._release_cache=None
+        pointer["manifest_sha256"]=hashlib.sha256(raw).hexdigest()
+        pointer["version"]="2.4.0"
+        with self.assertRaises(UpdateError):self.up.check()
+    def test_unavailable_metadata_falls_back_to_one_rest_ref_only(self):
+        calls=[]
+        class Fallback(FakeClient):
+            def channel(self):calls.append("metadata");return None
+            def commit(self):calls.append("ref");return "c"*40
+            def static_manifest(self,commit,missing=False):calls.append(commit);return json.dumps(payload()).encode()
+            def content(self,*_,**k):raise AssertionError("REST manifest not needed")
+        self.up.client_class=Fallback
+        self.assertTrue(self.up.check()["available"]);self.up.check()
+        self.assertEqual(calls,["metadata","ref","c"*40])
+    def test_rate_limit_persists_across_updater_restart_and_no_fallback(self):
+        calls=[]
+        class Limited(FakeClient):
+            def channel(self):calls.append("metadata");raise UpdateRateLimit(2000)
+            def commit(self):raise AssertionError("must not use alternate host")
+        self.up.client_class=Limited
+        with patch("patyhub.github_update.time.time",return_value=1000):
+            with self.assertRaisesRegex(UpdateError,"17 min"):self.up.check()
+            restarted=GitHubUpdater(self.engine,self.root,client_class=Limited)
+            with self.assertRaisesRegex(UpdateError,"17 min"):restarted.check()
+            self.assertEqual(calls,["metadata"])
+            self.assertEqual(json.loads((self.up.directory/RATE_STATE).read_text())["retry_at"],2000)
+        with patch("patyhub.github_update.time.time",return_value=2001):
+            with self.assertRaises(UpdateError):restarted.check()
+        self.assertEqual(calls,["metadata","metadata"])
+    def test_archive_rate_limit_invalidates_cache_and_blocks_new_checks(self):
+        class LimitedArchive(FakeClient):
+            def archive(self,commit):raise UpdateRateLimit(2000)
+        self.up.client_class=LimitedArchive
+        with patch("patyhub.github_update.time.time",return_value=1000):
+            self.up.check();pending=self.up.pending
+            self.up._prepare(LimitedArchive(None),pending)
+            self.assertIsNone(self.up.pending);self.assertIsNone(self.up._release_cache)
+            with self.assertRaisesRegex(UpdateError,"17 min"):self.up.check()
+            self.assertEqual(self.up.state()["status"]["phase"],"failed")
     def test_approve_exact_release_and_no_busy(self):
         with patch("patyhub.github_update.installed_root_ok",return_value=True):
             result=self.up.check()
