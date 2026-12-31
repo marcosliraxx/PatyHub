@@ -159,9 +159,9 @@ class StartupTests(unittest.TestCase):
         self.assertLess(ps.index("if(!$accountReady)"),ps.index("$startupChoice=if($startupSelected)"))
         self.assertIn("RegistryValueKind]::String",ps)
         source=(root/"web"/"app.js").read_text()
-        self.assertIn("windows-startup-toggle",source)
-        self.assertIn('confirm("Iniciar PatyHub com o Windows?"',source)
-        self.assertIn('{approve:true,start_at_login:enable}',source)
+        self.assertNotIn("windows-startup-toggle",source)
+        self.assertIn("Inicialização automática ativa",source)
+        self.assertIn("Inicialização automática inativa",source)
         self.assertIn("loadStartupPreference()",source)
 
 

@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 const AVATAR_MAX=3145728;
+const AVATAR_NATIVE_MAX=131072;
 function avatar_dir(): string {
     $dir=PORTAL_STORAGE.'/avatars';
     if(is_link($dir)||(!is_dir($dir)&&!@mkdir($dir,0700,true)&&!is_dir($dir))||!@chmod($dir,0700))throw new DomainException('Armazenamento da foto indisponível.');
@@ -42,6 +43,46 @@ function avatar_transform(string $source,string $destination): void {
     imagedestroy($im);imagedestroy($out);
     if(!$ok)throw new DomainException('Não foi possível salvar a foto.');
 }
+// Both browser and native uploads use the same private atomic storage,
+// same decoder/crop and normalized JPEG. Only the caller's authenticated
+// account ID may reach these helpers; uploaded paths never cross the API.
+function avatar_store_source(int $id,string $source):void {
+    $p=avatar_path($id,true);
+    if(is_link($p))throw new DomainException('Armazenamento da foto indisponível.');
+    $tmp=tempnam(dirname($p),'avatar-');
+    if($tmp===false)throw new DomainException('Não foi possível gravar a foto.');
+    try{
+        if(!chmod($tmp,0600))throw new DomainException('Não foi possível proteger a foto.');
+        avatar_transform($source,$tmp);
+        clearstatcache(true,$tmp);$bytes=filesize($tmp);
+        if($bytes===false||$bytes<4||$bytes>AVATAR_NATIVE_MAX)throw new DomainException('Não foi possível preparar a foto.');
+        if(is_link($p)||!rename($tmp,$p))throw new DomainException('Não foi possível salvar a foto.');
+        clearstatcache(true,$p);
+    }finally{if(is_file($tmp))@unlink($tmp);}
+}
+function avatar_remove_account(int $id):void {
+    $p=avatar_path($id,true);
+    if(is_link($p))throw new DomainException('Armazenamento da foto indisponível.');
+    if(is_file($p)&&!unlink($p))throw new DomainException('Não foi possível remover a foto.');
+    clearstatcache(true,$p);
+}
+function avatar_native_upload(int $id,mixed $value):void {
+    $prefix='data:image/jpeg;base64,';
+    if(!is_string($value)||!str_starts_with($value,$prefix)||strlen($value)>strlen($prefix)+4*(int)ceil(AVATAR_NATIVE_MAX/3))
+        throw new DomainException('Escolha uma foto JPG válida.');
+    $encoded=substr($value,strlen($prefix));$raw=base64_decode($encoded,true);
+    if($raw===false||strlen($raw)<4||strlen($raw)>AVATAR_NATIVE_MAX||base64_encode($raw)!==$encoded||
+       !str_starts_with($raw,"\xff\xd8\xff")||!str_ends_with($raw,"\xff\xd9"))
+        throw new DomainException('Foto JPG inválida.');
+    $info=@getimagesizefromstring($raw);
+    if(!is_array($info)||($info[2]??0)!==IMAGETYPE_JPEG||$info[0]<1||$info[1]<1||$info[0]>256||$info[1]>256)
+        throw new DomainException('A foto da Central deve ter até 256 pixels.');
+    $dir=avatar_dir();$input=tempnam($dir,'avatar-input-');if($input===false)throw new DomainException('Não foi possível preparar a foto.');
+    try{
+        if(!chmod($input,0600)||file_put_contents($input,$raw,LOCK_EX)!==strlen($raw))throw new DomainException('Não foi possível preparar a foto.');
+        avatar_store_source($id,$input);
+    }finally{if(is_file($input))@unlink($input);}
+}
 function avatar_check_post(bool $upload): void {
     $bound=$upload?AVATAR_MAX+65536:30000;
     if(($_SERVER['REQUEST_METHOD']??'')!=='POST'||(int)($_SERVER['CONTENT_LENGTH']??0)>$bound)throw new DomainException('Solicitação inválida.');
@@ -50,18 +91,15 @@ function avatar_check_post(bool $upload): void {
 }
 function avatar_action(string $action): never {
     $u=must_user();$id=(int)$u['id'];avatar_check_post($action==='avatar_upload');
-    $p=avatar_path($id,true);
-    if(is_link($p))throw new DomainException('Armazenamento da foto indisponível.');
     if($action==='avatar_remove'){
-        if(is_file($p)&&!unlink($p))throw new DomainException('Não foi possível remover a foto.');
+        avatar_remove_account($id);
         notice('Foto removida.');go('profile');
     }
     if($action!=='avatar_upload')throw new DomainException('Operação inválida.');
     throttle('avatar',(string)$id,20,3600);
     $f=$_FILES['photo']??null;
     if(!is_array($f)||($f['error']??null)!==UPLOAD_ERR_OK||!is_string($f['tmp_name']??null)||!is_uploaded_file($f['tmp_name']))throw new DomainException('Escolha uma imagem válida de até 3 MB.');
-    $tmp=tempnam(dirname($p),'avatar-');if(!$tmp)throw new DomainException('Não foi possível gravar a foto.');
-    try{chmod($tmp,0600);avatar_transform($f['tmp_name'],$tmp);if(!rename($tmp,$p))throw new DomainException('Não foi possível salvar a foto.');}finally{if(is_file($tmp))@unlink($tmp);}
+    avatar_store_source($id,$f['tmp_name']);
     notice('Foto atualizada.');go('profile');
 }
 function avatar_stream(): never {

@@ -101,6 +101,30 @@ class NativeFixture(unittest.TestCase):
         with self.assertRaises(RemoteError):self.mobile.configure({"action":"account_profile"})
         self.assertEqual(self.mobile.settings()["account"]["id"],ACCOUNT["id"])
 
+    def test_scoped_account_avatar_change(self):
+        self.link()
+        avatar="data:image/jpeg;base64,/9j/2Q=="
+        def request(url,p):
+            self.api.append((url,p.copy()))
+            extra={}
+            if p["action"]=="account_avatar_upload":
+                self.assertEqual(p["avatar"],avatar)
+                self.identity={**self.identity,"avatar":avatar};extra={"avatar_changed":True}
+            if p["action"]=="account_avatar_remove":
+                self.identity={k:v for k,v in self.identity.items() if k!="avatar"};extra={"avatar_removed":True}
+            return {"ok":True,"licensed":True,"account":self.identity,**extra}
+        self.mobile.request=request
+        for bad in ("https://evil.example/avatar","data:image/svg+xml;base64,AAAA","data:image/jpeg;base64,AAAA"):
+            with self.assertRaises(RemoteError):self.mobile.configure({"action":"account_avatar_upload","avatar":bad})
+        with self.assertRaises(RemoteError):self.mobile.configure({"action":"account_avatar_upload","avatar":avatar,"id":13})
+        result=self.mobile.configure({"action":"account_avatar_upload","avatar":avatar})
+        self.assertEqual(result["account"]["avatar"],avatar)
+        self.assertEqual(self.mobile.settings()["account"]["avatar"],avatar)
+        self.assertEqual(self.api[-1][1]["generation"],self.mobile._record()["generation"])
+        result=self.mobile.configure({"action":"account_avatar_remove"})
+        self.assertNotIn("avatar",result["account"])
+        self.assertNotIn("avatar",self.mobile.settings()["account"])
+
     def test_bad_verification_url_never_opened_or_saved(self):
         for url in ("https://other.example.invalid/","https://patyhub.digital.log.br/?view=native_authorize&request="+CODE,
                     PUBLIC+"&token=bad"):

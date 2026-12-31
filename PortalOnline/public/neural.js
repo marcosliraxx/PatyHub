@@ -51,8 +51,6 @@
     }
     const toggle=event.target.closest?.("[data-sidebar-toggle]");
     if(toggle){if(mobile.matches)shell.classList.toggle("sidebar-visible");else{desktopCollapsed=!desktopCollapsed;try{localStorage.setItem(sidebarKey,desktopCollapsed?"1":"0")}catch{}}sidebarState()}
-    const navGroup=event.target.closest?.(".neural-nav-group>summary");
-    if(navGroup)for(const group of shell.querySelectorAll(".neural-nav-group[open]"))if(group!==navGroup.parentElement)group.open=false;
     const menu=event.target.closest?.(".neural-picker,.neural-profile");
     for(const d of shell.querySelectorAll(".neural-picker[open],.neural-profile[open]"))if(menu!==d&&!d.contains(event.target))d.open=false;
   });

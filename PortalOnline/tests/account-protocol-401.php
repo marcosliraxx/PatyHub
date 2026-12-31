@@ -181,8 +181,8 @@ function q(string $sql,array $p=[]): Result {
     throw new LogicException("Fixture SQL not implemented: ".$sql);
 }
 $limit_calls=[];$fixture_avatar=[];
-function avatar_exists(int $id):bool {global $fixture_avatar;return isset($fixture_avatar[$id])&&is_file($fixture_avatar[$id]);}
-function avatar_path(int $id):string {global $fixture_avatar;return $fixture_avatar[$id];}
+if(!defined('AVATAR_FIXTURE_REAL')){function avatar_exists(int $id):bool {global $fixture_avatar;return isset($fixture_avatar[$id])&&is_file($fixture_avatar[$id]);}
+function avatar_path(int $id):string {global $fixture_avatar;return $fixture_avatar[$id];}}
 function throttle(string $type,string $identity,int $max,int $period): void {global $limit_calls;$limit_calls[]=[$type,$identity,$max,$period];}
 function verify_pass(string $p,string $h): bool {return str_starts_with($h,'ph2:')?password_verify(hash('sha256',$p),substr($h,4)):password_verify($p,$h);}
 function txt(string $field,int $limit,bool $required=true): string {
@@ -303,6 +303,7 @@ check($answer['account']===['name'=>'A','email'=>'a@example.invalid'],'device ac
 check(!$db->devices[$home]['allow_mission']&&!$db->devices[$home]['allow_computer'],'first activation does not grant remote task permissions');
 // A credential for the same account can read only that account's normalized
 // JPEG; the capability digest minimizes traffic and deletion clears the cache.
+if(!defined('AVATAR_FIXTURE_REAL')){
 $photo=tempnam(sys_get_temp_dir(),'patyhub-fixture-avatar-');
 try{
     $jpeg="\xff\xd8\xfffixtureA\xff\xd9";file_put_contents($photo,$jpeg);$fixture_avatar[1]=$photo;
@@ -319,7 +320,7 @@ try{
     unlink($photo);
     $removed=device($new2['device_token'],$new2['generation'],'poll',$opt)['account'];
     check(!isset($removed['avatar'])&&!isset($removed['avatar_same']),'deleted avatar clears local cache');
-}finally{if(is_file($photo))unlink($photo);unset($fixture_avatar[1]);}
+}finally{if(is_file($photo))unlink($photo);unset($fixture_avatar[1]);}}
 
 $db->users[1]['status']='blocked';
 rejects(fn()=>acc_device($new2),'blocked account cannot retry installer enrollment');

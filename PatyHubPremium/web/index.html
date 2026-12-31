@@ -34,11 +34,15 @@
       </button>
       <button class="dock-mini textbutton" type="button" data-action="companion-widget" title="Abrir conversa compacta">Conversa</button>
     </section>
+      <div id="nativeWindowMenu" class="native-window-bar" aria-label="Controles da janela" hidden>
+          <div class="native-title-brand pywebview-drag-region"><img id="brandLogo" src="/brand/logo.png" alt=""><span id="brandName">PatyHub</span></div><div class="pywebview-drag-region native-window-drag" aria-hidden="true"></div>
+          <button class="native-window-icon" type="button" data-action="native-window" data-window="minimize" title="Minimizar" aria-label="Minimizar"></button>
+          <button class="native-window-icon" type="button" data-action="native-window" data-window="maximize" title="Maximizar / restaurar" aria-label="Maximizar / restaurar"></button>
+          <button class="native-window-icon" type="button" data-action="native-window" data-window="close" title="Fechar janela" aria-label="Fechar janela"></button>
+        </div>
     <aside class="sidebar" id="sidebar">
       <div class="brand">
-        <img class="brandmark" id="brandLogo" src="/brand/logo.png" alt="">
-        <div class="brandname"><span id="brandName">PatyHub</span><small>EMPRESA DIGITAL</small></div>
-        <span class="premium">PRO</span>
+        <span class="sidebar-device-icon" aria-hidden="true"><svg class="icon" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="13" rx="2"/><path d="M12 16v5M7 21h10"/></svg></span><div class="sidebar-device-name" id="sidebarDeviceName">Computador PatyHub</div>
       </div>
       <nav id="navigation" aria-label="Navegação principal"></nav>
       <div class="sidebottom">
@@ -57,12 +61,6 @@
     </aside>
     <button id="scrim" class="scrim" aria-label="Fechar menu"></button>
     <div class="mainframe">
-      <div id="nativeWindowMenu" class="native-window-bar" aria-label="Controles da janela" hidden>
-          <div class="pywebview-drag-region native-window-drag" aria-hidden="true"></div>
-          <button class="native-window-icon" type="button" data-action="native-window" data-window="minimize" title="Minimizar" aria-label="Minimizar"></button>
-          <button class="native-window-icon" type="button" data-action="native-window" data-window="maximize" title="Maximizar / restaurar" aria-label="Maximizar / restaurar"></button>
-          <button class="native-window-icon" type="button" data-action="native-window" data-window="close" title="Fechar janela" aria-label="Fechar janela"></button>
-        </div>
       <header class="topbar">
         <div class="topbar-left">
           <button class="iconbutton mobile-toggle" id="menuToggle" aria-label="Recolher menu" title="Recolher menu" aria-controls="sidebar" aria-expanded="true"></button>

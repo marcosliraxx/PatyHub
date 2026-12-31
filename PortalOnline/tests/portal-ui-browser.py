@@ -16,7 +16,7 @@ php = os.environ.get("PHP_BIN", "php")
 pages = {case: subprocess.check_output([php, "-n", str(HERE / "device-selection-fixture.php"), case, "page"], text=True)
          for case in ("owned", "update", "update-running", "update-success", "update-error", "update-old", "history", "history-foreign", "mission", "offline", "foreign", "missing", "overview",
                       "paused-operation", "devices", "devices-paused", "devices-renamed", "devices-removed",
-                      "settings", "settings-fila", "account-menu", "overview-panel", "billing", "profile", "support", "devices-empty")}
+                      "settings", "settings-fila", "settings-trabalho", "settings-conhecimento", "settings-controle", "account-menu", "overview-panel", "billing", "profile", "support", "devices-empty")}
 assert all("<!doctype html>" in html for html in pages.values())
 
 with sync_playwright() as pw:
@@ -76,8 +76,8 @@ with sync_playwright() as pw:
                 case = devices_case[0]
             elif view in ("billing", "profile", "support"):
                 case = view
-            elif panel in ("settings","account","overview","fila"):
-                case = {"settings":"settings","account":"account-menu","overview":"overview-panel","fila":"settings-fila"}[panel]
+            elif panel in ("settings","account","overview","fila","trabalho","conhecimento","controle"):
+                case = {"settings":"settings","account":"account-menu","overview":"overview-panel","fila":"settings-fila","trabalho":"settings-trabalho","conhecimento":"settings-conhecimento","controle":"settings-controle"}[panel]
             else:
                 case = ("foreign" if stale[0] else "offline" if dev == "102"
                         else "missing" if not dev else "overview" if view == "account"
@@ -92,6 +92,8 @@ with sync_playwright() as pw:
         expect(page.locator(".neural-chat")).to_contain_text("QA objetivo permitido")
         expect(page.locator(".neural-system")).to_have_count(0)
         expect(page.locator(".neural-picker-option.selected")).to_have_attribute("value","101")
+        expect(page.locator(".neural-sidebar .neural-sidebar-computer")).to_contain_text("PC próprio & A")
+        expect(page.locator(".neural-topbar .neural-brand")).to_be_visible()
         expect(page.locator('input[name="action"][value="device_submit"]')).to_have_count(1)
         expect(page.locator('[data-live-panel="connection"] .connection-dot')).to_have_attribute("aria-label","Computador online")
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), "horizontal overflow"
@@ -128,6 +130,14 @@ with sync_playwright() as pw:
         page.wait_for_url("**panel=fila")
         expect(page.locator("#settings-app")).to_have_attribute("data-direct-group","fila")
         expect(page.locator("[data-settings-tab]")).to_have_count(0)
+        # Each work/knowledge/control group opens its actual synced center once.
+        for label,panel,expected_tabs in [("Trabalho","trabalho",["Agentes","Recursos"]),("Conhecimento","conhecimento",["Memória"]),("Controle","controle",["Permissões","Segurança","Portal"])]:
+            if not page.locator(".neural-sidebar").is_visible():page.locator("[data-sidebar-toggle]").click()
+            page.locator(".neural-sidebar").get_by_role("link",name=label,exact=True).click()
+            page.wait_for_url("**panel="+panel)
+            expect(page.locator(".neural-view-heading h1")).to_have_text(label)
+            expect(page.locator("[data-settings-tab]")).to_have_text(expected_tabs)
+            expect(page.locator(".neural-nav-group")).to_have_count(0)
         page.goto("http://portal.test/?view=operation&device=101")
 
         # One click dispatches only to the currently selected computer. A blocked
@@ -162,10 +172,12 @@ with sync_playwright() as pw:
         page.goto("http://portal.test/?view=operation&device=101")
 
         # Selecting another device is explicit; offline never exposes Send.
+        if not page.locator(".neural-picker>summary").is_visible():page.locator("[data-sidebar-toggle]").click()
         page.locator(".neural-picker>summary").click(); page.locator('.neural-picker-option[value="102"]').click()
         page.wait_for_url("**device=102")
         expect(page.locator('[data-live-panel="connection"] .connection-dot')).to_have_attribute("aria-label","Computador offline")
         expect(page.locator('input[name="action"][value="device_submit"]')).to_have_count(0)
+        if not page.locator(".neural-picker>summary").is_visible():page.locator("[data-sidebar-toggle]").click()
         page.locator(".neural-picker>summary").click(); page.locator('.neural-picker-option[value="101"]').click()
         page.wait_for_url("**device=101")
         expect(page.locator(".neural-picker-option.selected")).to_have_attribute("value","101")
@@ -256,6 +268,15 @@ with sync_playwright() as pw:
             page.wait_for_url(f"**view={view}&device=101")
             expect(page.locator(".neural-board")).to_have_count(1)
             expect(page.locator(".neural-view-content").locator(field)).to_have_count(1)
+            if label=="Perfil":
+                box=page.locator(".photo-picker .profile-avatar").bounding_box();assert box and abs(box["width"]-120)<2 and abs(box["height"]-120)<2
+                expect(page.locator('.photo-picker input[type="file"]')).to_have_count(1)
+                if os.environ.get("QA_SCREENSHOT_DIR"):page.screenshot(path=str(Path(os.environ["QA_SCREENSHOT_DIR"])/f"portal-profile-{width}.png"))
+            if label=="Plano":
+                expect(page.locator(".account-plan-card")).to_be_visible()
+                assert page.locator(".account-plan-card").evaluate("e=>getComputedStyle(e).backgroundColor")=="rgb(12, 41, 52)"
+                if os.environ.get("QA_SCREENSHOT_DIR"):page.screenshot(path=str(Path(os.environ["QA_SCREENSHOT_DIR"])/f"portal-plan-{width}.png"))
+
             page.goto("http://portal.test/?view=operation&device=101&panel=account")
         if width<=820: page.locator("[data-sidebar-toggle]").click()
         page.locator(".neural-sidebar").get_by_role("link",name="Computadores",exact=True).click()

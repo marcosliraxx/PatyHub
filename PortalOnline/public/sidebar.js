@@ -49,12 +49,7 @@ document.querySelectorAll(".account-dropdown").forEach(menu => {
    }
  });
 });
-document.querySelectorAll(".photo-picker input[type=file]").forEach(input => {
- input.addEventListener("change", () => {
-   if (!input.files?.length) return;
-   input.form.requestSubmit();
- });
-});
+
 
 (() => {
  const search = document.querySelector("#device-search");

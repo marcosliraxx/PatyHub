@@ -204,17 +204,36 @@ function acc_profile_details(array $u,array $p,bool $save):array {
     $identity['plan']=$details['name'];
     return ['ok'=>true,'licensed'=>true,'account'=>$identity,'plan_details'=>$details];
 }
+function acc_avatar_action(array $u,array $p,string $action):array {
+    $allowed=['action','generation','device_token','identity_v','plan_v','avatar_v','avatar_etag'];
+    if($action==='account_avatar_upload')$allowed[]='avatar';
+    if(array_diff(array_keys($p),$allowed))throw new DomainException('Solicitação de foto inválida.');
+    if(!function_exists('avatar_native_upload')||!function_exists('avatar_remove_account'))throw new DomainException('Fotos indisponíveis nesta hospedagem.');
+    $uid=(int)$u['id'];
+    // Confirm the plan before touching the filesystem. Afterwards read only
+    // the normalized avatar; no second database operation can reject an
+    // otherwise successful photo mutation.
+    $response=acc_profile_details($u,['action'=>'account_profile','identity_v'=>2,'plan_v'=>1],false);
+    throttle('avatar',(string)$uid,20,3600);
+    if($action==='account_avatar_upload')avatar_native_upload($uid,$p['avatar']??null);
+    else avatar_remove_account($uid);
+    // Ignore a pre-mutation ETag. Upload returns the freshly encoded photo;
+    // removal returns no avatar, so the native account cache is cleared.
+    $fresh=acc_identity($u,['identity_v'=>2,'avatar_v'=>1]);
+    $fresh['plan']=$response['plan_details']['name'];$response['account']=$fresh;
+    return $response+($action==='account_avatar_upload'?['avatar_changed'=>true]:['avatar_removed'=>true]);
+}
 function acc_device(array $p): array {
     $a=$p['action']??null;if($a==='enroll')return acc_enroll($p);
     if($a==='enroll_account')return acc_enroll_password($p);
     $token=$p['device_token']??null;
-    if(!acc_secret($token)||!in_array($a,['activate','disable','poll','ack','verify','settings_fetch','account_profile','account_profile_save'],true))throw new DomainException('Dispositivo não autorizado.');
+    if(!acc_secret($token)||!in_array($a,['activate','disable','poll','ack','verify','settings_fetch','account_profile','account_profile_save','account_avatar_upload','account_avatar_remove'],true))throw new DomainException('Dispositivo não autorizado.');
     $hash=hash('sha256',$token);
     $hint=q('SELECT id,user_id FROM ph_devices WHERE token_hash=?',[$hash])->fetch();
     if(!$hint)throw new DomainException('Dispositivo não autorizado.');
     return acc_tx(function()use($p,$a,$hash,$hint){
         $lockedUser=acc_lock_user((int)$hint['user_id']);
-        $account=in_array($a,['account_profile','account_profile_save'],true)?null:acc_identity($lockedUser,$p);
+        $account=in_array($a,['account_profile','account_profile_save','account_avatar_upload','account_avatar_remove'],true)?null:acc_identity($lockedUser,$p);
         $d=q('SELECT * FROM ph_devices WHERE id=? AND token_hash=? FOR UPDATE',[$hint['id'],$hash])->fetch();
         if(!$d||$d['revoked'])throw new DomainException('Dispositivo não autorizado.');
         $id=(int)$d['id'];$g=$p['generation']??null;
@@ -231,6 +250,7 @@ function acc_device(array $p): array {
         }
         if(!$d['active']||!hash_equals($d['generation'],$g))throw new DomainException('Acesso desativado.');
         if($a==='account_profile'||$a==='account_profile_save')return acc_profile_details($lockedUser,$p,$a==='account_profile_save');
+        if($a==='account_avatar_upload'||$a==='account_avatar_remove')return acc_avatar_action($lockedUser,$p,$a);
         if($a==='settings_fetch')return settings_fetch($d,$p);
         if($a==='verify')return ['ok'=>true,'licensed'=>true,'account'=>$account];
         if($a==='ack'){
@@ -272,9 +292,9 @@ function acc_reply(array $out,int $status=200): never {http_response_code($statu
 // clients use their existing JSON device_token field. Never try one transport
 // after the other: reject mixed credentials and preserve explicit protocols.
 function acc_bearer_payload(array $p,mixed $authorization):array {
-    if($authorization===null||$authorization===''){if(in_array($p['action']??null,['account_profile','account_profile_save'],true))throw new DomainException('Dispositivo não autorizado.');return $p;}
+    if($authorization===null||$authorization===''){if(in_array($p['action']??null,['account_profile','account_profile_save','account_avatar_upload','account_avatar_remove'],true))throw new DomainException('Dispositivo não autorizado.');return $p;}
     if(!is_string($authorization)||!preg_match('/^Bearer ([A-Za-z0-9_-]{32,128})$/Di',$authorization,$m)||
-       array_key_exists('device_token',$p)||!in_array($p['action']??null,['activate','verify','poll','ack','disable','settings_fetch','account_profile','account_profile_save'],true))
+       array_key_exists('device_token',$p)||!in_array($p['action']??null,['activate','verify','poll','ack','disable','settings_fetch','account_profile','account_profile_save','account_avatar_upload','account_avatar_remove'],true))
         throw new DomainException('Dispositivo não autorizado.');
     $p['device_token']=$m[1];
     return $p;

@@ -5,6 +5,7 @@ Run explicitly with CHROMIUM_BIN and optional QA_SCREENSHOT_DIR.
 """
 import os
 import json
+import base64
 from pathlib import Path
 from urllib.parse import urlparse
 from playwright.sync_api import sync_playwright, expect
@@ -22,14 +23,22 @@ def route(req):
     if path.startswith("/api/"):
         calls.append((req.request.method,path))
         value={"ok":True}
-        if path=="/api/state":value.update(providers=[],catalogue=[],agents=[],missions=[],chats=chats,settings={},platform={},assistant_profile={},local_bootstrap={"state":"ready","model":"qwen3.5:2b"})
+        if path=="/api/state":value.update(providers=[],catalogue=[],agents=[{"id":i,"name":"Especialista "+str(i+1),"role":"Função de teste","enabled":True} for i in range(6)],missions=[],chats=chats,settings={"max_agents":6},platform={"windows":True,"credential_storage":"DPAPI"},assistant_profile={},local_bootstrap={"state":"ready","model":"qwen3.5:2b"})
         elif path.startswith("/api/chat/") and path.split("/")[-1] in (A,B):value.update(id=path.split("/")[-1],status="idle",messages=messages,operators=[])
         elif path=="/api/hosted-mobile/settings":
             body=json.loads(req.request.post_data or "{}")
             if body.get("action")=="account_profile_save":
                 assert set(body)=={"action","name"}
                 account_fixture["name"]=body["name"]
-            value.update(mode="account",enabled=True,connected=True,licensed=True,account_verified=True,account=account_fixture,portal_permissions={"confirmed":True,"chat":True,"history":True,"update":True,"settings":True},plan_details={"name":"Profissional","description":"Plano de teste","price_cents":10000,"active":True})
+            if body.get("action")=="account_avatar_upload":
+                assert set(body)=={"action","avatar"}
+                raw=base64.b64decode(body["avatar"].split(",",1)[1],validate=True)
+                assert raw.startswith(b"\xff\xd8\xff") and raw.endswith(b"\xff\xd9") and len(raw)<=131072
+                account_fixture["avatar"]=body["avatar"]
+            if body.get("action")=="account_avatar_remove":
+                assert set(body)=={"action"}
+                account_fixture.pop("avatar",None)
+            value.update(mode="account",enabled=True,connected=True,licensed=True,account_verified=True,device_name="Computador QA",account=account_fixture,sync_history=True,remote_update_saved=True,remote_settings_saved=True,portal_permissions={"confirmed":True,"chat":True,"history":True,"update":True,"settings":True},plan_details={"name":"Profissional","description":"Plano de teste","price_cents":10000,"active":True})
         elif path=="/api/chat/profile":value.update(unified_instructions="Preferência de exemplo")
         elif path=="/api/assistant/telemetry":value.update(cpu_percent=12,ram_bytes=17179869184,ram_available_bytes=8589934592)
         req.fulfill(status=200,content_type="application/json",body=json.dumps(value));return
@@ -43,7 +52,7 @@ with sync_playwright() as pw:
     if os.getenv("CHROMIUM_BIN"):opts["executable_path"]=os.environ["CHROMIUM_BIN"]
     browser=pw.chromium.launch(**opts)
     for w,h in ((1440,900),(390,844)):
-        account_fixture["name"]="Cliente QA"
+        account_fixture["name"]="Cliente QA";account_fixture.pop("avatar",None)
         page=browser.new_page(viewport={"width":w,"height":h})
         errors=[]
         if w>850:page.add_init_script("window.__patyNativeWindow=true;window.__nativeRoutes=[];window.open=(url)=>{window.__nativeRoutes.push(url);return null}")
@@ -67,7 +76,11 @@ with sync_playwright() as pw:
         expect(page.locator("#assistantSettings")).to_be_visible()
         if w>850:
             expect(page.locator("#nativeWindowMenu")).to_be_visible()
-            assert page.locator("#nativeWindowMenu").bounding_box()["y"]==0
+            bar=page.locator("#nativeWindowMenu").bounding_box()
+            assert bar["y"]==0 and bar["x"]==0 and bar["width"]==w
+            expect(page.locator("#brandName")).to_have_text("PatyHub")
+            expect(page.locator("#sidebarDeviceName")).to_have_text("Computador QA")
+            assert page.locator("#sidebar").bounding_box()["y"]>=bar["height"]
             page.evaluate('window.PatyCompanion.nativeWindowState("maximized")')
             expect(page.locator('[data-window="maximize"]')).to_have_attribute("aria-label","Restaurar tamanho da janela")
             page.evaluate('window.PatyCompanion.nativeWindowState("normal")')
@@ -98,10 +111,21 @@ with sync_playwright() as pw:
             page.locator(".settings-tabs").get_by_role("button",name=label,exact=True).click()
             expect(page.locator(".settings-tabs [aria-current=page]")).to_have_text(label)
             expect(page.locator(selector).first).to_be_visible()
+            if label=="Permissões":
+                expect(page.locator(".info-cell").first).to_be_visible()
+                assert page.locator(".info-cell").first.evaluate("(e)=>getComputedStyle(e).backgroundColor")!="rgb(255, 255, 255)"
+                if os.getenv("QA_SCREENSHOT_DIR"):page.screenshot(path=str(Path(os.environ["QA_SCREENSHOT_DIR"])/f"permissoes-{w}.png"),animations="disabled")
         page.get_by_role("button",name="Aparência").click()
         expect(page.locator("#content")).to_contain_text("Nuvem neural")
         page.get_by_role("button",name="Portal").click()
         expect(page.locator("#centralConfigMount")).to_be_visible()
+        expect(page.locator(".portal-status-row")).to_have_count(3)
+        expect(page.get_by_role("button",name="Desativar sincronização")).to_have_count(0)
+        if os.getenv("QA_SCREENSHOT_DIR"):page.screenshot(path=str(Path(os.environ["QA_SCREENSHOT_DIR"])/f"portal-{w}.png"),animations="disabled")
+        page.get_by_role("button",name="Segurança",exact=True).click()
+        expect(page.get_by_role("button",name="Desativar sincronização")).to_be_visible()
+        expect(page.get_by_role("button",name="Desativar atualização remota")).to_be_visible()
+        expect(page.get_by_role("button",name="Desativar configurações remotas")).to_be_visible()
         page.keyboard.press("Escape")
         expect(page.locator("#chatInput")).to_be_visible()
         # A catalog item is preserved as a real selectable chat; no API action
@@ -118,6 +142,21 @@ with sync_playwright() as pw:
         if w<=850:page.locator("#menuToggle").click()
         expect(page.locator(".chat-history-sidebar")).to_contain_text("Revisão de projetos")
         expect(page.locator("#sidebarAccountPlan")).to_have_text("Profissional")
+        for label,tabs in (("Trabalho",("Agentes","Metas","Monitoramento","Entrada")),("Conhecimento",("Pesquisa","Espaços","Estúdio","Armazenamento")),("Controle",("Aprovações","Auditoria"))):
+            page.get_by_role("button",name=label,exact=True).click()
+            expect(page.locator(".area-tabs [aria-current=page]")).to_have_text(tabs[0])
+            for tab in tabs:
+                page.locator(".area-tabs").get_by_role("button",name=tab,exact=True).click()
+                expect(page.locator(".area-tabs [aria-current=page]")).to_have_text(tab)
+                expect(page.locator("#centralConfigMount")).to_be_visible()
+                assert page.locator("#navigation").get_by_role("button",name=tab,exact=True).count()==0
+                if tab=="Agentes":
+                    expect(page.locator(".agents-grid .card")).to_have_count(6)
+                    assert page.locator(".hero p").evaluate("(e)=>getComputedStyle(e).color")!="rgb(36, 61, 80)"
+                    assert len(set(round(card.bounding_box()["y"]) for card in page.locator(".agents-grid .card").all()))>1
+                    if os.getenv("QA_SCREENSHOT_DIR"):page.screenshot(path=str(Path(os.environ["QA_SCREENSHOT_DIR"])/f"agentes-{w}.png"),animations="disabled")
+            page.keyboard.press("Escape")
+            if w<=850:page.locator("#menuToggle").click()
         page.get_by_role("button",name="Tarefas",exact=True).click()
         expect(page.locator("#content")).to_contain_text("Tarefas")
         expect(page.locator("#assistantDrawer")).not_to_be_visible()
@@ -127,6 +166,17 @@ with sync_playwright() as pw:
         expect(page.locator("#accountMenu")).to_be_visible()
         page.get_by_role("button",name="Perfil",exact=True).click()
         expect(page.locator("#accountProfileName")).to_have_value("Cliente QA")
+        # Use a real locally generated PNG; upload canvas must return JPEG.
+        png=page.evaluate("""()=>{const c=document.createElement('canvas');c.width=c.height=32;const ctx=c.getContext('2d');ctx.fillStyle='#59dbce';ctx.fillRect(0,0,32,32);return c.toDataURL('image/png').split(',')[1]}""")
+        with page.expect_file_chooser() as file_pick:
+            page.get_by_role("button",name="Adicionar foto").click()
+        file_pick.value.set_files({"name":"foto.png","mimeType":"image/png","buffer":base64.b64decode(png)})
+        expect(page.get_by_role("button",name="Alterar foto")).to_be_visible()
+        expect(page.locator(".account-profile-avatar")).to_be_visible()
+        if os.getenv("QA_SCREENSHOT_DIR"):page.screenshot(path=str(Path(os.environ["QA_SCREENSHOT_DIR"])/f"perfil-{w}.png"),animations="disabled")
+        page.get_by_role("button",name="Remover foto").click()
+        page.locator("#modal").get_by_role("button",name="Remover",exact=True).click()
+        expect(page.get_by_role("button",name="Adicionar foto")).to_be_visible()
         page.locator("#accountProfileName").fill("Cliente Renomeado")
         page.get_by_role("button",name="Salvar",exact=True).click()
         expect(page.get_by_text("Perfil salvo no portal.")).to_be_visible()
@@ -137,6 +187,8 @@ with sync_playwright() as pw:
         page.get_by_role("button",name="Plano",exact=True).click()
         expect(page.locator("#content")).to_contain_text("Profissional")
         expect(page.locator("#content")).to_contain_text("Licença ativa")
+        expect(page.locator(".account-plan-price strong")).to_have_text("R$ 100,00")
+        if os.getenv("QA_SCREENSHOT_DIR"):page.screenshot(path=str(Path(os.environ["QA_SCREENSHOT_DIR"])/f"plano-{w}.png"),animations="disabled")
         page.keyboard.press("Escape")
         if w<=850:page.locator("#menuToggle").click()
         page.locator("#accountChip").click()

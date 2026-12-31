@@ -32,7 +32,7 @@ const icons={
   sparkle:'<path d="m12 2 2.7 7.3L22 12l-7.3 2.7L12 22l-2.7-7.3L2 12l7.3-2.7L12 2Z"/>'
 };
 function ico(name){return '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">'+(icons[name]||icons.info)+'</svg>'}
-const VERSION = document.querySelector("meta[name=paty-version]")?.content||"4.0.25";
+const VERSION = document.querySelector("meta[name=paty-version]")?.content||"4.0.26";
 const TOKEN = $('meta[name="paty-token"]').content;
 let data={providers:[],catalogue:[],agents:[],missions:[],settings:{},platform:{},chats:[],assistant_profile:{}}, mission=null, page=window.PatyHubWorkspace.initial||"chat", missionId=null, missionTab="runs";
 const chatFollow=new Set(),deletedChats=new Set();
@@ -113,6 +113,7 @@ function renderNav(){
     const group=navGroups.find(g=>g[3].some(([name])=>name===selectedPage));if(group){expandedNav.clear();expandedNav.add(group[0]);saveNav()}
   }
   const focus=window.PatyCompanion?.mode?.()==="focus";
+  const area=centralArea(selectedPage);
   let markup=(focus?navGroups.filter(g=>!["central","config"].includes(g[0])):navGroups).map(([id,title,groupIcon,items])=>{
     const open=expandedNav.has(id),activeGroup=items.some(([name])=>name===selectedPage);
     return '<section class="nav-section"><button class="nav-section-toggle'+(activeGroup?' selected':'')+'" data-action="nav-group" data-id="'+id+'" type="button" aria-expanded="'+open+'" aria-controls="nav-'+id+'">'+ico(groupIcon)+'<span>'+title+'</span><span class="nav-chevron" aria-hidden="true">⌄</span></button><div class="navgroup" id="nav-'+id+'"'+(open?'':' hidden')+'>'+items.map(([name,icon,label])=>{
@@ -121,6 +122,7 @@ function renderNav(){
     }).join("")+'</div></section>'
   }).join("");
   if(focus){
+    markup=navGroups.filter(g=>["work","knowledge","security"].includes(g[0])).map(([id,title,icon,items])=>button(title,icon,"nav","focus-nav-button"+(area?.[0]===id?" selected":""),'data-page="'+items[0][0]+'"'+(area?.[0]===id?' aria-current="page"':""))).join("");
     markup='<div class="focus-nav-links">'+button("Nova","plus","chat-new","focus-nav-button",'aria-label="Nova conversa" title="Nova conversa"')+button("Painel","dashboard","nav","focus-nav-button"+(page==="overview"?" selected":""),'data-page="overview"')+button("Paty","chat","nav","focus-nav-button"+(page==="chat"?" selected":""),'data-page="chat"')+button("Tarefas","missions","nav","focus-nav-button"+(page==="missions"||page==="detail"?" selected":""),'data-page="missions"')+button("Fila","activity","nav","focus-nav-button"+(page==="autonomy"?" selected":""),'data-page="autonomy"')+'</div>'+markup+chatHistory(true);
   }
   const nav=$("#navigation");
@@ -155,9 +157,9 @@ function missionResults(){
   return '<div class="cardgrid">'+rows.map(m=>'<article class="card"><div class="cardtitle"><div class="avatar">'+ico("missions")+'</div><div><h3>'+esc(m.title)+'</h3>'+badge(m.status)+'</div></div><div class="details"><div class="detailrow"><span>Pasta</span><span class="mono">'+esc(m.workspace||"—")+'</span></div><div class="detailrow"><span>Atualizada</span><span>'+esc(fmt(m.updated_at||m.created_at))+'</span></div></div><div class="bottomline"><span class="small soft">'+esc(fmt(m.created_at))+'</span>'+button("Abrir","arrow","mission-open","secondary compact",idAttr(m.id))+'</div></article>').join("")+'</div>';
 }
 function agentsPage(){
-  return heading("Equipe de agentes","Defina especialistas, departamentos e provedores para cada agente.",button("Novo agente","plus","agent-new","primary"))+
+  return heading("Agentes","Defina especialistas, departamentos e provedores para cada agente.",button("Novo agente","plus","agent-new","primary"))+
   '<div class="hero hero-small"><div class="hero-mark">'+ico("network")+'</div><span class="eyebrow">COORDENAÇÃO MULTIAGENTE</span><h2>Gerente de tarefa</h2><p>Planeja o trabalho, distribui tarefas aos especialistas habilitados e reúne seus resultados. O limite atual é de '+esc(data.settings.max_agents||"—")+' agentes.</p></div>'+
-    (data.agents.length?'<div class="cardgrid">'+data.agents.map(a=>'<article class="card"><div class="cardtitle"><div class="avatar">'+ico("robot")+'</div><div><h3>'+esc(a.name)+'</h3>'+badge(a.enabled?"enabled":"disabled")+'</div></div><div class="details"><div class="muted linewrap">'+esc(a.role||"Função não informada")+'</div><div class="detailrow"><span>Provedor</span><span>'+esc(providerName(a.provider_id))+'</span></div></div><div class="bottomline">'+button("Editar","edit","agent-edit","secondary compact",idAttr(a.id))+ib("Excluir agente","trash","agent-delete",idAttr(a.id))+'</div></article>').join("")+'</div>':empty("team","Nenhum especialista configurado","Adicione agentes com nomes, funções e provedores distintos.",button("Novo agente","plus","agent-new","primary")));
+    (data.agents.length?'<div class="cardgrid agents-grid">'+data.agents.map(a=>'<article class="card"><div class="cardtitle"><div class="avatar">'+ico("robot")+'</div><div><h3>'+esc(a.name)+'</h3>'+badge(a.enabled?"enabled":"disabled")+'</div></div><div class="details"><div class="muted linewrap">'+esc(a.role||"Função não informada")+'</div><div class="detailrow"><span>Provedor</span><span>'+esc(providerName(a.provider_id))+'</span></div></div><div class="bottomline">'+button("Editar","edit","agent-edit","secondary compact",idAttr(a.id))+ib("Excluir agente","trash","agent-delete",idAttr(a.id))+'</div></article>').join("")+'</div>':empty("team","Nenhum especialista configurado","Adicione agentes com nomes, funções e provedores distintos.",button("Novo agente","plus","agent-new","primary")));
 }
 function isLocalProvider(p){try{const u=new URL(p?.url);return p?.adapter==="openai"&&["http:","https:"].includes(u.protocol)&&["localhost","127.0.0.1","[::1]"].includes(u.hostname)}catch(e){return false}}
 function providerPreset(p){return data.catalogue.find(c=>String(c.id)===String(p?.catalogue_id))||data.catalogue.find(c=>String(c.url||"").replace(/\/$/,"")===String(p?.url||"").replace(/\/$/,"")&&c.adapter===p?.adapter)}
@@ -347,7 +349,7 @@ function patchChatShell(target,html){
 function settingsTargetPage(p=page){return ["control","providers","resources","facts","history","settings","remote-open","security-open","uninstall-open"].includes(p);}
 let accountPane={loading:false,loaded:false,error:"",identity:null,plan:null,name:"",saving:false};
 async function loadAccountPane(){
- if(accountPane.loading)return;
+ if(accountPane.loading||accountPane.saving)return;
  accountPane={loading:true,loaded:false,error:"",identity:null,plan:null,name:"",saving:false};render(true);
  try{
   const result=await timedPost("/api/hosted-mobile/settings",{action:"account_profile"},12000);
@@ -360,26 +362,56 @@ function accountPanePage(){
  const d=accountPane,profile=page==="account-profile";
  if(!d.loaded)return heading(profile?"Perfil":"Plano","Informações confirmadas pelo portal.")+panel("Conta","",'<p role="status">'+esc(d.loading?"Consultando conta…":d.error||"Conta ainda não verificada.")+'</p>'+(!d.loading?button("Recarregar","refresh","account-load","secondary"):""));
  if(!profile){
-   const p=d.plan;
-   return heading("Plano","Licença vinculada a esta conta.")+panel(p?.name||d.identity.plan||"Plano ativo","Dados confirmados pelo portal",'<div class="info-list"><div class="info-cell"><small>Situação</small><strong>Licença ativa</strong></div>'+(p&&p.price_cents!==null?'<div class="info-cell"><small>Valor informado</small><strong>'+esc(new Intl.NumberFormat("pt-BR",{style:"currency",currency:"BRL"}).format(p.price_cents/100))+'</strong></div>':"")+'</div>'+(p?.description?'<p>'+esc(p.description)+'</p>':"")+note("Alterações de plano e cobranças exigem confirmação no portal oficial."),button("Recarregar","refresh","account-load","secondary compact"));
+   const p=d.plan,hasPrice=p&&Number.isInteger(p.price_cents);
+   return heading("Plano","Licença vinculada a esta conta.")+'<section class="account-plan-card"><div class="account-plan-top"><div><span class="eyebrow">TEU PLANO</span><h2>'+esc(p?.name||d.identity.plan||"Plano ativo")+'</h2></div><span class="account-license-status">'+ico("check")+'Licença ativa</span></div>'+(p?.description?'<p class="account-plan-desc">'+esc(p.description)+'</p>':"")+(hasPrice?'<div class="account-plan-price"><span>Valor informado</span><strong>'+esc(new Intl.NumberFormat("pt-BR",{style:"currency",currency:"BRL"}).format(p.price_cents/100))+'</strong></div>':"")+'<div class="account-plan-foot"><span>'+ico("shield")+'Licença confirmada pelo portal</span>'+button("Recarregar","refresh","account-load","secondary compact")+'</div></section>'+note("Alterações de plano e cobranças exigem confirmação no portal oficial.");
  }
- const avatar=typeof d.identity.avatar==="string"&&/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(d.identity.avatar)?'<img class="account-profile-avatar" src="'+esc(d.identity.avatar)+'" alt="Foto do perfil">':"";
- return heading("Perfil","A conta do PatyHub sincroniza com o portal.")+panel("Dados da conta","",avatar+field("Nome","name",d.name,"text",'id="accountProfileName" required maxlength="120"',null,true)+field("E-mail","email",d.identity.email,"email","readonly",null,true)+note("Nome pode ser atualizado aqui. Foto, e-mail e senha são gerenciados no portal oficial.")+(d.error?'<p class="form-error" role="alert">'+esc(d.error)+'</p>':"")+'<div class="buttonset">'+button(d.saving?"Salvando…":"Salvar","check","account-save","primary","",d.saving)+button("Recarregar","refresh","account-load","secondary","",d.saving)+'</div>');
+ const hasAvatar=typeof d.identity.avatar==="string"&&/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(d.identity.avatar);
+ const avatar='<div class="account-avatar-control"><button type="button" class="account-avatar-square" data-action="account-avatar-pick" aria-label="'+(hasAvatar?"Alterar foto":"Adicionar foto")+'" title="'+(hasAvatar?"Alterar foto":"Adicionar foto")+'"'+(d.saving?" disabled":"")+'>'+(hasAvatar?'<img class="account-profile-avatar" src="'+esc(d.identity.avatar)+'" alt="Foto do perfil">':ico("user")+'<span>Foto</span>')+'</button><input type="file" id="accountAvatarFile" accept="image/jpeg,image/png,image/webp" hidden aria-label="Selecionar foto">'+(hasAvatar?'<button type="button" data-action="account-avatar-remove" aria-label="Remover foto" title="Remover foto" class="account-avatar-trash"'+(d.saving?" disabled":"")+'>'+ico("trash")+'</button>':"")+'</div>';
+ return heading("Perfil","A conta do PatyHub sincroniza com o portal.")+panel("Dados da conta","",avatar+field("Nome","name",d.name,"text",'id="accountProfileName" required maxlength="120"',null,true)+field("E-mail","email",d.identity.email,"email","readonly",null,true)+note("Nome e foto sincronizam com o portal. E-mail e senha são gerenciados no portal oficial.")+(d.error?'<p class="form-error" role="alert">'+esc(d.error)+'</p>':"")+'<div class="buttonset">'+button(d.saving?"Salvando…":"Salvar","check","account-save","primary","",d.saving)+button("Recarregar","refresh","account-load","secondary","",d.saving)+'</div>');
+}
+async function encodeAccountAvatar(file){
+ if(!file||!["image/jpeg","image/png","image/webp"].includes(file.type)||file.size>10000000)throw Error("Escolha uma imagem JPEG, PNG ou WebP de até 10 MB.");
+ const url=URL.createObjectURL(file);
+ try{
+   const img=new Image();img.src=url;await img.decode();
+   if(!img.naturalWidth||!img.naturalHeight||img.naturalWidth*img.naturalHeight>40000000)throw Error("Imagem inválida ou muito grande.");
+   const canvas=document.createElement("canvas");canvas.width=canvas.height=256;
+   const ctx=canvas.getContext("2d");ctx.fillStyle="#102b36";ctx.fillRect(0,0,256,256);
+   const side=Math.min(img.naturalWidth,img.naturalHeight);
+   ctx.drawImage(img,(img.naturalWidth-side)/2,(img.naturalHeight-side)/2,side,side,0,0,256,256);
+   for(const quality of [.86,.7,.5,.35]){const encoded=canvas.toDataURL("image/jpeg",quality);if(encoded.length<=175000)return encoded;}
+   throw Error("Não foi possível reduzir a foto.");
+ }finally{URL.revokeObjectURL(url)}
+}
+async function changeAccountAvatar(file=null){
+ const d=accountPane;if(!d.loaded||d.saving)return;d.saving=true;d.error="";render(true);
+ try{
+   const payload=file?{action:"account_avatar_upload",avatar:await encodeAccountAvatar(file)}:{action:"account_avatar_remove"};
+   const result=await timedPost("/api/hosted-mobile/settings",payload,18000);
+   if(result.licensed!==true||result.account?.id!==d.identity.id)throw Error("A conta não foi confirmada.");
+   d.identity=result.account;d.plan=result.plan_details;
+   toast(file?"Foto atualizada.":"Foto removida.");
+   void window.PatyRemoteSettings?.refreshAccount?.();
+ }catch(e){d.error=e.message;}finally{d.saving=false;if(page==="account-profile"&&accountPane===d)render(true);}
 }
 async function saveAccountPane(){
  const d=accountPane;if(!d.loaded||d.saving)return;const name=d.name.trim();if(!name||name.length>120){toast("Informe um nome válido.",true);return;}
  d.saving=true;d.error="";render(true);
- try{const result=await timedPost("/api/hosted-mobile/settings",{action:"account_profile_save",name},15000);if(result.licensed!==true||result.account?.id!==d.identity.id)throw Error("A conta não foi confirmada.");d.identity=result.account;d.name=result.account.name;d.plan=result.plan_details;toast("Perfil salvo no portal.");}
+ try{const result=await timedPost("/api/hosted-mobile/settings",{action:"account_profile_save",name},15000);if(result.licensed!==true||result.account?.id!==d.identity.id)throw Error("A conta não foi confirmada.");d.identity=result.account;d.name=result.account.name;d.plan=result.plan_details;toast("Perfil salvo no portal.");void window.PatyRemoteSettings?.refreshAccount?.();}
  catch(e){d.error=e.message;}
  finally{d.saving=false;if(page==="account-profile")render(true);}
 }
-function drawerTarget(){return settingsTargetPage()?($("#centralConfigMount")||$("#content")):$("#content");}
+function centralArea(p=page){return navGroups.find(g=>["work","knowledge","security"].includes(g[0])&&g[3].some(([key])=>key===p));}
+const areaLabels={agents:"Agentes",goals:"Metas",watches:"Monitoramento",inbox:"Entrada",research:"Pesquisa",spaces:"Espaços",files:"Estúdio",storage:"Armazenamento",drafts:"Aprovações",audit:"Auditoria"};
+function areaTabs(area){return '<nav class="settings-tabs area-tabs" aria-label="Categorias de '+esc(area[1])+'">'+area[3].map(([key])=>'<button type="button" data-action="nav" data-page="'+key+'" aria-current="'+(key===page?"page":"false")+'">'+esc(areaLabels[key])+'</button>').join("")+'</nav>';}
+function drawerTarget(){return settingsTargetPage()||centralArea()?($("#centralConfigMount")||$("#content")):$("#content");}
 function prepareSettingsSurface(){
  const host=$("#content");
- if(!settingsTargetPage())return;
- const tab=selectedSettingsTab();
+ const area=centralArea();
+ if(!settingsTargetPage()&&!area)return;
+ const tab=area?area[0]+":"+page:"config:"+selectedSettingsTab();
  if(host.dataset.settingsSurface!==tab||!host.querySelector("#centralConfigMount")){
-   host.innerHTML=heading("Configurações","Personalize e controle a Central.")+settingsTabs()+'<div id="centralConfigMount" class="central-settings"></div>';
+   host.innerHTML=(area?heading(area[1],"")+areaTabs(area):heading("Configurações","Personalize e controle a Central.")+settingsTabs())+'<div id="centralConfigMount" class="central-settings"></div>';
    host.dataset.settingsSurface=tab;
  }
 }
@@ -389,7 +421,7 @@ function render(force=false){
   shell.classList.toggle("chat-view",page==="chat");
   shell.classList.toggle("central-page",page!=="chat");
   if(drawer){drawer.hidden=true;shell.classList.remove("drawer-open");background.inert=Boolean(window.PatyOverlay?.isOpen());const backdrop=$("#drawerBackdrop");if(backdrop)backdrop.hidden=true;}
-  if(settingsTargetPage())prepareSettingsSurface();else delete background.dataset.settingsSurface;
+  if(settingsTargetPage()||centralArea())prepareSettingsSurface();else delete background.dataset.settingsSurface;
   renderNav();
   const workspace=window.PatyHubWorkspace;
   const autonomy=window.patyAutonomy;
@@ -864,8 +896,7 @@ function windowsStartupPanel(){
   const prefs=startupPreference;
   if(startupLoading||!prefs)return '<section class="drawer-section"><h2>WINDOWS</h2><p class="small muted" role="status">Verificando inicialização automática…</p></section>';
   const enabled=prefs.start_at_login===true,available=prefs.startup_available===true;
-  const label=enabled?"Desativar início automático":"Iniciar PatyHub com o Windows";
-  return '<section class="drawer-section"><h2>WINDOWS</h2><p class="small muted">Inicia a Central em segundo plano ao entrar no Windows. Este computador precisa permanecer ligado e o usuário conectado. Nenhuma autorização ou login será ignorado.</p><button type="button" class="drawer-choice '+(enabled?'active':'')+'" data-action="windows-startup-toggle" aria-pressed="'+String(enabled)+'"'+(!available?' disabled':'')+'><strong>'+esc(label)+'</strong><small>'+esc(prefs.startup_message||"Preferência de inicialização indisponível.")+'</small></button></section>';
+  return '<section class="drawer-section"><h2>WINDOWS</h2><div class="config-status"><strong>'+esc(!available?"Inicialização indisponível":enabled?"Inicialização automática ativa":"Inicialização automática inativa")+'</strong><p class="small muted">'+esc(prefs.startup_message||"Inicia a Central ao entrar no Windows.")+'</p></div></section>';
 }
 
 const localVoiceOptions=[["pf_dora","Dora · feminina"],["pm_alex","Alex · masculina"],["pm_santa","Santa · masculina"]];
@@ -1346,18 +1377,7 @@ async function handle(btn){
        await saveAppearance("voiceMode",btn.dataset.mode);
      }break;
    case "voice-preview":if(window.PatyLocalVoice?.busy?.()||realtimeSession){toast("Encerre a conversa antes de ouvir outra voz.",true);break;}if(appearance.voiceMode==="realtime"){await realtimeToggle(true);break;}if(window.PatyLocalVoice?.preview)await window.PatyLocalVoice.preview();else navigate("resources");break;
-   case "windows-startup-toggle":{
-     if(startupLoading||startupPreference?.startup_available!==true)break;
-     const enable=startupPreference.start_at_login!==true;
-     const apply=async()=>{
-       startupLoading=true;++startupEpoch;
-       try{startupPreference=await api("/api/autonomy/workstation","POST",{approve:true,start_at_login:enable});toast(startupPreference.startup_message||"Preferência salva.");}
-       finally{startupLoading=false;if(page==="control")render(true);}
-     };
-     if(enable)confirm("Iniciar PatyHub com o Windows?","A Central ficará disponível em segundo plano após entrar no Windows. O computador precisa estar ligado e a tua conta licenciada continua obrigatória. Tu pode desativar pela Configuração a qualquer momento.",apply,"Ativar",false);
-     else await apply();
-     break;
-   }
+
    case "bootstrap-toggle":bootstrapInfo=await api("/api/ollama/bootstrap","POST",{enabled:bootstrapInfo.enabled===false});render(true);break;
    case "brain-mode":if(["auto","local","online"].includes(btn.dataset.mode)){await saveAppearance("brainMode",btn.dataset.mode)}break;
    case "companion-realtime":if(page!=="chat")navigate("chat");window.PatyLocalVoice?.stop?.();await realtimeToggle();break;
@@ -1388,6 +1408,8 @@ async function handle(btn){
    case "settings-tab":{const tab=configTabs.find(([key])=>key===id);if(tab){if(tab[2]==="control")settingsTab=id;navigate(tab[2]);}break;}
    case "account-load":await loadAccountPane();break;
    case "account-save":await saveAccountPane();break;
+   case "account-avatar-pick":$("#accountAvatarFile")?.click();break;
+   case "account-avatar-remove":confirm("Remover foto?","A foto do perfil será removida também do portal.",()=>changeAccountAvatar(),"Remover");break;
    case "instructions-load":await loadInstructions(true);break;
    case "instructions-save":await saveInstructions();break;
    case "chat-profile":await profileModal();break;
@@ -1451,6 +1473,7 @@ document.addEventListener("input",e=>{if(e.target.id==="instructionsInput")instr
 document.addEventListener("keydown",e=>{if(e.key==="Escape"&&page!=="chat"&&!modal.open){e.preventDefault();navigate("chat");return;}if(e.target.id==="chatInput"&&e.key==="Enter"&&!e.shiftKey&&!e.isComposing){e.preventDefault();sendComposer().catch(err=>toast(err.message,true));}});
 document.addEventListener("change",e=>{
  const id=e.target.id;
+ if(id==="accountAvatarFile"){const file=e.target.files?.[0];if(file)void changeAccountAvatar(file);return;}
  if(["patyVoiceChoice","patyVoiceStyle","patyVoiceMaturity","patyVoiceRate"].includes(id)){
    if(activeAppearanceVoice()){toast("Encerre a conversa antes de alterar a voz.",true);render(true);return;}
    const key=id==="patyVoiceChoice"?(appearance.voiceMode==="local"?"localVoice":"realtimeVoice"):id==="patyVoiceStyle"?"voiceStyle":id==="patyVoiceMaturity"?"voiceMaturity":"rate";

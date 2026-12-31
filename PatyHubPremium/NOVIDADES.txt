@@ -1,3 +1,12 @@
+PATYHUB 4.0.26
+
+- Barra de título da janela ocupa toda a largura; marca PatyHub à esquerda, atalhos do Windows à direita. Sidebar identifica o computador pelo apelido.
+- Trabalho, Conhecimento e Controle passam a abrir áreas centrais com abas próprias. Menu e rolagem permanecem fixos.
+- Perfil permite importar, recortar e remover foto pelo aplicativo; a conta autenticada sincroniza a imagem privada com o portal. Plano tem hierarquia e contraste no tema escuro.
+- Portal e Windows exibem estado compacto; ajustes rotineiros saem da frente, mantendo revogação de acesso em Segurança e o controle do próprio sistema operacional. Vinculação informada e permissões anteriores preservadas.
+- Portal atualizado com navegação, identidade visual e dados reais sincronizados. Funcionalidades exclusivas do Windows continuam identificadas.
+- Testes locais de interface, protocolos e fotografia passaram; a instalação real no Windows e upload no servidor serão confirmados separadamente.
+
 PATYHUB 4.0.25
 
 - Janela: faixa superior alinhada ao topo e ícone de maximizar/restaurar acompanha o estado real do Windows; orb flutuante transparente apenas com a animação.
