@@ -13,6 +13,7 @@ function brand_name():string{return 'PatyHub';}
 function brand_logo_url():string{return '/paty-logo.svg';}
 function brand_label():string{return 'Paty<span>Hub</span>';}
 function avatar_markup(array $u,string $c=''):string{return '<span class="user-avatar '.e($c).'" aria-hidden="true">'.portal_icon('profile').'</span>';}
+function history_id(mixed $id):bool{return is_string($id)&&preg_match('/^[a-f0-9]{32}$/D',$id)===1;}
 function csrf():string{return '<input type="hidden" name="csrf" value="qa-token">';}
 function entitlement(array $u):bool{return $u['role']==='client'&&($GLOBALS['case']??'')!=='plan-inactive';}
 function avatar_exists(int $id):bool{return false;}
@@ -73,16 +74,20 @@ if(in_array($view,['devices','downloads'],true)){
  if(str_contains($html,'device_submit')||!str_contains($html,'Computador offline'))throw new RuntimeException('Offline deve impedir composição de tarefa.');
 }else{
  if(!str_contains($html,'name="device" value="'.$expected.'"')||!str_contains($html,'name="csrf" value="qa-token"')||!str_contains($html,'device_submit'))throw new RuntimeException('Destino/CSRF não definidos na tarefa.');
- if($case==='update'&&(!str_contains($html,'value="device_update"')||!str_contains($html,'Confirmar atualização')))throw new RuntimeException('Atualização autorizada sem confirmação');if($case==='update-running'&&(!str_contains($html,'Instalando pacote oficial')||str_contains($html,'value="device_update"')))throw new RuntimeException('Status da atualização incorreto');if($case==='update-old'&&str_contains($html,'value="device_update"'))throw new RuntimeException('Cliente antigo autorizou atualização');
+
+ if($case==='history'&&str_contains($html,'QA objetivo permitido'))throw new RuntimeException('Tarefa de outra conversa não deve misturar com histórico sincronizado.');
  if($case==='history'&&(!str_contains($html,'name="chat_id" value="'.str_repeat('c',32).'"')||!str_contains($html,'Resposta local &lt;script&gt;')||!str_contains($html,'2 de 2 mensagens sincronizadas')))throw new RuntimeException('Histórico real ou destino ausente');
- if($case==='chat'&&(!str_contains($html,'<option value="chat">')||!str_contains($html,'Resposta de teste')))throw new RuntimeException('Conversa real ausente');
- if($case==='mission'&&(!str_contains($html,'name="kind" value="mission"')||str_contains($html,'<option value="computer">')))throw new RuntimeException('Modo Missões deve ser restrito.');
- if($case==='computer'&&(str_contains($html,'<option value="mission">')||!str_contains($html,'<option value="computer">')))throw new RuntimeException('Modo não autorizado apareceu.');
+ if($case==='chat'&&(!str_contains($html,'<option value="chat"')||!str_contains($html,'Resposta de teste')))throw new RuntimeException('Conversa real ausente');
+ if($case==='mission'&&(!str_contains($html,'name="kind" value="mission"')||str_contains($html,'<option value="computer"')))throw new RuntimeException('Modo Missões deve ser restrito.');
+ if($case==='computer'&&(str_contains($html,'<option value="mission"')||!str_contains($html,'<option value="computer"')))throw new RuntimeException('Modo não autorizado apareceu.');
 }
 if(($argv[2]??'')==='render'){echo $html;exit;}
 $internal=$clientShell=true;$selectedDevice=$deviceContext['selected'];$error=$flash='';
 ob_start();require dirname(__DIR__).'/storage/client-neural.php';$shell=ob_get_clean();
-if(substr_count($shell,'class="neural-board"')!==1||!str_contains($shell,'class="neural-orb-wrap"')||str_contains($shell,'portal-sidebar')||str_contains($shell,'view=admin_clients')||!str_contains($shell,'id="active-computer"'))throw new RuntimeException('Console neural único incorreto.');
+if(substr_count($shell,'class="neural-board"')!==1||!str_contains($shell,'class="neural-orb-wrap"')||str_contains($shell,'portal-sidebar')||str_contains($shell,'view=admin_clients')||!str_contains($shell,'class="neural-device-picker"')||!str_contains($shell,'id="neural-sidebar"')||!str_contains($shell,'data-live-panel="history"'))throw new RuntimeException('Console neural único incorreto.');
+if($case==='update'&&(!str_contains($shell,'value="device_update"')||!str_contains($shell,'name="confirm_update" value="1"')||!str_contains($shell,'class="update-trigger"')))throw new RuntimeException('Atualização autorizada sem POST explícito no atalho');
+if($case==='update-running'&&(!str_contains($shell,'Instalando pacote oficial')||str_contains($shell,'value="device_update"')))throw new RuntimeException('Status da atualização incorreto');
+if($case==='update-old'&&str_contains($shell,'value="device_update"'))throw new RuntimeException('Cliente antigo autorizou atualização');
 if($expected===0&&str_contains($shell,'name="action" value="device_submit"'))throw new RuntimeException('Console sem destino não pode enviar.');
 $drawerExpected=in_array($view,['devices','downloads','billing','profile','support'],true)||isset($_GET['panel']);
 if(str_contains($shell,'class="neural-drawer" role="dialog"')!==$drawerExpected)throw new RuntimeException('Estado do painel lateral incorreto.');

@@ -1,7 +1,7 @@
 "use strict";
 /* One truthful, animated update screen from check through verified install. */
 (function(){
-  let running=false,session=0,display=null,autoCheckDone=false;
+  let running=false,session=0,display=null,autoCheckDone=false,remoteId="",remoteReceipt=null,observing=false;
   const path="/api/github-update";
   const modal=document.getElementById("modal");
   function buttonBusy(on){const b=document.getElementById("refreshButton");if(b){b.disabled=on;b.classList.toggle("update-checking",on);b.setAttribute("aria-busy",String(on));}}
@@ -15,10 +15,11 @@
     display.dataset.phase=phase;
     const orb=display.querySelector("[data-paty-orb]");if(orb)orb.dataset.visualState=phase==="done"?"idle":phase==="error"?"idle":"thinking";
     const close=document.getElementById("githubUpdateDismiss");close.hidden=phase==="working"||phase==="restarting";
+    for(const id of ["closeModal","cancelModal"]){const control=document.getElementById(id);if(control)control.disabled=phase==="restarting"||(phase==="working"&&modal.dataset.updateInstalling==="1");}
     modal.dataset.updateInstalling=phase==="restarting"?"1":(modal.dataset.updateInstalling||"0");
   }
   function finish(title,detail,ok=false){
-    draw(title,detail,ok?100:null,ok?"done":"error");modal.dataset.updateInstalling="0";
+    modal.dataset.updateInstalling="0";draw(title,detail,ok?100:null,ok?"done":"error");
     running=false;buttonBusy(false);
     const current=session;if(ok)setTimeout(()=>{if(current===session&&display?.isConnected&&modal.open)modalClose();},1800);
   }
@@ -28,15 +29,15 @@
     display=document.getElementById("githubUpdateStage");
     const orb=display.querySelector("[data-paty-orb]");if(orb){orb.dataset.patyLookOverride="orb";orb.dataset.visualState="thinking";}
     document.getElementById("githubUpdateDismiss").addEventListener("click",modalClose);
-    modalCleanup=()=>{session++;display=null;running=false;buttonBusy(false);modal.classList.remove("update-screen");delete modal.dataset.updateInstalling;};
+    modalCleanup=()=>{session++;display=null;running=false;remoteId="";remoteReceipt=null;buttonBusy(false);modal.classList.remove("update-screen");delete modal.dataset.updateInstalling;for(const id of ["closeModal","cancelModal"]){const control=document.getElementById(id);if(control)control.disabled=false;}};
   }
   async function poll(run,result){
     if(!active(run))return;
     try{
       const v=await api(path+"/state");if(!active(run))return;
       const st=v.status||{};
-      if(st.phase==="success"){finish("Sistema atualizado","Versão "+(st.version||result.target),true);return;}
-      if(st.phase==="failed"){finish("Atualização não concluída",st.message||"A versão anterior foi mantida.");return;}
+      if(st.phase==="success"&&(!result.target||st.version===result.target)&&(!result.commit||st.commit===result.commit)){finish("Sistema atualizado","Versão "+(st.version||result.target),true);return;}
+      if(st.phase==="failed"&&(!result.target||st.version===result.target)&&(!result.commit||st.commit===result.commit)){finish("Atualização não concluída",st.message||"A versão anterior foi mantida.");return;}
       const pct=Number.isFinite(st.progress)&&st.progress>0?st.progress:null;
       draw(st.phase==="handoff"?"Atualizando…":st.phase==="download"?"Preparando atualização…":"Instalando…",st.message||("Versão "+result.target),pct,st.phase==="handoff"?"restarting":"working");
       modal.dataset.updateInstalling="1";
@@ -65,7 +66,7 @@
       else{
         result=await api(path+"/check","POST",{});if(!active(run))return;
         if(!result.available){
-          if(/ainda não há/i.test(result.message||""))finish("Nenhuma versão publicada","Não foi possível confirmar a versão mais recente.");
+          if(result.release_available===false||/ainda não há/i.test(result.message||""))finish("Nenhuma versão publicada","Não foi possível confirmar a versão mais recente.");
           else finish("Sistema atualizado","Versão "+(result.version||state.version),true);
           return;
         }
@@ -78,11 +79,68 @@
     }catch(e){if(active(run))finish("Atualização não concluída",e.message||"Confira a conexão e tente novamente.");}
   }
   window.openGitHubUpdate=openUpdate;
+
+  // The Windows UI observes owner-authorized portal requests. The observer
+  // does not POST, check GitHub, or grant permission; only the relay performs
+  // the scoped update and provides a durable receipt.
+  const liveRemoteStates=new Set(["queued","checking","starting","installing","restarting"]);
+  const terminalRemoteStates=new Set(["up_to_date","completed","failed","interrupted","cancelled"]);
+  const seenRemote=new Set();
+  const remoteSeenKey=id=>"patyhub-remote-update-receipt-"+id;
+  const wasSeen=id=>{if(seenRemote.has(id))return true;try{return sessionStorage.getItem(remoteSeenKey(id))==="1";}catch(_){return false;}};
+  function rememberRemote(id){seenRemote.add(id);try{sessionStorage.setItem(remoteSeenKey(id),"1");}catch(_){}}
+  async function recoverRemoteRestart(){
+    try{
+      const response=await fetch("/",{cache:"no-store"});
+      if(!response.ok)return;
+      const doc=new DOMParser().parseFromString(await response.text(),"text/html");
+      if(doc.querySelector('meta[name="paty-login-page"],meta[name="paty-access-page"]')){location.reload();return;}
+      const token=doc.querySelector('meta[name="paty-token"]')?.content;
+      if(token&&token!==document.querySelector('meta[name="paty-token"]')?.content)location.reload();
+    }catch(_){}
+  }
+  async function remoteObserve(){
+    if(observing||(running&&!remoteId))return;
+    observing=true;
+    try{
+      const receipt=(await api(path+"/remote-state")).update||{},id=receipt.request_id,status=receipt.status;
+      if(!id||(!liveRemoteStates.has(status)&&!terminalRemoteStates.has(status))||wasSeen(id))return;
+      if(running&&remoteId!==id)return;
+      if(!running){
+        // Do not replace a different settings/consent dialog. The request is
+        // durable and the live/terminal receipt will be displayed when free.
+        if(modal.open)return;
+        showScreen();running=true;remoteId=id;buttonBusy(true);++session;
+      }
+      remoteReceipt=receipt;
+      if(terminalRemoteStates.has(status)){
+        rememberRemote(id);
+        if(status==="up_to_date"||status==="completed"){
+          if(receipt.target&&receipt.commit){try{sessionStorage.setItem("patyhub-update-receipt-"+receipt.target+"-"+receipt.commit,"1");}catch(_){}}
+          finish(status==="up_to_date"?"Sistema atualizado":"Atualização concluída",receipt.result||"Atualização confirmada.",true);
+        } else finish(status==="cancelled"?"Atualização cancelada":"Atualização não concluída",receipt.error||"Confira a Central e solicite novamente.");
+        return;
+      }
+      const match=String(receipt.progress||"").match(/\(([0-9]{1,3})%\)\s*$/);
+      modal.dataset.updateInstalling=["installing","restarting"].includes(status)?"1":"0";
+      const title={queued:"Atualização solicitada pelo portal",checking:"Verificando versão…",starting:"Preparando atualização…",installing:"Instalando…",restarting:"Reabrindo a Paty…"}[status];
+      draw(title,receipt.progress||"Pedido recebido do portal.",match?Number(match[1]):null,status==="restarting"?"restarting":"working");
+    }catch(_){
+      if(running&&remoteId&&["installing","restarting"].includes(remoteReceipt?.status)){
+        draw("Reabrindo a Paty…","Aguardando a Central voltar e confirmar o resultado.",null,"restarting");
+        await recoverRemoteRestart();
+      }
+    }finally{observing=false;}
+  }
+  window.setInterval(remoteObserve,1200);
+  window.addEventListener("focus",remoteObserve);
   // Bridge the short native process restart: the verified updater persists a
   // recent success receipt; show the same animation when the app reopens.
   window.addEventListener("DOMContentLoaded",async()=>{
     if(autoCheckDone||running)return;autoCheckDone=true;
     try{
+      await remoteObserve();
+      if(running||modal.open)return;
       const state=await api(path+"/state"),st=state.status||{};
       if(running||modal.open||!state.recent_completion||st.phase!=="success"||st.version!==state.version)return;
       const key="patyhub-update-receipt-"+st.version+"-"+(st.commit||"");

@@ -64,4 +64,79 @@ class RemoteUpdateTests(unittest.TestCase):
   rec=self.authorize();self.h._process(rec,self.command());self.u.busy_extra.return_value=True
   self.h.remote_updates.advance(rec);self.u.check.assert_not_called()
   self.assertEqual(self.h._record()["remote_updates"][self.rid]["status"],"queued")
+ def test_local_receipt_is_scoped_and_tracks_active_and_terminal_state(self):
+  self.assertEqual(self.h.remote_updates.local_state(),{})
+  rec=self.authorize();self.assertTrue(self.h._process(rec,self.command())["accepted"])
+  state=self.h.remote_updates.local_state()
+  self.assertEqual(state["status"],"queued")
+  self.assertEqual(state["request_id"],self.rid)
+  self.assertNotIn("challenge",state)
+  self.h.remote_updates.advance(rec)
+  worker=self.h.remote_updates.worker
+  if worker:worker.join(2)
+  self.h._snapshot(self.h._record())
+  state=self.h.remote_updates.local_state()
+  self.assertEqual(state["status"],"installing")
+  self.assertIn("40%",state["progress"])
+  self.u.state.return_value={"version":"4.0.18","active":False,"status":{"phase":"success","version":"4.0.18","commit":"a"*40}}
+  self.h._snapshot(self.h._record())
+  self.assertEqual(self.h.remote_updates.local_state()["status"],"completed")
+  rec=self.h._record();rec["remote_updates"][self.rid]["updated"]=time.time()-121;self.h._write(rec)
+  self.assertEqual(self.h.remote_updates.local_state(),{})
+  rec["remote_updates"][self.rid]["updated"]=time.time();rec["generation"]="c"*32;self.h._write(rec)
+  self.assertEqual(self.h.remote_updates.local_state(),{})
+ def test_remote_no_op_and_missing_manifest_differ(self):
+  for rid,answer,status in [(self.rid,{"available":False,"version":"4.0.21","message":"Nenhuma versão publicada mais recente."},"up_to_date"),("c"*32,{"available":False,"release_available":False,"version":"4.0.21","message":"Ainda não há uma versão publicada no canal de atualizações."},"failed")]:
+   rec=self.authorize();self.u.check.return_value=answer
+   self.assertTrue(self.h._process(rec,self.command(id=rid))["accepted"])
+   self.h.remote_updates.advance(rec)
+   worker=self.h.remote_updates.worker
+   if worker:worker.join(2)
+   self.assertEqual(self.h.remote_updates.local_state()["status"],status)
+   self.u.install.assert_not_called()
+ def test_update_error_surfaces_in_native_receipt(self):
+  from patyhub.github_update import UpdateError
+  rec=self.authorize()
+  self.u.check.side_effect=UpdateError("Falha de conexão com GitHub.")
+  self.h._process(rec,self.command());self.h.remote_updates.advance(rec)
+  worker=self.h.remote_updates.worker
+  if worker:worker.join(2)
+  state=self.h.remote_updates.local_state()
+  self.assertEqual(state["status"],"failed");self.assertEqual(state["error"],"Falha de conexão com GitHub.")
+  self.u.install.assert_not_called()
+ def test_native_receipt_not_exposed_without_fresh_account(self):
+  rec=self.authorize();self.h._process(rec,self.command())
+  self.h.connected=False
+  self.assertEqual(self.h.remote_updates.local_state(),{})
+  self.h.connected=True
+  self.h.configure({"action":"remote_update","enabled":False})
+  self.assertEqual(self.h.remote_updates.local_state()["status"],"cancelled")
+ def test_authenticated_poll_ack_and_no_op_receipt_end_to_end(self):
+  calls=[];rec=self.h._record();rec["sealed"]="A"*43;self.h._write(rec)
+  self.e.account_access_required=True
+  identity={"id":17,"name":"Cliente","email":"cliente@example.test"}
+  def fake_portal(url,data):
+   calls.append(data)
+   if data["action"]=="poll":
+    return {"ok":True,"licensed":True,"account":identity,
+            "policy_ack":{"chat":False,"history":False,"update":data["snapshot"]["policy"]["update"],"settings":False},
+            "command":self.command() if len([c for c in calls if c["action"]=="poll"])==1 else None}
+   if data["action"]=="ack":
+    self.u.check.assert_not_called() # no install or check before accepted acknowledgement
+    return {"ok":True}
+   raise AssertionError(data["action"])
+  self.h.request=fake_portal
+  self.authorize()
+  self.u.check.return_value={"available":False,"version":"4.0.21","message":"Nenhuma versão publicada mais recente."}
+  self.h.tick()
+  worker=self.h.remote_updates.worker
+  if worker:worker.join(2)
+  self.assertEqual([c["action"] for c in calls],["poll","ack"])
+  self.assertTrue(calls[0]["snapshot"]["policy"]["update"])
+  self.assertTrue(calls[1]["ack"]["accepted"])
+  self.assertEqual(self.h.remote_updates.local_state()["status"],"up_to_date")
+  self.h.tick()
+  self.assertEqual(calls[-1]["snapshot"]["jobs"][0]["status"],"up_to_date")
+  self.assertTrue(self.h.settings()["portal_permissions"]["update"])
+  self.u.install.assert_not_called()
 if __name__=="__main__":unittest.main()

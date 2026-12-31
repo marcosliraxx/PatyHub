@@ -495,7 +495,7 @@ class GitHubUpdater:
             commit = client.commit()
             raw = client.content(MANIFEST, commit, missing=True)
             if raw is None:
-                return {"available": False, "version": read_version(self.root), "message": "Ainda não há uma versão publicada no canal de atualizações."}
+                return {"available": False, "release_available": False, "version": read_version(self.root), "message": "Ainda não há uma versão publicada no canal de atualizações."}
             release = parse_manifest(raw)
             version = release["version"]
             current = read_version(self.root)

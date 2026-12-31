@@ -19,6 +19,7 @@ function acc_lock_user(int $id): array {
 // in the browser. Bad/missing/oversize images simply use an initials fallback.
 function acc_identity(array $u,array $p=[]): array {
     $out=['name'=>(string)$u['name'],'email'=>(string)$u['email']];if(($p['identity_v']??null)===2)$out['id']=(int)$u['id'];
+    if(($p['plan_v']??null)===1&&!empty($u['plan_id']))try{$plan=q('SELECT name FROM ph_plans WHERE id=? AND active=1',[$u['plan_id']])->fetch();if($plan)$out['plan']=acc_str($plan['name']??'',120);}catch(Throwable){}
     if(($p['avatar_v']??null)===1&&function_exists('avatar_exists'))try{
         if(avatar_exists((int)$u['id'])){
             $path=avatar_path((int)$u['id']);$raw=@file_get_contents($path,false,null,0,131073);
@@ -90,7 +91,8 @@ function acc_web_action(string $a,array $u): never {
             if($active&&!acc_update_terminal($active))throw new DomainException('Já existe uma atualização em andamento neste computador.');
             q('INSERT INTO ph_device_jobs (id,device_id,generation,kind,objective,created) VALUES (?,?,?,?,?,?)',[$rid,$id,$d['generation'],'update','update',time()]);
         });
-        notice($a==='device_update'?'Atualização solicitada ao computador. Acompanhe o estado real.':'Atualização cancelada antes do envio.');go('operation',$id);
+        $returnChat=$_POST['return_chat']??'';$returnChat=is_string($returnChat)&&($returnChat==='new'||history_id($returnChat))?$returnChat:'';
+        notice($a==='device_update'?'Atualização solicitada ao computador. Acompanhe o estado real.':'Atualização cancelada antes do envio.');go('operation',$id,$returnChat);
     }
     if($a==='device_cancel'){
         $rid=txt('job',32);if(!acc_id($rid))throw new DomainException('Tarefa inválida.');
@@ -113,7 +115,7 @@ function acc_web_action(string $a,array $u): never {
             if($kind==='chat'&&!empty($d['allow_history']))q('INSERT INTO ph_device_jobs (id,device_id,generation,kind,objective,created,chat_id) VALUES (?,?,?,?,?,?,?)',[$rid,$id,$d['generation'],$kind,$obj,time(),$chat]);
             else q('INSERT INTO ph_device_jobs (id,device_id,generation,kind,objective,created) VALUES (?,?,?,?,?,?)',[$rid,$id,$d['generation'],$kind,$obj,time()]);
         });
-        notice('Tarefa enviada à Central. Acompanhe o retorno aqui.');if($kind==='chat'&&($chat!==''||($_POST['sync_chat']??'')==='1')){go('operation',$id,$chat,$chat===''?$rid:'');}go('operation',$id);
+        notice('Tarefa enviada à Central. Acompanhe o retorno aqui.');if($kind==='chat'&&($chat!==''||($_POST['sync_chat']??'')==='1')){go('operation',$id,$chat,$chat===''?$rid:'');}if($kind!=='chat'&&PHP_SAPI!=='cli'){header('Location: /?view=operation&device='.$id.'&mode=mission',true,303);exit;}go('operation',$id);
     }
     throw new DomainException('Operação inválida.');
 }

@@ -55,7 +55,7 @@ const select=s=>document.querySelector(s);
  const groups=()=>[...document.querySelectorAll('.nav-section-toggle[aria-expanded="true"]')].map(el=>el.dataset.id);
  assert.deepEqual(groups(),["central"]);
  const quick=select("#quickMission");
- assert.equal(quick.textContent,"");assert.equal(quick.getAttribute("aria-label"),"Nova missão");assert.equal(quick.dataset.action,"mission-new");
+ assert.equal(quick.textContent,"");assert.equal(quick.getAttribute("aria-label"),"Nova tarefa");assert.equal(quick.dataset.action,"mission-new");
  vm.runInContext('page="chat";renderNav()',context);
  assert.equal(quick.textContent,"");assert.equal(quick.getAttribute("aria-label"),"Nova conversa");assert.equal(quick.dataset.action,"chat-new");
  vm.runInContext('page="overview";renderNav()',context);

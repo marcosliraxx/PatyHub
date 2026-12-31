@@ -65,6 +65,14 @@
     const identity=state?.mode==="account"?state.account:null, verified=!!(state?.account_verified===true&&identity&&typeof identity.name==="string"&&typeof identity.email==="string");
     const displayName=verified&&identity.name.trim()?identity.name.trim():"Minha conta";
     name.textContent=displayName;
+    const sidebarName=document.getElementById("sidebarAccountName"),sidebarPlan=document.getElementById("sidebarAccountPlan"),grant=document.getElementById("remoteGrant");
+    if(sidebarName)sidebarName.textContent=displayName;
+    if(sidebarPlan)sidebarPlan.textContent=verified?(typeof identity.plan==="string"&&identity.plan.trim()?identity.plan:"Conta licenciada"):"Conta não confirmada";
+    if(grant){
+      const flags=state?.portal_permissions||{},authorized=verified&&state?.connected===true&&flags.confirmed===true&&[flags.chat,flags.history,flags.update,flags.settings].some(v=>v===true);
+      const label=authorized?"Acesso remoto autorizado":"Acesso remoto não confirmado";
+      grant.setAttribute("aria-label",label);grant.title=label;grant.classList.toggle("enabled",authorized);grant.innerHTML=ico("shield");
+    }
     status.textContent=verified?identity.email:state?.mode==="legacy"&&state.enabled?"Servidor legado":state?.enabled?"Conta não confirmada nesta sessão":"Conecte este computador";
     const label="Menu do usuário"+(verified?" · "+displayName:"");
     chip.title=label;chip.setAttribute("aria-label",label);
@@ -260,7 +268,7 @@
       '<div class="fieldgrid single"><p>O painel usa Tailscale Serve privado com HTTPS. Instale o Tailscale no computador e no celular e entre nos dois com a mesma conta. Depois, configure e pareie uma vez.</p>'+
       '<div class="buttonset"><a class="secondary" href="https://tailscale.com/download" target="_blank" rel="noreferrer noopener">Baixar Tailscale</a><a class="secondary" href="https://login.tailscale.com/admin/dns" target="_blank" rel="noreferrer noopener">Ativar HTTPS (DNS)</a></div>'+
       '<div id="patyRemoteBody" role="status">Conferindo conexão privada...</div>'+
-      '<p class="small muted">Não abra portas do roteador, não use Funnel e não compartilhe o código. O computador e o PatyHub precisam estar em execução; imagens da área de trabalho não são transmitidas; você pode optar por ver prévias somente de páginas públicas do navegador isolado. O controle de missões respeita a autonomia configurada no próprio computador.</p>'+
+      '<p class="small muted">Não abra portas do roteador, não use Funnel e não compartilhe o código. O computador e o PatyHub precisam estar em execução; imagens da área de trabalho não são transmitidas; você pode optar por ver prévias somente de páginas públicas do navegador isolado. O controle de tarefas respeita a autonomia configurada no próprio computador.</p>'+
       '<button class="secondary" type="button" id="patyBackAccount">Voltar aos computadores</button></div>');
     root.querySelector("#patyBackAccount").onclick=()=>renderHosted(root);
     const target=document.getElementById("patyRemoteBody");let busy=false;
@@ -307,7 +315,7 @@
       if(state.ready){
         add("Gerar novo código","pair","primary");
         if(state.browser_preview_enabled)add("Desativar prévia do navegador","preview_off","secondary");
-        else add("Autorizar prévia do navegador","preview_on","secondary","Compartilhar com o celular pareado imagens temporárias só de páginas públicas abertas pelo navegador isolado durante tarefas do operador? Campos, mídias e páginas potencialmente sensíveis são omitidos; não é transmissão da tela do Windows.");
+        else add("Autorizar prévia do navegador","preview_on","secondary","Compartilhar com o celular pareado imagens temporárias só de páginas públicas abertas pelo navegador isolado durante tarefas do operador? Campos, mídias e páginas potencialmente sensíveis são omitidos; não é transtarefa da tela do Windows.");
       }
       if(state.paired_devices)add("Revogar aparelhos","revoke","dangerbutton","Revogar todos os aparelhos pareados?");
       if(state.enabled)add("Desativar acesso","disable","dangerbutton","Desativar o acesso do celular e revogar todas as sessões?");

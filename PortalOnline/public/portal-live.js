@@ -2,7 +2,7 @@
 (() => {
   const shell = document.querySelector(".client-shell");
   if (!shell || !document.querySelector("[data-live-panel]")) return;
-  let busy = false, stale = false;
+  let busy = false, stale = false, lastRefresh = 0;
   const label = document.querySelector("[data-live-status]");
   // Keep text and mode choices while polling. A refreshed permission state can
   // disable the send button without erasing the user's unfinished objective.
@@ -44,7 +44,7 @@
   pinConversation();
   async function refresh() {
     if (busy || stale || document.hidden) return;
-    busy = true;
+    busy = true;lastRefresh=Date.now();
     try {
       // Exact current URL preserves device, mission filter and drawer. Never
       // let a periodic fetch substitute a different remote target or session.
@@ -54,9 +54,9 @@
       const nextShell = next.querySelector(".client-shell");
       if (!nextShell) throw new Error("sessão");
       if (nextShell.dataset.activeDevice !== shell.dataset.activeDevice) {
-        updatePanel(next,"connection"); updatePanel(next,"device-selector"); updatePanel(next,"device-version");
+        updatePanel(next,"connection"); updatePanel(next,"device-selector"); updatePanel(next,"device-version");updatePanel(next,"remote-grant");updatePanel(next,"update");
         if (nextShell.dataset.activeDevice === "0") {
-          updatePanel(next,"presence"); updatePanel(next,"connections"); updatePanel(next,"history");
+          updatePanel(next,"presence"); updatePanel(next,"connections"); updatePanel(next,"history");updatePanel(next,"chat-index");
         }
         // Management may continue without a selected PC after another tab
         // revokes it. No automatic selection of a different computer.
@@ -79,10 +79,20 @@
         const replacement = nextPanel(next,panel.dataset.livePanel);
         // Permission revocation and deleted chats must erase rendered history,
         // even when a user is scrolling or using the chat selector.
-        if(panel.dataset.livePanel === "history" && panel.dataset.historyEnabled === "1" && (replacement.dataset.historyEnabled !== "1" || (panel.dataset.activeChat && panel.dataset.activeChat !== replacement.dataset.activeChat))) { replacePanel(panel,replacement); continue; }
-        if(panel.dataset.livePanel==='connections'){
-          const oldUpdate=panel.querySelector('.device-update'),newUpdate=replacement.querySelector('.device-update');
-          if(oldUpdate?.dataset.updateBusy!==newUpdate?.dataset.updateBusy||oldUpdate?.dataset.updateAllowed!==newUpdate?.dataset.updateAllowed){replacePanel(panel,replacement);continue;}
+        if(["history","chat-index"].includes(panel.dataset.livePanel) && panel.dataset.historyEnabled === "1" && (replacement.dataset.historyEnabled !== "1" || (panel.dataset.activeChat && panel.dataset.activeChat !== replacement.dataset.activeChat))) { replacePanel(panel,replacement); continue; }
+        if(["connections","update"].includes(panel.dataset.livePanel)){
+          const oldUpdate=panel.matches('.device-update')?panel:panel.querySelector('.device-update');
+          const newUpdate=replacement.matches('.device-update')?replacement:replacement.querySelector('.device-update');
+          if(oldUpdate?.dataset.updateRevision!==newUpdate?.dataset.updateRevision){
+            const wasBusy=oldUpdate?.dataset.updateBusy==="1",wasOpen=!!oldUpdate?.querySelector("details[open]");
+            // Keep the header result visible after a long install, even
+            // when its initial request was made more than two minutes ago.
+            if((wasBusy||wasOpen)&&newUpdate?.classList.contains("device-update-compact"))newUpdate.querySelector("details")?.setAttribute("open","");
+            replacePanel(panel,replacement);continue;
+          }
+          // Header request IDs are freshly generated but the authorized
+          // target and receipt have not changed. Preserve focus/open menu.
+          if(panel.dataset.livePanel==="update"&&oldUpdate&&newUpdate)continue;
         }
         if (panel.contains(document.activeElement) || panel.querySelector("details[open]") || panel.dataset.dirty === "1") {
           if (panel.dataset.livePanel === "composer") {
@@ -109,6 +119,6 @@
       setStatus("Atualização automática indisponível. Teu rascunho foi mantido; aguarde ou recarregue.");
     } finally { busy = false; }
   }
-  window.setInterval(refresh,8000);
+  window.setInterval(()=>{const updating=!!document.querySelector('.device-update[data-update-busy="1"]');if(Date.now()-lastRefresh>=(updating?1800:8000))refresh();},1800);
   document.addEventListener("visibilitychange",() => { if (!document.hidden) refresh(); });
 })();

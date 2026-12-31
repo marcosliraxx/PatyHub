@@ -91,7 +91,7 @@ class AccountAccessGateTests(unittest.TestCase):
             self.assertNotIn('src="/app.js"',html)
         for path in ("/api/session/status","/api/state","/api/v3","/api/chat/profile","/api/chat/1","/api/missions/1",
                      "/api/consent/providers","/api/operator/windows","/api/autonomy",
-                     "/api/hosted-mobile/settings","/api/remote/settings","/api/github-update/state",
+                     "/api/hosted-mobile/settings","/api/remote/settings","/api/github-update/state","/api/github-update/remote-state",
                      "/api/security/settings","/app.js","/remote-settings.js","/hub.js","/manifest.json"):
             status,data=self.request(path,main=True)
             self.assertEqual(status,403,path);self.assertTrue(data["account_required"],path)

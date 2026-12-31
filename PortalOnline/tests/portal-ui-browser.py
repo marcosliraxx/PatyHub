@@ -90,60 +90,63 @@ with sync_playwright() as pw:
         expect(page.locator(".portal-sidebar")).to_have_count(0)
         expect(page.locator(".neural-orb")).to_be_visible()
         expect(page.locator(".neural-chat")).to_contain_text("QA objetivo permitido")
-        expect(page.locator(".neural-system")).to_contain_text("Online")
-        expect(page.locator("#active-computer")).to_have_value("101")
+        expect(page.locator(".neural-system")).to_have_count(0)
+        expect(page.locator(".neural-picker-option.selected")).to_have_attribute("value","101")
         expect(page.locator('input[name="action"][value="device_submit"]')).to_have_count(1)
-        expect(page.locator(".connection-dot")).to_have_attribute("aria-label","Computador online")
+        expect(page.locator('[data-live-panel="connection"] .connection-dot')).to_have_attribute("aria-label","Computador online")
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), "horizontal overflow"
         if width > 820:
             assert page.evaluate("document.documentElement.scrollHeight <= innerHeight"), "outer vertical scroll"
         assert page.locator("canvas.presence-particles").count()==1
-        assert page.locator(".neural-system-note").evaluate("el => el.scrollWidth <= el.clientWidth && getComputedStyle(el).whiteSpace === 'normal'"), "system note overflow"
+        expect(page.locator("#neural-objective")).to_have_attribute("placeholder","O que quer que eu faça?" if page.locator("#neural-kind").input_value()=="computer" else "Fale comigo" if page.locator("#neural-kind").input_value()=="chat" else "Descreva a tarefa")
         assert page.locator("body").evaluate("el => getComputedStyle(el).backgroundColor") == "rgb(7, 19, 28)"
         chatbox = page.locator(".neural-chat").bounding_box()
         orbbox = page.locator(".neural-center").bounding_box()
         composebox = page.locator(".neural-composer").bounding_box()
         assert chatbox and orbbox and composebox
+        assert chatbox["y"] >= orbbox["y"] + orbbox["height"] - 1
+        assert composebox["y"] >= chatbox["y"] + chatbox["height"] - 1
         if width > 820:
-            assert chatbox["x"] < orbbox["x"] < page.locator(".neural-system").bounding_box()["x"]
-            assert composebox["y"] >= orbbox["y"] + orbbox["height"] - 1
-        else:
-            assert composebox["y"] >= orbbox["y"] + orbbox["height"] - 1
+            assert page.locator(".neural-sidebar").bounding_box()["x"] < orbbox["x"]
         if os.environ.get("QA_SCREENSHOT_DIR"):
             page.screenshot(path=str(Path(os.environ["QA_SCREENSHOT_DIR"])/f"portal-neural-{width}.png"),full_page=True,animations="disabled")
 
-        # Dedicated update controls never dispatch before confirmation and never
-        # offer a duplicate while installing or an old client lacks permission.
+        # One click dispatches only to the currently selected computer. A blocked
+        # or running instance exposes an informative receipt instead of a duplicate POST.
         page.goto("http://portal.test/?view=operation&device=101&qa_update=update")
-        expect(page.locator(".device-update")).to_contain_text("v4.0.17")
-        page.locator(".update-confirm summary").click()
-        expect(page.get_by_role("button",name="Confirmar atualização")).to_be_visible();assert not posts
-        update_override[0]="update-old";page.clock.fast_forward(8000);expect(page.get_by_role("button",name="Confirmar atualização")).to_have_count(0);expect(page.get_by_role("button",name="Atualizar aplicativo")).to_be_disabled();update_override[0]=None
+        expect(page.locator(".update-compact-form input[name=device]")).to_have_value("101")
+        expect(page.locator(".update-compact-form input[name=confirm_update]")).to_have_value("1")
+        expect(page.get_by_role("button",name="Atualizar aplicativo: PC próprio & A")).to_be_visible()
+        assert not posts
+        update_override[0]="update-old";page.clock.fast_forward(8000)
+        expect(page.locator(".update-compact-form")).to_have_count(0);expect(page.locator(".update-compact-details")).to_have_count(1);update_override[0]=None
         page.goto("http://portal.test/?view=operation&device=101&qa_update=update-running")
-        expect(page.locator(".device-update")).to_contain_text("Instalando pacote oficial");expect(page.get_by_role("button",name="Confirmar atualização")).to_have_count(0)
+        expect(page.locator(".device-update")).to_contain_text("Instalando pacote oficial");expect(page.locator(".update-compact-form")).to_have_count(0)
+        if os.environ.get("QA_SCREENSHOT_DIR"):
+            page.screenshot(path=str(Path(os.environ["QA_SCREENSHOT_DIR"])/f"portal-update-{width}.png"),full_page=True,animations="disabled")
         page.goto("http://portal.test/?view=operation&device=101&qa_update=update-old")
-        expect(page.locator(".device-update")).to_contain_text("Permitir atualização pelo portal");expect(page.get_by_role("button",name="Confirmar atualização")).to_have_count(0)
+        expect(page.locator(".device-update")).to_contain_text("Permitir atualização pelo portal");expect(page.locator(".update-compact-form")).to_have_count(0)
         page.goto("http://portal.test/?view=operation&device=101")
 
         # Selecting another device is explicit; offline never exposes Send.
-        page.locator("#active-computer").select_option("102")
+        page.locator(".neural-picker>summary").click(); page.locator('.neural-picker-option[value="102"]').click()
         page.wait_for_url("**device=102")
-        expect(page.locator(".connection-dot")).to_have_attribute("aria-label","Computador offline")
+        expect(page.locator('[data-live-panel="connection"] .connection-dot')).to_have_attribute("aria-label","Computador offline")
         expect(page.locator('input[name="action"][value="device_submit"]')).to_have_count(0)
-        page.locator("#active-computer").select_option("101")
+        page.locator(".neural-picker>summary").click(); page.locator('.neural-picker-option[value="101"]').click()
         page.wait_for_url("**device=101")
-        expect(page.locator("#active-computer")).to_have_value("101")
+        expect(page.locator(".neural-picker-option.selected")).to_have_attribute("value","101")
         # Pilot changes the permitted form option, but does not send anything.
         page.locator('[data-remote-kind="computer"]').click()
         expect(page.locator("#neural-kind")).to_have_value("computer")
         assert posts == []
         page.locator("#neural-objective").fill("Teste explícito de operação")
         page.get_by_role("button",name="Enviar",exact=True).click()
-        expect(page.locator("#active-computer")).to_have_value("101")
+        expect(page.locator(".neural-picker-option.selected")).to_have_attribute("value","101")
         assert posts[-1]["action"] == ["device_submit"]
 
-        page.locator(".neural-topbar a[aria-label='Nova missão']").click()
-        page.wait_for_url("**mode=mission#nova-tarefa")
+        page.locator(".neural-activity").get_by_role("link",name="Tarefas",exact=True).click()
+        page.wait_for_url("**mode=mission")
         expect(page.locator('input[name="kind"][value="mission"]')).to_have_count(1)
         expect(page.locator('input[name="device"][value="101"]').first).to_have_count(1)
         page.locator("#neural-objective").fill("Rascunho não pode sumir")
@@ -167,15 +170,18 @@ with sync_playwright() as pw:
         expect(page.locator("[data-live-status]")).to_contain_text("não está mais disponível")
         expect(page.locator('[data-live-panel="composer"] button[type="submit"]')).to_be_disabled()
         expect(page.locator("#neural-objective")).to_have_value("Rascunho não pode sumir")
-        expect(page.locator(".connection-dot")).to_have_attribute("aria-label","Nenhum computador selecionado")
+        expect(page.locator('[data-live-panel="connection"] .connection-dot')).to_have_attribute("aria-label","Nenhum computador selecionado")
 
         # Synced chat is the actual selected local transcript, not task receipts.
         stale[0] = False
         page.goto("http://portal.test/?view=operation&device=101&chat="+"c"*32)
         expect(page.locator("[data-chat-message]")).to_have_count(2)
-        expect(page.locator("#active-chat")).to_have_value("c"*32)
+        expect(page.locator("[data-job]")).to_have_count(0)
+        expect(page.locator(".neural-chat-link.active")).to_have_attribute("aria-current","page")
         expect(page.locator("#neural-kind")).to_have_value("chat")
         expect(page.locator(".neural-chat")).to_contain_text("Conversa anterior QA")
+        if os.environ.get("QA_SCREENSHOT_DIR"):
+            page.screenshot(path=str(Path(os.environ["QA_SCREENSHOT_DIR"])/f"portal-chat-{width}.png"),full_page=True,animations="disabled")
         page.locator("#neural-objective").fill("Continuar conversa QA")
         page.get_by_role("button",name="Enviar",exact=True).click()
         assert posts[-1]["chat_id"] == ["c"*32]
@@ -193,12 +199,12 @@ with sync_playwright() as pw:
         # Re-enter the selected PC, then use unified settings/account drawers.
         stale[0] = False
         page.goto("http://portal.test/?view=operation&device=101")
-        page.locator(".neural-topbar a[aria-label='Configurações e ferramentas']").click()
+        page.locator(".neural-topbar a[aria-label='Configurações']").click()
         page.wait_for_url("**panel=settings")
         expect(page.locator(".neural-drawer")).to_be_visible()
         expect(page.locator(".neural-main")).to_have_attribute("inert","")
         expect(page.locator(".neural-drawer")).to_have_attribute("aria-modal","true")
-        for label in ["Conversar","Missões","Visão geral","Computadores","Planos","Downloads","Perfil","Atendimento"]:
+        for label in ["Conversar","Tarefas","Visão geral","Computadores","Planos","Downloads","Perfil","Atendimento"]:
             expect(page.locator(".neural-drawer").get_by_role("link",name=label,exact=True)).to_be_visible()
         assert page.locator(".neural-drawer").bounding_box()["width"] <= width
         if os.environ.get("QA_SCREENSHOT_DIR"):
@@ -206,8 +212,12 @@ with sync_playwright() as pw:
         page.keyboard.press("Escape")
         page.wait_for_url("**view=operation&device=101")
         expect(page.locator(".neural-drawer")).to_have_count(0)
-        page.locator("[aria-label='Menu do usuário']").click()
-        page.wait_for_url("**panel=account")
+        if width<=820: page.locator("[data-sidebar-toggle]").click()
+        page.locator(".neural-profile>summary").click()
+        expect(page.locator(".neural-profile-menu")).to_be_visible()
+        expect(page.locator(".neural-profile>summary")).to_contain_text("Profissional")
+        page.locator(".neural-profile-menu").get_by_role("link",name="Configurações").click()
+        page.wait_for_url("**panel=settings")
         expect(page.locator(".neural-drawer-account")).to_contain_text("Cliente QA")
         # All account controls remain inside this same dark drawer.
         for label, view, field in [("Planos","billing",'input[name="action"][value="request_plan"]'),
@@ -277,7 +287,7 @@ with sync_playwright() as pw:
         devices_case[0] = "devices-removed"
         page.clock.fast_forward(8000)
         expect(page.locator("[data-device-card]")).to_have_count(3)
-        expect(page.locator("#active-computer")).to_have_value("")
+        expect(page.locator(".neural-picker-option.selected")).to_have_count(0)
         expect(page.locator("#device-filter")).to_have_value("online")
         expect(page.locator("[data-device-card]:visible")).to_have_count(2)
         print(f"PASS Chromium {width}x{height}: neural console, remote form, drawer, account controls, devices, polling safeguards")

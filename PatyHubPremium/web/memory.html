@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="paty-version" content="4.0.21">
+  <meta name="paty-version" content="4.0.22">
   <meta name="paty-token" content="__PATY_TOKEN__">
   <meta name="color-scheme" content="light">
   <title>PatyHub Premium · Empresa Digital</title>
@@ -42,7 +42,22 @@
       </div>
       <nav id="navigation" aria-label="Navegação principal"></nav>
       <div class="sidebottom">
-        <div class="side-note">Controle nas tuas mãos.<br>Credenciais e tarefas locais.</div>
+        <div class="account-wrap" id="accountWrap">
+            <button type="button" class="iconbutton account-chip" id="accountChip" title="Menu do usuário" aria-label="Menu do usuário" aria-expanded="false" aria-controls="accountMenu">
+              <span class="account-photo"><img id="accountAvatar" alt="" hidden><span id="accountInitials" aria-hidden="true"></span></span><span class="sidebar-account-copy"><strong id="sidebarAccountName">Minha conta</strong><small id="sidebarAccountPlan">Verificando…</small></span>
+            </button>
+            <div class="account-menu" id="accountMenu" hidden>
+              <div class="account-menu-heading"><strong id="accountChipName">Minha conta</strong><small id="accountChipStatus">Verificando conexão...</small></div>
+              <button type="button" class="account-menu-link" id="assistantSettings" data-action="nav" data-page="control"><span data-account-icon="settings"></span>Configurações</button>
+              <button type="button" class="account-menu-link" data-action="nav" data-page="remote-open"><span data-account-icon="network"></span>Conversa pelo portal</button>
+              <button type="button" class="account-menu-link" data-action="nav" data-page="overview"><span data-account-icon="dashboard"></span>Visão geral</button>
+              <div id="nativeWindowMenu" hidden>
+                <button type="button" class="account-menu-link" data-action="native-window" data-window="minimize"><span data-account-icon="minimize"></span>Minimizar</button>
+                <button type="button" class="account-menu-link" data-action="native-window" data-window="maximize"><span data-account-icon="maximize"></span>Maximizar / restaurar</button>
+                <button type="button" class="account-menu-link" data-action="native-window" data-window="close"><span data-account-icon="close"></span>Fechar janela</button>
+              </div>
+            </div>
+          </div>
       </div>
     </aside>
     <button id="scrim" class="scrim" aria-label="Fechar menu"></button>
@@ -56,21 +71,8 @@
         <div class="topbar-actions">
           <span id="realtimeStatus" class="realtime-status" hidden></span>
           <button type="button" class="iconbutton" id="refreshButton" title="Atualizar sistema" aria-label="Atualizar sistema"></button>
-          <button type="button" class="iconbutton" data-action="mission-new" id="quickMission" title="Nova missão" aria-label="Nova missão"></button>
-          <div class="account-wrap" id="accountWrap">
-            <button type="button" class="iconbutton account-chip" id="accountChip" title="Menu do usuário" aria-label="Menu do usuário" aria-expanded="false" aria-controls="accountMenu">
-              <img id="accountAvatar" alt="" hidden><span id="accountInitials" aria-hidden="true"></span>
-            </button>
-            <div class="account-menu" id="accountMenu" hidden>
-              <div class="account-menu-heading"><strong id="accountChipName">Minha conta</strong><small id="accountChipStatus">Verificando conexão...</small></div>
-              <button type="button" class="account-menu-link" id="assistantSettings" data-action="nav" data-page="control"><span data-account-icon="settings"></span>Configurações e ferramentas</button>
-              <div id="nativeWindowMenu" hidden>
-                <button type="button" class="account-menu-link" data-action="native-window" data-window="minimize"><span data-account-icon="minimize"></span>Minimizar</button>
-                <button type="button" class="account-menu-link" data-action="native-window" data-window="maximize"><span data-account-icon="maximize"></span>Maximizar / restaurar</button>
-                <button type="button" class="account-menu-link" data-action="native-window" data-window="close"><span data-account-icon="close"></span>Fechar janela</button>
-              </div>
-            </div>
-          </div>
+          <button type="button" class="iconbutton" data-action="mission-new" id="quickMission" title="Nova tarefa" aria-label="Nova tarefa"></button>
+
         </div>
       </header>
       <main id="content" tabindex="-1" aria-live="off">
@@ -86,7 +88,7 @@
         <header class="drawer-head"><div><small>PATY</small><strong id="patyOverlayTitle"></strong></div><button type="button" id="patyOverlayClose" class="iconbutton" title="Fechar painel" aria-label="Fechar painel">×</button></header>
         <div id="patyOverlayBody" tabindex="-1"></div>
       </section>
-      <footer class="footer"><span>v4.0.21</span><span id="patyResourceProgress" hidden></span><span id="patyClock" class="neural-clock" aria-label="Horário de Belém"></span><span class="footer-end" hidden><span class="connection-dot pending" id="health" role="status" title="Conectando à Central local"><span class="pulse" aria-hidden="true"></span><span id="connection" class="sr-only">Conectando à Central local</span></span></span></footer>
+      <footer class="footer"><span>v4.0.22</span><span id="patyResourceProgress" hidden></span><span id="remoteGrant" class="remote-grant" role="img" aria-label="Acesso remoto indisponível" title="Acesso remoto indisponível"></span><span id="patyClock" class="neural-clock" aria-label="Horário de Belém"></span><span class="footer-end" hidden><span class="connection-dot pending" id="health" role="status" title="Conectando à Central local"><span class="pulse" aria-hidden="true"></span><span id="connection" class="sr-only">Conectando à Central local</span></span></span></footer>
     </div>
   </div>
   <audio id="realtimeAudio" autoplay playsinline hidden></audio>

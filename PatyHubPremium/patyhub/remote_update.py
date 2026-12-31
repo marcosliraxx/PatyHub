@@ -10,8 +10,9 @@ import threading,time
 from .github_update import busy_engine,installed_root_ok,UpdateError,version_tuple
 
 ACTIVE={"queued","checking","starting","installing","restarting"}
-TERMINAL={"completed","failed","interrupted","cancelled"}
+TERMINAL={"completed","up_to_date","failed","interrupted","cancelled"}
 WAIT_SECONDS=300
+RECENT_RESULT_SECONDS=120
 
 class RemoteUpdates:
     def __init__(self,relay):
@@ -57,7 +58,7 @@ class RemoteUpdates:
         # work is never accepted and the pre-handoff gate fails immediately.
         for entry in rec.get("remote_updates",{}).values():
             if isinstance(entry,dict) and entry.get("status") in {"queued","checking"}:
-                entry.update(status="cancelled",progress="",error="Atualização remota desativada.")
+                entry.update(status="cancelled",progress="",error="Atualização remota desativada.",updated=time.time())
 
     def accept(self,rec,rid,obj):
         if obj!="update" or not self.allowed(rec):
@@ -68,7 +69,7 @@ class RemoteUpdates:
         if any(isinstance(e,dict) and e.get("status") in ACTIVE for e in records.values()):
             return {"id":rid,"accepted":False,"message":"Já existe uma atualização pendente."}
         records[rid]={"generation":rec["generation"],"status":"queued","created":time.time(),
-                      "progress":"Aguardando a Central ficar livre…","result":"","error":""}
+                      "progress":"Aguardando a Central ficar livre…","result":"","error":"","updated":time.time()}
         rec["remote_updates"]=dict(list(records.items())[-30:])
         self.relay._write(rec)
         return {"id":rid,"accepted":True,"message":"Atualização registrada; a Central verificará a versão oficial."}
@@ -89,7 +90,7 @@ class RemoteUpdates:
             rec,entry=self._current(rid,gen)
             if not entry:return False
             if entry.get("status") in TERMINAL:return False
-            entry.update(values);self.relay._write(rec)
+            entry.update(updated=time.time(),**values);self.relay._write(rec)
             return True
 
     def _run(self,rid,gen):
@@ -105,7 +106,12 @@ class RemoteUpdates:
                 answer=u.check()
                 self._gate(rid,gen)
                 if answer.get("available") is not True:
-                    self._mutate(rid,gen,status="completed",progress="",result="Sistema atualizado ("+str(answer.get("version",""))+").")
+                    # No manifest means the public version could not be confirmed;
+                    # do not label an unavailable release as a verified no-op.
+                    if answer.get("release_available") is False or "ainda não há" in str(answer.get("message","")).lower():
+                        self._mutate(rid,gen,status="failed",progress="",error="Ainda não há uma versão publicada no canal oficial.")
+                    else:
+                        self._mutate(rid,gen,status="up_to_date",progress="",result="Sistema atualizado ("+str(answer.get("version",""))+").")
                     return
                 target,commit=answer["target"],answer["commit"]
                 if not self._mutate(rid,gen,status="starting",target=target,commit=commit,progress="Preparando versão "+target+"…"):return
@@ -128,17 +134,45 @@ class RemoteUpdates:
         for rid,e in rec.get("remote_updates",{}).items():
             if not isinstance(e,dict) or e.get("status")!="queued":continue
             if time.time()-float(e.get("created",0))>WAIT_SECONDS:
-                e.update(status="failed",progress="",error="A Central permaneceu ocupada; tente atualizar novamente.");self.relay._write(rec);continue
+                e.update(status="failed",progress="",error="A Central permaneceu ocupada; tente atualizar novamente.",updated=time.time());self.relay._write(rec);continue
             u=self.updater()
             # Don't compete with an existing user-initiated install or interrupt work.
             if u.active or busy_engine(self.engine) or u.busy_extra():return
-            e.update(status="checking",progress="Verificando a versão oficial…");self.relay._write(rec)
+            e.update(status="checking",progress="Verificando a versão oficial…",updated=time.time());self.relay._write(rec)
             self.worker_id=rid
             self.worker=threading.Thread(target=self._run,args=(rid,rec["generation"]),name="PatyHubRemoteUpdate",daemon=True)
             try:self.worker.start()
             except RuntimeError:
-                e.update(status="failed",progress="",error="Não foi possível iniciar a atualização.");self.relay._write(rec);self.worker=None;self.worker_id=None
+                e.update(status="failed",progress="",error="Não foi possível iniciar a atualização.",updated=time.time());self.relay._write(rec);self.worker=None;self.worker_id=None
             return
+
+    def local_state(self):
+        """Read the current or recent remote update receipt for the native UI.
+
+        Do not acquire the relay lock (which can be held during HTTPS I/O), or
+        the updater lock (which can be held during the version check). Only
+        expose bounded progress/result fields from the current enrollment.
+        The relay continues to own reconciliation and durable receipt writes.
+        """
+        from .hosted_mobile import account_mode
+        rec=self.relay._record()
+        if (not account_mode(rec) or not rec.get("enabled") or not self.relay.access_verified()
+                or not rec.get("generation") or rec.get("update_generation")!=rec["generation"]):
+            return {}
+        entries=[(rid,e) for rid,e in rec.get("remote_updates",{}).items()
+                 if isinstance(e,dict) and e.get("generation")==rec["generation"]]
+        if not entries:return {}
+        # Prefer any active job, even if a newer terminal result was recorded
+        # in the same clock tick. A fast no-op remains visible for two minutes.
+        active=[(rid,e) for rid,e in entries if e.get("status") in ACTIVE]
+        rid,e=(active or entries)[-1]
+        state=e.get("status")
+        if state not in ACTIVE|TERMINAL:return {}
+        if state in TERMINAL and not 0<=time.time()-float(e.get("updated",e.get("created",0)))<=RECENT_RESULT_SECONDS:
+            return {}
+        return {"request_id":rid,"status":state,"progress":str(e.get("progress",""))[:300],
+                "result":str(e.get("result",""))[:1000],"error":str(e.get("error",""))[:500],
+                "target":str(e.get("target",""))[:32],"commit":str(e.get("commit",""))[:40]}
 
     def snapshot(self,rec):
         # Results are visible only to the currently linked, verified account;
@@ -149,6 +183,7 @@ class RemoteUpdates:
         for rid,e in list(rec.get("remote_updates",{}).items())[-10:]:
             if not isinstance(e,dict) or e.get("generation")!=rec.get("generation"):continue
             status=e.get("status")
+            before=(status,e.get("progress"),e.get("result"),e.get("error"))
             if status=="checking" and rid!=self.worker_id:
                 e.update(status="interrupted",progress="",error="Verificação interrompida; solicite novamente.");changed=True
             if status in {"starting","installing","restarting"} and rid!=self.worker_id:
@@ -174,6 +209,8 @@ class RemoteUpdates:
                             e.update(status="interrupted",progress="",error="Atualização não iniciada; solicite novamente.");changed=True
                 finally:
                     if got:u.lock.release()
+            if before!=(e.get("status"),e.get("progress"),e.get("result"),e.get("error")):
+                e["updated"]=time.time();changed=True
             results.append({"request_id":rid,"kind":"update","status":e.get("status","failed"),
                             "progress":str(e.get("progress",""))[:300],"result":str(e.get("result",""))[:1000],"error":str(e.get("error",""))[:500]})
         if changed:self.relay._write(rec)

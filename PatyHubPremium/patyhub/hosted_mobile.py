@@ -21,7 +21,7 @@ NATIVE_TOKEN = DEFAULT_ORIGIN + "/index.php?device_token=1"
 NATIVE_VERIFICATION = DEFAULT_ORIGIN + "/?view=native_authorize&request="
 NATIVE_CLIENT = "patyhub-windows"
 NATIVE_GRANT = "urn:ietf:params:oauth:grant-type:device_code"
-NATIVE_UA = "PatyHubPremium/4.0.21 (native device authorization)"
+NATIVE_UA = "PatyHubPremium/4.0.22 (native device authorization)"
 
 
 def account_mode(rec):
@@ -35,6 +35,8 @@ def safe_account(value):
     if not name or len(name)>120 or not re.fullmatch(r"[^@\s]{1,128}@[^@\s]{1,128}",email):return None
     if any(ord(ch)<32 or ord(ch)==127 for ch in name+email):return None
     out={"name":name,"email":email}
+    plan=value.get("plan")
+    if isinstance(plan,str) and 0<len(plan)<=120 and not any(ord(c)<32 or ord(c)==127 for c in plan):out["plan"]=plan
     if type(value.get("id")) is int and 0<value["id"]<2**63:out["id"]=value["id"]
     avatar=value.get("avatar")
     prefix="data:image/jpeg;base64,"
@@ -299,7 +301,7 @@ class HostedMobile:
         if account_mode(rec) and action in ("activate","poll","verify"):
             # Backwards-compatible capability; old clients never download a
             # photo. A cached image digest avoids retransmission every poll.
-            payload["avatar_v"]=1;payload["identity_v"]=2
+            payload["avatar_v"]=1;payload["identity_v"]=2;payload["plan_v"]=1
             current=self._identity(rec)
             if current and current.get("avatar"):
                 payload["avatar_etag"]=hashlib.sha256(base64.b64decode(current["avatar"].split(",",1)[1])).hexdigest()

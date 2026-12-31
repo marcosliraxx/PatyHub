@@ -13,28 +13,171 @@
   }
   const log = shell.querySelector(".neural-chat");
   if (log) log.scrollTop = log.scrollHeight;
-  // The pilot button changes a real permitted form option, never launches a
-  // computer on its own. The user must explicitly send their typed command.
-  shell.addEventListener("click", event => {
-    const control = event.target.closest?.("[data-remote-kind]");
-    if (!control) return;
-    const kind = shell.querySelector('#neural-kind');
-    const objective = shell.querySelector('#neural-objective');
-    if (!kind || !objective || ![...kind.options].some(option => option.value === control.dataset.remoteKind)) return;
-    kind.value = control.dataset.remoteKind;
-    kind.dispatchEvent(new window.Event("change",{bubbles:true}));
-    objective.focus();
+  // Commands always go through the existing, CSRF-protected form for
+  // the selected device. Choosing an activity never executes a command.
+  function chooseKind(value,focus=true) {
+    const kind=shell.querySelector("#neural-kind"), objective=shell.querySelector("#neural-objective");
+    if(!kind||!objective||![...kind.options].some(o=>o.value===value))return false;
+    kind.value=value;kind.dispatchEvent(new Event("change",{bubbles:true}));
+    refreshControls();
+    if(focus)objective.focus();
+    return true;
+  }
+  function refreshControls(){
+    const kind=shell.querySelector('[name="kind"]')?.value;
+    const composer=shell.querySelector("#neural-objective");
+    if(composer)composer.placeholder=kind==="computer"?"O que quer que eu faça?":kind==="mission"?"Descreva a tarefa":"Fale comigo";
+    for(const el of shell.querySelectorAll("[data-remote-kind]")){
+      const active=el.dataset.remoteKind===kind;
+      el.classList.toggle("active",active);el.setAttribute("aria-pressed",String(active));
+    }
+  }
+  shell.addEventListener("click",event=>{
+    const control=event.target.closest?.("[data-remote-kind]");
+    if(control&&!control.disabled)chooseKind(control.dataset.remoteKind);
+    const toggle=event.target.closest?.("[data-sidebar-toggle]");
+    if(toggle){const open=shell.classList.toggle("sidebar-visible");toggle.setAttribute("aria-expanded",String(open))}
+    const menu=event.target.closest?.(".neural-picker,.neural-profile");
+    for(const d of shell.querySelectorAll(".neural-picker[open],.neural-profile[open]"))if(menu!==d&&!d.contains(event.target))d.open=false;
+  });
+  document.addEventListener("keydown",event=>{
+    if(event.key==="Escape"){
+      for(const d of shell.querySelectorAll(".neural-picker[open],.neural-profile[open]")){d.open=false;d.querySelector("summary")?.focus()}
+      shell.classList.remove("sidebar-visible");shell.querySelector("[data-sidebar-toggle]")?.setAttribute("aria-expanded","false");
+    }
   });
   shell.addEventListener("keydown", event => {
-    if (event.target?.id !== "neural-objective" || event.key !== "Enter" || event.shiftKey || event.ctrlKey || event.altKey || event.metaKey || event.isComposing) return;
-    // Mobile software keyboards keep Enter for editing.
-    if (!window.matchMedia?.("(pointer: fine)").matches) return;
-    const form = event.target.form;
-    const send = form?.querySelector('button[type="submit"]');
-    if (!form || !send || send.disabled || !event.target.value.trim()) return;
-    event.preventDefault();
-    form.requestSubmit(send);
+    if(event.target?.id!=="neural-objective"||event.key!=="Enter"||event.shiftKey||event.ctrlKey||event.altKey||event.metaKey||event.isComposing)return;
+    const form=event.target.form,send=form?.querySelector('button[type="submit"]');
+    if(!form||!send||send.disabled||!event.target.value.trim())return;
+    event.preventDefault();form.requestSubmit(send);
   });
+
+  // The browser mic captures HERE only, never the remote Windows microphone.
+  // Only a visible, explicit activation starts speech recognition; the browser
+  // may ask its own microphone permission or use an online transcription
+  // service. Dictation becomes editable text; no hidden recording or sending.
+  const Speech=window.SpeechRecognition||window.webkitSpeechRecognition;
+  const dialog=shell.querySelector("#portal-feature-dialog");
+  const voicePanel=dialog?.querySelector("[data-feature-voice]");
+  const talk=dialog?.querySelector("[data-feature-speak]");
+  const voices=dialog?.querySelector("[data-feature-voice-select]");
+  const start=dialog?.querySelector("[data-feature-start]");
+  const voiceStatus=shell.querySelector("[data-voice-status]");
+  const synth=window.speechSynthesis;
+  let recognition=null,recognitionInput=null,speechVoice=null,readAloud=false,seen=new Set(),toastTimer=0,submittingChat=false;
+  const voiceKey="patyhub-browser-voice-once";
+  function notice(message){if(!voiceStatus)return;voiceStatus.hidden=!message;voiceStatus.textContent=message;clearTimeout(toastTimer);if(message)toastTimer=setTimeout(()=>{voiceStatus.hidden=true},6000)}
+  function voiceButtons(active){
+    for(const b of shell.querySelectorAll("[data-portal-voice]")){
+      b.setAttribute("aria-pressed",String(active));b.classList.toggle("active",active);
+      b.title=active?"Parar microfone":"Ditar pelo microfone";b.setAttribute("aria-label",b.title);
+    }
+  }
+  function stopRecognition(){const old=recognition;recognition=null;recognitionInput=null;if(old)try{old.abort()}catch{};voiceButtons(false)}
+  function stopSpeech(){readAloud=false;if(talk)talk.checked=false;try{synth?.cancel()}catch{}}
+  function fillVoices(){
+    if(!voices)return;
+    const old=voices.value,list=(synth?.getVoices?.()||[]).filter(v=>v.localService&&/^pt(?:-|_)/i.test(v.lang));
+    voices.replaceChildren(...list.map(v=>{const o=new Option(v.name+" · "+v.lang,v.voiceURI);return o}));
+    if(!list.length){voices.append(new Option("Nenhuma voz portuguesa local disponível",""));voices.disabled=true;if(talk){talk.checked=false;talk.disabled=true}}
+    else{voices.disabled=false;if(talk)talk.disabled=false;if(list.some(v=>v.voiceURI===old))voices.value=old}
+  }
+  synth?.addEventListener?.("voiceschanged",fillVoices);
+  function currentMessages(){return [...shell.querySelectorAll('[data-chat-role="assistant"][data-chat-message]')]}
+  function speakLatest(onlyNew=true){
+    const messages=currentMessages();
+    if(!readAloud||document.hidden||!speechVoice)return;
+    const fresh=messages.filter(n=>!seen.has(n.dataset.chatMessage));
+    messages.forEach(n=>seen.add(n.dataset.chatMessage));
+    const latest=(onlyNew?fresh:messages).at(-1);
+    const value=latest?.querySelector(".neural-chat-result")?.textContent?.trim();
+    if(!value)return;
+    try{const utterance=new SpeechSynthesisUtterance(value);utterance.voice=speechVoice;utterance.lang=speechVoice.lang;utterance.onstart=()=>notice("Paty está falando no navegador.");utterance.onerror=()=>notice("O navegador não conseguiu reproduzir a resposta.");synth.cancel();synth.speak(utterance)}catch{notice("Voz do navegador indisponível.")}
+  }
+  function presentFeature(kind){
+    if(!dialog)return;
+    const title=dialog.querySelector("#portal-feature-title"),description=dialog.querySelector("[data-feature-description]"),status=dialog.querySelector("[data-feature-status]");
+    title.textContent=kind==="vision"?"Visão":"Voz";
+    voicePanel.hidden=kind!=="voice";status.textContent="";
+    if(kind==="vision"){
+      description.textContent="A visão usa janelas ou telas escolhidas e autorizadas diretamente na Central. O portal ainda não recebe imagem da tela do computador. Nenhuma captura foi iniciada.";
+    }else{
+      description.textContent="O microfone é o deste aparelho. O navegador pode usar um serviço de reconhecimento de fala. A transcrição entra na mensagem para você revisar e enviar; nenhuma gravação é enviada à Central.";
+      fillVoices();start.disabled=!Speech;if(!Speech)status.textContent="Este navegador não oferece ditado de voz. Use o microfone local da Central ou outro navegador compatível.";
+    }
+    if(!dialog.open)dialog.showModal();
+  }
+  function beginDictation(){
+    const input=shell.querySelector("#neural-objective");
+    if(!Speech||!input||shell.querySelector(".neural-activity [data-portal-voice]")?.disabled||input.form?.querySelector('button[type="submit"]')?.disabled||!chooseKind("chat",false))return;
+    stopRecognition();
+    if(talk?.checked&&synth&&voices?.value){
+      speechVoice=synth.getVoices().find(v=>v.localService&&v.voiceURI===voices.value)||null;
+      readAloud=!!speechVoice;seen=new Set(currentMessages().map(n=>n.dataset.chatMessage));
+
+    }else stopSpeech();
+    dialog?.close();
+    const r=new Speech();recognition=r;recognitionInput=input;r.lang="pt-BR";r.continuous=false;r.interimResults=true;
+    const base=input.value,separator=base&&!/\s$/.test(base)?" ":"";
+    r.onstart=()=>{voiceButtons(true);notice("Ouvindo neste aparelho…")};
+    r.onresult=e=>{
+      if(recognition!==r||!recognitionInput?.isConnected)return;
+      const transcript=Array.from(e.results).map(x=>x[0]?.transcript||"").join(" ");
+      input.value=(base+separator+transcript).slice(0,input.maxLength>0?input.maxLength:24000);
+      input.dispatchEvent(new Event("input",{bubbles:true}));
+    };
+    r.onerror=e=>notice(e.error==="not-allowed"?"Acesso ao microfone negado.":"Não foi possível reconhecer a fala.");
+    r.onend=()=>{if(recognition===r){recognition=null;recognitionInput=null;voiceButtons(false);input.focus();notice("Ditado encerrado. Revise a mensagem antes de enviar.")}};
+    try{r.start()}catch{stopRecognition();notice("Microfone indisponível.")}
+  }
+  shell.addEventListener("click",event=>{
+    const voice=event.target.closest?.("[data-portal-voice]");
+    if(voice&&!voice.disabled){if(recognition){stopRecognition();notice("Microfone desligado.")}else presentFeature("voice")}
+    if(event.target.closest?.("[data-portal-vision]"))presentFeature("vision");
+    if(event.target.closest?.("[data-feature-close]"))dialog?.close();
+    if(event.target.closest?.("[data-feature-start]"))beginDictation();
+    if(event.target.closest?.("[data-feature-listen]")){
+      if(!synth||!voices?.value){notice("Nenhuma voz local disponível neste navegador.");return;}
+      speechVoice=synth.getVoices().find(v=>v.localService&&v.voiceURI===voices.value)||null;
+      readAloud=!!speechVoice;dialog?.close();speakLatest(false);
+      if(!talk?.checked)readAloud=false;
+    }
+  });
+  shell.addEventListener("submit",event=>{
+    stopRecognition();
+    // Preserve consent for the next response only across the form's ordinary
+    // navigation. No microphone starts automatically on the next page.
+    const form=event.target;
+    if(!readAloud||form?.querySelector('[name="action"]')?.value!=="device_submit"||form.querySelector('[name="kind"]')?.value!=="chat")return;
+    try{
+      const current=shell.querySelector('[data-live-panel="history"]')?.dataset.activeChat||"";
+      const request=form.querySelector('[name="request_id"]')?.value||"";
+      sessionStorage.setItem(voiceKey,JSON.stringify({device:shell.dataset.activeDevice,chat:current,request,voice:speechVoice?.voiceURI,seen:[...seen],expires:Date.now()+120000}));
+      submittingChat=true;
+    }catch{}
+  });
+  function restoreVoiceConsent(){
+    try{
+      const raw=sessionStorage.getItem(voiceKey);if(!raw)return;
+      const record=JSON.parse(raw),url=new URL(location.href);
+      const active=shell.querySelector('[data-live-panel="history"]')?.dataset.activeChat||"";
+      if(record.device!==shell.dataset.activeDevice||record.expires<Date.now()||(!record.chat&&url.searchParams.get("request")!==record.request)||(record.chat&&active!==record.chat)){sessionStorage.removeItem(voiceKey);return;}
+      const selected=synth?.getVoices?.().find(v=>v.localService&&v.voiceURI===record.voice);
+      if(!selected)return;
+      sessionStorage.removeItem(voiceKey);speechVoice=selected;seen=new Set(Array.isArray(record.seen)?record.seen:[]);readAloud=true;speakLatest(true);
+    }catch{}
+  }
+  restoreVoiceConsent();
+  synth?.addEventListener?.("voiceschanged",restoreVoiceConsent);
+
+  document.addEventListener("visibilitychange",()=>{if(document.hidden){stopRecognition();stopSpeech()}});
+  window.addEventListener("pagehide",()=>{stopRecognition();stopSpeech();if(!submittingChat)try{sessionStorage.removeItem(voiceKey)}catch{}});
+  document.addEventListener("portal:live-updated",()=>{
+    refreshControls();if(recognition&&!recognitionInput?.isConnected)stopRecognition();
+    if(readAloud)speakLatest(true);
+  });
+  refreshControls();
   const drawer = shell.querySelector(".neural-drawer");
   if (drawer) {
     const close = drawer.querySelector("[data-drawer-close]");

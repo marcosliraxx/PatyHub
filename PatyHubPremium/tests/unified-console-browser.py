@@ -1,0 +1,72 @@
+"""Exercise the actual local entry point in Chromium with an isolated mock API.
+
+No user credentials, local computer operations, microphone or live provider.
+Run explicitly with CHROMIUM_BIN and optional QA_SCREENSHOT_DIR.
+"""
+import os
+import json
+from pathlib import Path
+from urllib.parse import urlparse
+from playwright.sync_api import sync_playwright, expect
+
+ROOT=Path(__file__).resolve().parents[1]
+WEB=ROOT/"web"
+A="a"*32;B="b"*32
+chats=[{"id":A,"title":"Revisão de projetos","updated_at":"2026-12-30T21:59:00+00:00"},{"id":B,"title":"Outro projeto","updated_at":"2026-12-30T21:58:00+00:00"}]
+messages=[{"id":"message-a","role":"user","text":"Vamos organizar esta área?","time":"2026-12-30T21:59:00+00:00"},
+          {"id":"message-b","role":"assistant","text":"Claro. Posso separar as tarefas por projeto.","time":"2026-12-30T22:00:00+00:00","provider":"Ollama","model":"qwen3.5:2b"}]
+calls=[]
+def route(req):
+    path=urlparse(req.request.url).path
+    if path.startswith("/api/"):
+        calls.append((req.request.method,path))
+        value={"ok":True}
+        if path=="/api/state":value.update(providers=[],catalogue=[],agents=[],missions=[],chats=chats,settings={},platform={},assistant_profile={},local_bootstrap={"state":"ready","model":"qwen3.5:2b"})
+        elif path.startswith("/api/chat/") and path.split("/")[-1] in (A,B):value.update(id=path.split("/")[-1],status="idle",messages=messages,operators=[])
+        elif path=="/api/hosted-mobile/settings":value.update(mode="account",enabled=True,connected=True,licensed=True,account_verified=True,account={"name":"Cliente QA","email":"qa@example.invalid","plan":"Profissional"},portal_permissions={"confirmed":True,"chat":True,"history":True,"update":True,"settings":True})
+        elif path=="/api/assistant/telemetry":value.update(cpu_percent=12,ram_bytes=17179869184,ram_available_bytes=8589934592)
+        req.fulfill(status=200,content_type="application/json",body=json.dumps(value));return
+    file=WEB/"brand-default.png" if path=="/brand/logo.png" else WEB/path.lstrip("/") if path!="/" else WEB/"index.html"
+    if file.is_file():
+        if file.suffix==".html":req.fulfill(status=200,content_type="text/html",body=file.read_text().replace("__PATY_TOKEN__","qa-token"))
+        else:req.fulfill(path=str(file))
+    else:req.fulfill(status=404,body="")
+with sync_playwright() as pw:
+    opts={"headless":True,"args":["--no-sandbox"]}
+    if os.getenv("CHROMIUM_BIN"):opts["executable_path"]=os.environ["CHROMIUM_BIN"]
+    browser=pw.chromium.launch(**opts)
+    for w,h in ((1440,900),(390,844)):
+        page=browser.new_page(viewport={"width":w,"height":h})
+        errors=[]
+        page.on("pageerror",lambda error:errors.append(str(error)))
+        page.route("http://central.test/**",route)
+        page.goto("http://central.test/")
+        expect(page.locator("#shell")).to_have_attribute("data-companion-mode","focus")
+        expect(page.locator("#chatInput")).to_be_visible(timeout=15000)
+        expect(page.locator("#chatLog")).to_contain_text("Posso separar")
+        expect(page.locator("#chatInput")).to_have_attribute("placeholder","Fale comigo")
+        expect(page.locator(".neural-activity")).to_be_visible()
+        assert page.locator(".neural-center").bounding_box()["y"]<page.locator("#chatLog").bounding_box()["y"]<page.locator("#chatInput").bounding_box()["y"]
+        assert page.evaluate("document.documentElement.scrollWidth<=innerWidth && document.documentElement.scrollHeight<=innerHeight")
+        for key in ("text","voice","vision","pilot"):expect(page.locator(f'[data-presence-chip="{key}"]')).to_be_visible()
+        expect(page.locator(".neural-activity").get_by_role("button",name="Tarefas")).to_be_visible()
+        # A catalog item is preserved as a real selectable chat; no API action
+        # occurs merely from hovering/seeing the remote activity controls.
+        if w<=850:page.locator("#menuToggle").click()
+        expect(page.locator(".chat-history-sidebar")).to_be_visible()
+        expect(page.locator(".chat-history-sidebar")).to_contain_text("Revisão de projetos")
+        expect(page.locator("#sidebarAccountPlan")).to_have_text("Profissional")
+        page.locator("#accountChip").click()
+        expect(page.locator("#accountMenu")).to_be_visible()
+        page.keyboard.press("Escape")
+        expect(page.locator("#accountMenu")).not_to_be_visible()
+        if w<=850:page.locator("#scrim").click(position={"x": w-10, "y": 100})
+        if os.getenv("QA_SCREENSHOT_DIR"):
+            page.screenshot(path=str(Path(os.environ["QA_SCREENSHOT_DIR"])/f"desktop-neural-{w}.png"),animations="disabled")
+        page.locator("#chatInput").fill("Meu rascunho")
+        expect(page.locator("#chatInput")).to_have_value("Meu rascunho")
+        assert not errors, errors
+        assert not any(m=="POST" and ("operator" in p or "vision" in p or "voice" in p) for m,p in calls)
+        print(f"PASS actual native entry point at {w}x{h}")
+        page.close()
+    browser.close()

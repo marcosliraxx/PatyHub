@@ -304,6 +304,9 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(200,remote.settings() if remote else {"enabled":False,"available":False});return
             if path=="/api/github-update/state":
                 self._json(200,self.server.github_update.state());return
+            if path=="/api/github-update/remote-state":
+                hosted=getattr(self.server.engine,"hosted_mobile",None)
+                self._json(200,{"ok":True,"update":hosted.remote_updates.local_state() if hosted else {}});return
             if path=="/api/autonomy":
                 self._json(200,self.server.engine.autonomy.status());return
             if path=="/api/autonomy/configuration":

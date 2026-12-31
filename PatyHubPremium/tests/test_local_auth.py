@@ -109,7 +109,7 @@ class LocalLoginTests(unittest.TestCase):
         for path in ("/index.html","/memory.html","/login"):
             self.assertNotIn(self.server.token,self.req(path)[1])
         for path in ("/api/state","/api/v3","/api/operator/windows","/api/remote/settings",
-                     "/api/chat/profile","/api/github-update/state","/api/security/settings",
+                     "/api/chat/profile","/api/github-update/state","/api/github-update/remote-state","/api/security/settings",
                      "/app.js","/hub.js","/remote-settings.js","/update.js","/auth-security.js","/manifest.json"):
             status,res,_=self.req(path,token=True)
             self.assertEqual(status,401,path)

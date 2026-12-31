@@ -19,3 +19,16 @@ function device_action_form(string $action,array $d,string $label,string $icon,s
 function client_empty(string $title,string $desc,string $icon='computer'):void{echo '<div class="client-empty">'.customer_icon($icon).'<strong>'.e($title).'</strong><p>'.e($desc).'</p></div>';}
 function customer_date(int $ts): string {if(!$ts)return 'Ainda não conectado';return (new DateTimeImmutable('@'.$ts))->setTimezone(new DateTimeZone('America/Belem'))->format('d/m/Y H:i');}
 function client_entitle():void {echo '<div class="panel client-empty">'.customer_icon('shield').'<strong>Ative um plano para liberar a Central</strong><p>Escolha um plano e acompanhe a aprovação na tua conta.</p><a class="btn primary" href="/?view=billing">Consultar planos</a></div>';}
+
+// The numeric, account-owned device ID is stable across renames and restarts.
+// Use separate icon families and a deterministic high-contrast hue, not an
+// identity based on current list ordering or hostname.
+function device_identity(array $d): array {
+ $id=max(1,(int)($d['id']??1));
+ $icons=['computer','laptop','server','terminal','monitor','workstation'];
+ return ['icon'=>$icons[($id-1)%count($icons)],'hue'=>(int)(($id*23)%59)];
+}
+function device_identity_markup(array $d):string{
+ $mark=device_identity($d);
+ return '<span class="device-identity device-hue-'.e($mark['hue']).'" aria-hidden="true">'.portal_icon($mark['icon']).'</span>';
+}

@@ -1,3 +1,12 @@
+PATYHUB 4.0.22
+
+- Console reorganizado: conversas recentes na área central, animação neural preservada, menu lateral recolhível e conta no rodapé; campo de mensagem simples e Enter para enviar.
+- Portal seleciona computador por ícone e identidade visual; atualização pelo cabeçalho exibe estado atual e progresso confirmado pela Central; instalação local mantém a janela de progresso.
+- Texto, Voz, Visão, Tarefas e Piloto com controles contextualizados e permissões preservadas. Ditado e leitura de resposta no portal usam os recursos disponíveis no navegador, mediante ação explícita; a voz neural da Central e o compartilhamento de sua tela continuam locais.
+- Chat mobile mantém sincronização e campo acima do teclado, e oferece ditado/leitura quando o navegador for compatível.
+- Qwen 3.5 4B continua opcional na preparação local; não é baixado automaticamente.
+- Validado com fixtures e Chromium; a instalação e captura reais no Windows precisam de confirmação no computador.
+
 PATYHUB 4.0.21
 
 - Auditoria integrada: permissão remota salva e confirmação do portal separadas; progresso de configurações, revisão concorrente e retorno confiáveis.
