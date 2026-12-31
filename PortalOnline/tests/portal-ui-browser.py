@@ -95,7 +95,7 @@ with sync_playwright() as pw:
         expect(page.locator(".neural-system")).to_have_count(0)
         expect(page.locator(".neural-picker-option.selected")).to_have_attribute("value","101")
         expect(page.locator(".neural-sidebar .neural-sidebar-computer")).to_contain_text("PC próprio & A")
-        expect(page.locator(".neural-topbar .neural-brand")).to_be_visible()
+        expect(page.locator(".neural-titlebar .neural-brand")).to_be_visible()
         expect(page.locator('input[name="action"][value="device_submit"]')).to_have_count(1)
         expect(page.locator('[data-live-panel="connection"] .connection-dot')).to_have_attribute("aria-label","Computador online")
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), "horizontal overflow"
@@ -131,9 +131,9 @@ with sync_playwright() as pw:
         page.locator(".neural-sidebar").get_by_role("link",name="Fila",exact=True).click()
         page.wait_for_url("**panel=fila")
         expect(page.locator("#settings-app")).to_have_attribute("data-direct-group","")
-        expect(page.locator("[data-settings-tab]")).to_have_text(["Fila"])
+        expect(page.locator("[data-settings-tab]")).to_have_text(["Fila","Modelos","Permissões"])
         # Each work/knowledge/control group opens its actual synced center once.
-        for label,panel,expected_tabs in [("Trabalho","trabalho",["Agentes","Recursos"]),("Conhecimento","conhecimento",["Memória"]),("Controle","controle",["Permissões"])]:
+        for label,panel,expected_tabs in [("Trabalho","trabalho",["Agentes","Metas","Monitoramento","Entrada"]),("Conhecimento","conhecimento",["Pesquisa","Espaços","Estúdio","Armazenamento"]),("Controle","controle",["Aprovações","Auditoria"])]:
             expect(page.locator(".neural-sidebar").get_by_role("link",name=label,exact=True)).to_have_count(0)
             gear=page.locator(".neural-settings-menu>summary")
             gear.click()
@@ -214,6 +214,15 @@ with sync_playwright() as pw:
         assert body.evaluate("(e)=>getComputedStyle(e).backgroundColor")=="rgb(12, 37, 48)"
         assert body.evaluate("(e)=>getComputedStyle(e).color")=="rgb(224, 244, 237)"
         detail.click()
+        running=page.locator('[data-job="'+("b"*32)+'"]')
+        expect(running.get_by_role("button",name="Pausar tarefa")).to_be_visible()
+        expect(running.get_by_role("button",name="Cancelar tarefa")).to_be_visible()
+        expect(running.get_by_role("button",name="Retomar tarefa")).to_have_count(0)
+        expect(running.locator('input[name="action"][value="device_job_control"]')).to_have_count(2)
+        running.locator("summary.task-action-icon").click()
+        expect(running.locator(".task-evidence-file")).to_contain_text("teste.txt")
+        expect(running.locator(".task-evidence-file a")).to_have_count(0)
+        running.locator("summary.task-action-icon").click()
 
         expect(page.locator('select[name="kind"] option[value="mission"]')).to_have_count(1)
         expect(page.locator('input[name="device"][value="101"]').first).to_have_count(1)
@@ -315,7 +324,7 @@ with sync_playwright() as pw:
 
             page.goto("http://portal.test/?view=operation&device=101&panel=account")
         if width<=820: page.locator("[data-sidebar-toggle]").click()
-        page.locator(".neural-sidebar").get_by_role("link",name="Computadores",exact=True).click()
+        page.locator(".neural-sidebar-computer").click();page.locator(".neural-picker-popover").get_by_role("link",name="Computadores",exact=True).click()
         page.wait_for_url("**view=devices&device=101")
         expect(page.locator(".neural-view-content .computer-toolbar")).to_have_count(1)
         expect(page.locator(".computer-download")).to_have_attribute("href","https://github.com/marcosliraxx/PatyHub/archive/refs/heads/homologacao-3.zip")

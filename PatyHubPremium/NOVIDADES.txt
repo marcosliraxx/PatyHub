@@ -1,3 +1,9 @@
+PATYHUB 4.0.31
+
+- Portal alinhado ao aplicativo: navegação, cabeçalho, rodapé, animação, conversas e interface adaptativa de desktop e celular.
+- Tarefas enviadas pelo portal exibem evidências reais (nome, formato, tamanho, SHA-256) e estado. Pausar, retomar e cancelar é possível somente para tarefas originadas pelo próprio portal, após autorização explícita no computador; revogação e geração são verificadas.
+- Funções que dependem do Windows ou ainda não possuem sincronização autorizada são identificadas como locais, sem simular execução. Exclusão remota de conversa local permanece pendente de protocolo específico.
+
 PATYHUB 4.0.30
 
 - Tarefas criam planilhas XLSX e documentos DOCX reais no workspace autorizado. Planilhas financeiras incluem seis abas, 500 linhas, orçamento, fórmulas e gráficos. Word gera rascunhos revisáveis; VBA/XLSM permanece não suportado.

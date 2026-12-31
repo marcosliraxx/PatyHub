@@ -37,7 +37,13 @@ function settings_values(mixed $v):array{
 function settings_clear(int $id):void{
  q('DELETE FROM ph_device_settings_uploads WHERE device_id=?',[$id]);q('DELETE FROM ph_device_settings WHERE device_id=?',[$id]);q("DELETE FROM ph_device_jobs WHERE device_id=? AND kind='settings'",[$id]);
 }
-function settings_clear_user(int $uid):void{foreach(q('SELECT id FROM ph_devices WHERE user_id=?',[$uid])->fetchAll() as $d)settings_clear((int)$d['id']);}
+// Account-wide cleanup is called by password changes and account blocks in
+// the existing authenticated transaction. Invalidate task-control grants here
+// so installation-specific portal.php need not be replaced.
+function settings_clear_user(int $uid):void{
+ q("UPDATE ph_devices SET allow_task_control=0,task_control_revision='' WHERE user_id=?",[$uid]);
+ foreach(q('SELECT id FROM ph_devices WHERE user_id=?',[$uid])->fetchAll() as $d)settings_clear((int)$d['id']);
+}
 function settings_text_valid(string $s):bool{return strlen($s)<=SETTINGS_TEXT_MAX&&preg_match('//u',$s)===1&&preg_match_all('/./us',$s)<=2000000;}
 function settings_sync(int $id,string $g,mixed $raw):bool{
  if(!is_array($raw)||!settings_hash($raw['revision']??null))throw new DomainException('Revisão de configuração inválida.');

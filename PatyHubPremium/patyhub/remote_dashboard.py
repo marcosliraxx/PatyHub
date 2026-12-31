@@ -556,13 +556,13 @@ class RemoteDashboard:
             jobs=[]
             for item in list(state.get("jobs",[]))[:100]:
                 queue_ids.update(str(item.get(k)) for k in ("mission_id","operator_id") if item.get(k))
-                jobs.append(_job(item,"queue"))
+                jobs.append(_job(item,"queue")|{"task_receipt":_task_receipt(self.store,item,"queue")})
             # Existing manually started work is visible too; only stopping it is permitted.
             for kind,dest in (("mission",missions),("operator",operators)):
                 existing=self.store.all(kind)
                 for x in sorted(existing,key=lambda t:t.get("updated_at",""),reverse=True)[:20]:
                     if str(x.get("id")) not in queue_ids:
-                        dest.append(_job(x,kind))
+                        dest.append(_job(x,kind)|{"task_receipt":_task_receipt(self.store,x,kind)})
             return {
                 "csrf":session["csrf"],
                 "policy":{**{k:bool(policy.get(k)) for k in ("enabled","allow_computer","can_dispatch","paused")},
@@ -633,6 +633,35 @@ class RemoteDashboard:
         self.server=None
         self.pair_digest=None
         self.pair_expires=0
+
+def _task_receipt(store, value, source):
+    """Only measured counters and file receipts, never bytes or local paths."""
+    try:
+        if source=="queue":
+            mid=value.get("mission_id")
+            if not mid:return {}
+            value=store.get("mission",mid)
+        elif source!="mission":return {}
+        records=value.get("actions",[])
+        ids=value.get("round_action_ids")
+        records=[a for a in records if isinstance(a,dict) and (ids is None or a.get("id") in ids)]
+        counts={st:sum(a.get("status")==st for a in records) for st in ("concluida","pendente","bloqueada","incerta","recusada")}
+        counts["agents_total"]=len(value.get("runs",[]))
+        counts["agents_done"]=sum(x.get("status")=="concluido" for x in value.get("runs",[]) if isinstance(x,dict))
+        artifacts=[]
+        for a in records:
+            e=a.get("evidence")
+            if a.get("status")!="concluida" or a.get("tipo") not in {"criar","editar"} or not isinstance(e,dict) or e.get("validated") is not True:continue
+            raw=e.get("path")
+            if not isinstance(raw,str) or not raw or raw!=a.get("caminho") or raw not in value.get("changed",[]) or raw.startswith(("/",chr(92))) or ":" in raw:continue
+            name=raw.replace(chr(92),"/").split("/")[-1]
+            fmt=e.get("format");digest=e.get("sha256");size=e.get("bytes")
+            if not name or name in {".",".."} or len(name.encode("utf-8"))>180 or any(ord(c)<32 or ord(c)==127 for c in name) or _clean(name,180)!=name:continue
+            if not isinstance(fmt,str) or not re.fullmatch(r"[A-Z0-9]{1,12}",fmt) or not isinstance(digest,str) or not re.fullmatch(r"[a-f0-9]{64}",digest) or type(size) is not int or not 0<=size<=1_000_000:continue
+            artifacts.append({"name":name,"format":fmt,"sha256":digest,"bytes":size,"validated":True})
+            if len(artifacts)>=32:break
+        return {"artifacts":artifacts,"counts":counts,"delivery_incomplete":value.get("delivery_incomplete") is True}
+    except Exception:return {}
 
 def _job(value, source):
     # Explicit allowlist: never return raw scopes, provider configuration,

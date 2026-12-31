@@ -22,6 +22,10 @@
   function lockComposer(message) { stale = true; disableSend(); setStatus(message); }
   function replacePanel(panel, replacement) {
     if (!panel || !replacement || panel.outerHTML === replacement.outerHTML) return;
+    if(panel.dataset.livePanel==="presence"){
+      const a=panel.querySelector(".neural-orb"),b=replacement.querySelector(".neural-orb");
+      if(a&&b&&a.dataset.patyLook===b.dataset.patyLook){a.dataset.state=b.dataset.state;a.dataset.patyTheme=b.dataset.patyTheme;const state=panel.querySelector('[role=status]'),nextState=replacement.querySelector('[role=status]');if(state&&nextState)state.textContent=nextState.textContent;return;}
+    }
     const timeline = panel.dataset.livePanel === "history";
     const scroll = timeline ? panel.scrollTop : 0;
     const nearEnd = timeline && panel.scrollHeight - panel.clientHeight - scroll < 48;

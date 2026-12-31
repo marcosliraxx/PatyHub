@@ -7,6 +7,27 @@ function entitlement(array $u): bool {return ($u['status']??'')==='active'&&(($u
 function acc_secret(mixed $v): bool {return is_string($v)&&preg_match('/^[A-Za-z0-9_-]{32,128}$/D',$v)===1;}
 function acc_id(mixed $v): bool {return is_string($v)&&preg_match('/^[a-f0-9]{32}$/D',$v)===1;}
 function acc_str(mixed $v,int $max): string {if(!is_string($v)||!preg_match('//u',$v))return ''; $v=substr($v,0,$max);while($v!==''&&!preg_match('//u',$v))$v=substr($v,0,-1);return $v;}
+// Structured, narrowly bounded receipt; no raw path, file bytes or model output.
+function acc_task_receipt(mixed $raw):?string {
+ if(!is_array($raw))return null;
+ $counts=[];foreach(['concluida','pendente','bloqueada','incerta','recusada','agents_total','agents_done'] as $k){$n=$raw['counts'][$k]??0;$counts[$k]=is_int($n)&&$n>=0?min($n,1024):0;}
+ $items=[];foreach(array_slice(is_array($raw['artifacts']??null)?$raw['artifacts']:[],0,32) as $a){
+  if(!is_array($a)||($a['validated']??false)!==true)continue;
+  $name=$a['name']??null;$fmt=$a['format']??null;$digest=$a['sha256']??null;$bytes=$a['bytes']??null;
+  if(!is_string($name)||$name===''||strlen($name)>720||!preg_match('//u',$name)||str_contains($name,chr(92))||str_contains($name,'/')||str_contains($name,':')||preg_match('~[\x00-\x1f\x7f]~u',$name)||in_array($name,['.','..'],true))continue;
+  if(!is_string($fmt)||!preg_match('/^[A-Z0-9]{1,12}$/D',$fmt)||!is_string($digest)||!preg_match('/^[a-f0-9]{64}$/D',$digest)||!is_int($bytes)||$bytes<0||$bytes>1000000)continue;
+  $items[]=['name'=>$name,'format'=>$fmt,'sha256'=>$digest,'bytes'=>$bytes,'validated'=>true];
+ }
+ return json_encode(['counts'=>$counts,'artifacts'=>$items,'delivery_incomplete'=>($raw['delivery_incomplete']??false)===true],JSON_UNESCAPED_UNICODE|JSON_INVALID_UTF8_SUBSTITUTE);
+}
+function portal_task_controls(array $d,array $job):array {
+ if(!acc_online($d)||!empty($d['paused'])||empty($d['allow_task_control'])||!acc_id($d['task_control_revision']??null)||($job['delivery']??'')!=='accepted'||!in_array($job['kind']??'', ['mission','computer'],true))return [];
+ $status=$job['job_status']??'';$kind=$job['kind'];$hold=!empty($job['job_hold']);$out=[];
+ if(in_array($status,['queued','running','paused','dispatching'],true))$out[]='cancel';
+ if(($status==='queued'&&!$hold)||($status==='running'&&$kind==='mission'))$out[]='pause';
+ if(($status==='queued'&&$hold)||($status==='paused'&&$kind==='mission'))$out[]='resume';
+ return $out;
+}
 function acc_update_terminal(array $j):bool {return in_array($j['delivery']??'', ['rejected','expired','cancelled'],true)||in_array($j['job_status']??'', ['completed','success','up_to_date','failed','error','cancelled','interrupted','interrompida','rejected'],true);}
 function acc_online(array $d): bool {return (bool)$d['active']&&!(bool)$d['revoked']&&time()-(int)$d['last_seen']<30;}
 function acc_tx(callable $cb): mixed { $p=db();$p->beginTransaction();try{$out=$cb();$p->commit();return $out;}catch(Throwable $e){$p->rollBack();throw $e;} }
@@ -33,7 +54,7 @@ function acc_identity(array $u,array $p=[]): array {
     return $out;
 }
 function acc_owned(int $uid,int $id,bool $lock=false): array {
-    $d=q('SELECT id,user_id,name,generation,active,revoked,paused,last_seen,allow_mission,allow_computer,allow_chat,allow_history,allow_update,allow_settings,client_version FROM ph_devices WHERE id=? AND user_id=?'.($lock?' FOR UPDATE':''),[$id,$uid])->fetch();
+    $d=q('SELECT id,user_id,name,generation,active,revoked,paused,last_seen,allow_mission,allow_computer,allow_chat,allow_history,allow_update,allow_settings,allow_task_control,task_control_revision,client_version FROM ph_devices WHERE id=? AND user_id=?'.($lock?' FOR UPDATE':''),[$id,$uid])->fetch();
     if(!$d)throw new DomainException('Computador não encontrado.');return $d;
 }
 function acc_retire(int $id): void {
@@ -57,7 +78,7 @@ function acc_web_action(string $a,array $u): never {
     if($a!=='device_revoke'&&!entitlement($u))throw new DomainException('Ative um plano antes de usar a Central.');
     $id=filter_var(txt('device',20),FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);if($id===false)throw new DomainException('Computador inválido.');
     if($a==='device_revoke'){
-        acc_tx(function()use($u,$id){q('SELECT id FROM ph_users WHERE id=? FOR UPDATE',[$u['id']]);acc_owned((int)$u['id'],$id,true);q('UPDATE ph_devices SET active=0,revoked=1,last_seen=0,allow_mission=0,allow_computer=0,allow_chat=0,allow_history=0,allow_update=0,allow_settings=0,client_version="",generation="" WHERE id=?',[$id]);acc_retire($id);history_clear($id);settings_clear($id);});
+        acc_tx(function()use($u,$id){q('SELECT id FROM ph_users WHERE id=? FOR UPDATE',[$u['id']]);acc_owned((int)$u['id'],$id,true);q('UPDATE ph_devices SET active=0,revoked=1,last_seen=0,allow_mission=0,allow_computer=0,allow_chat=0,allow_history=0,allow_update=0,allow_settings=0,allow_task_control=0,task_control_revision="",client_version="",generation="" WHERE id=?',[$id]);acc_retire($id);history_clear($id);settings_clear($id);});
         notice('Computador desconectado. Tarefas já recebidas devem ser gerenciadas na Central.');go('devices');
     }
     if($a==='device_pause'||$a==='device_resume'){
@@ -93,6 +114,22 @@ function acc_web_action(string $a,array $u): never {
         });
         $returnChat=$_POST['return_chat']??'';$returnChat=is_string($returnChat)&&($returnChat==='new'||history_id($returnChat))?$returnChat:'';
         notice($a==='device_update'?'Atualização solicitada ao computador. Acompanhe o estado real.':'Atualização cancelada antes do envio.');go('operation',$id,$returnChat);
+    }
+    if($a==='device_job_control'){
+        $rid=txt('request_id',32);$target=txt('job',32);$op=txt('operation',20);
+        if(!acc_id($rid)||!acc_id($target)||!in_array($op,['cancel','pause','resume'],true))throw new DomainException('Controle inválido.');
+        acc_tx(function()use($u,$id,$rid,$target,$op){
+            acc_lock_user((int)$u['id']);$d=acc_owned((int)$u['id'],$id,true);
+            $job=q("SELECT id,kind,delivery,job_status,job_hold FROM ph_device_jobs WHERE id=? AND device_id=? AND generation=? AND kind IN ('mission','computer')",[$target,$id,$d['generation']])->fetch();
+            if(!$job||!in_array($op,portal_task_controls($d,$job),true))throw new DomainException('Controle não autorizado no estado atual.');
+            $obj=json_encode(['target'=>$target,'operation'=>$op,'revision'=>$d['task_control_revision']],JSON_UNESCAPED_UNICODE);
+            $old=q('SELECT kind,objective FROM ph_device_jobs WHERE id=? AND device_id=? AND generation=?',[$rid,$id,$d['generation']])->fetch();
+            if($old){if($old['kind']!=='control'||$old['objective']!==$obj)throw new DomainException('Identificador utilizado.');return;}
+            if((int)q("SELECT COUNT(*) FROM ph_device_jobs WHERE device_id=? AND generation=? AND delivery IN ('pending','sent')",[$id,$d['generation']])->fetchColumn()>=10)throw new DomainException('Fila de envio cheia.');
+            q("INSERT INTO ph_device_jobs (id,device_id,generation,kind,objective,created) VALUES (?,?,?,?,?,?)",[$rid,$id,$d['generation'],'control',$obj,time()]);
+        });
+        notice('Controle solicitado. Aguarde a confirmação da Central.');
+        if(PHP_SAPI!=='cli'){header('Location: /?view=operation&device='.$id.'&mode=mission',true,303);exit;}go('operation',$id);
     }
     if($a==='device_cancel'){
         $rid=txt('job',32);if(!acc_id($rid))throw new DomainException('Tarefa inválida.');
@@ -238,13 +275,13 @@ function acc_device(array $p): array {
         if(!$d||$d['revoked'])throw new DomainException('Dispositivo não autorizado.');
         $id=(int)$d['id'];$g=$p['generation']??null;
         if($a==='disable'){
-            q('UPDATE ph_devices SET active=0,last_seen=0,allow_mission=0,allow_computer=0,allow_chat=0,allow_history=0,allow_update=0,allow_settings=0,client_version="",generation="" WHERE id=?',[$id]);acc_retire($id);history_clear($id);settings_clear($id);return ['ok'=>true];
+            q('UPDATE ph_devices SET active=0,last_seen=0,allow_mission=0,allow_computer=0,allow_chat=0,allow_history=0,allow_update=0,allow_settings=0,allow_task_control=0,task_control_revision="",client_version="",generation="" WHERE id=?',[$id]);acc_retire($id);history_clear($id);settings_clear($id);return ['ok'=>true];
         }
         if(!acc_id($g))throw new DomainException('Solicitação recusada.');
         if($a==='activate'){
             if($d['generation']!==$g||!$d['active']){
                 acc_retire($id);history_clear($id);settings_clear($id);
-                q('UPDATE ph_devices SET generation=?,active=1,last_seen=?,allow_mission=0,allow_computer=0,allow_chat=0,allow_history=0,allow_update=0,allow_settings=0,client_version="" WHERE id=?',[$g,time(),$id]);
+                q('UPDATE ph_devices SET generation=?,active=1,last_seen=?,allow_mission=0,allow_computer=0,allow_chat=0,allow_history=0,allow_update=0,allow_settings=0,allow_task_control=0,task_control_revision="",client_version="" WHERE id=?',[$g,time(),$id]);
             }
             return ['ok'=>true,'licensed'=>true,'account'=>$account];
         }
@@ -255,7 +292,14 @@ function acc_device(array $p): array {
         if($a==='verify')return ['ok'=>true,'licensed'=>true,'account'=>$account];
         if($a==='ack'){
             $ack=$p['ack']??null;if(!is_array($ack)||!acc_id($ack['id']??null)||!is_bool($ack['accepted']??null))throw new DomainException('Solicitação recusada.');
+            $ctrl=q("SELECT objective FROM ph_device_jobs WHERE id=? AND device_id=? AND generation=? AND kind='control' AND delivery IN ('sent','expired')",[$ack['id'],$id,$g])->fetch();
             q("UPDATE ph_device_jobs SET delivery=?,message=? WHERE id=? AND device_id=? AND generation=? AND delivery IN ('pending','sent','expired')",[$ack['accepted']?'accepted':'rejected',acc_str($ack['message']??'',500),$ack['id'],$id,$g]);
+            if($ctrl){
+                $bound=json_decode($ctrl['objective'],true);
+                if(is_array($bound)&&acc_id($bound['target']??null)){
+                    q("UPDATE ph_device_jobs SET message=? WHERE id=? AND device_id=? AND generation=? AND kind IN ('mission','computer') AND delivery='accepted'",[acc_str($ack['message']??'',500),$bound['target'],$id,$g]);
+                }
+            }
             if(!empty($d['allow_history'])&&$ack['accepted']&&history_id($ack['chat_id']??null))q("UPDATE ph_device_jobs SET chat_id=? WHERE id=? AND device_id=? AND generation=? AND kind='chat' AND chat_id IS NOT NULL AND (chat_id='' OR chat_id=?)",[$ack['chat_id'],$ack['id'],$id,$g,$ack['chat_id']]);
             return ['ok'=>true];
         }
@@ -263,6 +307,16 @@ function acc_device(array $p): array {
         $pol=$s['policy']??[];if(!is_array($pol))$pol=[];
         $version=$s['client_version']??'';$version=is_string($version)&&preg_match('/^v?\d+\.\d+\.\d+(?:[-+][a-zA-Z0-9.-]{1,20})?$/D',$version)&&strlen($version)<=32?$version:'';
         q('UPDATE ph_devices SET last_seen=?,allow_mission=?,allow_computer=?,allow_chat=?,client_version=? WHERE id=?',[time(),($pol['mission']??false)===true?1:0,($pol['computer']??false)===true?1:0,($pol['chat']??false)===true?1:0,$version,$id]);
+        $controlAdvertised=array_key_exists('control',$pol);
+        $control=($pol['control']??false)===true&&acc_id($s['control_revision']??null);
+        $revision=$control?$s['control_revision']:'';
+        $changed=$control!==!empty($d['allow_task_control'])||$revision!==($d['task_control_revision']??'');
+        if($changed){
+            q('UPDATE ph_devices SET allow_task_control=?,task_control_revision=? WHERE id=?',[$control?1:0,$revision,$id]);
+            // Commands queued under the previous grant never become valid again.
+            q("UPDATE ph_device_jobs SET delivery='rejected',message='Controle revogado na Central.' WHERE device_id=? AND generation=? AND kind='control' AND delivery IN ('pending','sent')",[$id,$g]);
+        }
+        $pol['control']=$control;
         $update=($pol['update']??false)===true;if($update!==!empty($d['allow_update']))q('UPDATE ph_devices SET allow_update=? WHERE id=?',[$update?1:0,$id]);
         $settings=($pol['settings']??false)===true;if($settings!==!empty($d['allow_settings']))q('UPDATE ph_devices SET allow_settings=? WHERE id=?',[$settings?1:0,$id]);
         if(!$settings){if(!empty($d['allow_settings']))settings_clear($id);}elseif(isset($s['config_sync'])){try{$configOk=settings_sync($id,$g,$s['config_sync']);}catch(DomainException|TypeError|JsonException){$configOk=false;}} 
@@ -273,6 +327,9 @@ function acc_device(array $p): array {
         if(is_array($s['jobs']??null))foreach(array_slice($s['jobs'],0,30) as $j){
             if(!is_array($j)||!acc_id($j['request_id']??null))continue;
             q("UPDATE ph_device_jobs SET delivery='accepted',job_status=?,progress=?,result=?,error=? WHERE id=? AND device_id=? AND generation=? AND delivery IN ('sent','accepted','expired')",[acc_str($j['status']??'',60),acc_str($j['progress']??'',1200),acc_str($j['result']??'',12000),acc_str($j['error']??'',2000),$j['request_id'],$id,$g]);
+            if(array_key_exists('task_receipt',$j)){
+                q("UPDATE ph_device_jobs SET evidence_json=?,job_hold=? WHERE id=? AND device_id=? AND generation=? AND kind IN ('mission','computer') AND delivery='accepted'",[acc_task_receipt($j['task_receipt']),($j['hold']??false)===true?1:0,$j['request_id'],$id,$g]);
+            }
             if($history&&history_id($j['chat_id']??null))q("UPDATE ph_device_jobs SET chat_id=? WHERE id=? AND device_id=? AND generation=? AND kind='chat' AND chat_id IS NOT NULL AND (chat_id='' OR chat_id=?)",[$j['chat_id'],$j['request_id'],$id,$g,$j['chat_id']]);
         }
         q("UPDATE ph_device_jobs SET delivery='expired',message='Sem confirmação; confira a fila local.' WHERE device_id=? AND delivery IN ('pending','sent') AND created<?",[$id,time()-90]);
@@ -283,7 +340,7 @@ function acc_device(array $p): array {
         if($j){q("UPDATE ph_device_jobs SET delivery='sent',sent=? WHERE id=? AND device_id=?",[time(),$j['id'],$id]);$j['generation']=$g;}
         // Confirm what was committed on this same authenticated device, not
         // merely what the client requested. A portal pause is independent.
-        $effective=acc_owned((int)$hint['user_id'],$id);$policyAck=[];foreach(['chat','history','update','settings'] as $key)$policyAck[$key]=!empty($effective['allow_'.$key]);
+        $effective=acc_owned((int)$hint['user_id'],$id);$policyAck=[];foreach(['chat','history','update','settings'] as $key)$policyAck[$key]=!empty($effective['allow_'.$key]);if($controlAdvertised)$policyAck['control']=!empty($effective['allow_task_control']);
         return ['ok'=>true,'licensed'=>true,'command'=>$j?:null,'account'=>$account,'policy_ack'=>$policyAck]+(($historyOk??true)?[]:['history_ok'=>false])+(isset($configOk)?['config_ok'=>$configOk]:[]);
     });
 }

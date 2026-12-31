@@ -106,19 +106,37 @@ function q(string $sql,array $p=[]): Result {
     if(str_starts_with($s,'insert into ph_devices')){
         $id=++$d->last;
         $d->devices[$id]=['id'=>$id,'user_id'=>(int)$p[0],'name'=>$p[1],'token_hash'=>$p[2],'generation'=>$p[3],
-            'active'=>0,'revoked'=>0,'paused'=>0,'last_seen'=>0,'allow_mission'=>0,'allow_computer'=>0,'allow_chat'=>0,'allow_history'=>0,'allow_update'=>0,'allow_settings'=>0,'client_version'=>''];
+            'active'=>0,'revoked'=>0,'paused'=>0,'last_seen'=>0,'allow_mission'=>0,'allow_computer'=>0,'allow_chat'=>0,'allow_history'=>0,'allow_update'=>0,'allow_settings'=>0,'allow_task_control'=>0,'task_control_revision'=>'','client_version'=>''];
         return new Result;
     }
     if(str_starts_with($s,'update ph_devices set active=0')){
-        $id=(int)$p[0];$v=['active'=>0,'last_seen'=>0,'allow_mission'=>0,'allow_computer'=>0,'allow_chat'=>0,'allow_history'=>0,'allow_update'=>0,'allow_settings'=>0,'client_version'=>'','generation'=>''];
+        $id=(int)$p[0];$v=['active'=>0,'last_seen'=>0,'allow_mission'=>0,'allow_computer'=>0,'allow_chat'=>0,'allow_history'=>0,'allow_update'=>0,'allow_settings'=>0,'allow_task_control'=>0,'task_control_revision'=>'','client_version'=>'','generation'=>''];
         if(str_contains($s,'revoked=1'))$v['revoked']=1;
         $d->devices[$id]=array_replace($d->devices[$id],$v);return new Result;
     }
     if(str_starts_with($s,'update ph_devices set generation=?,active=1')){
-        $id=(int)$p[2];$d->devices[$id]=array_replace($d->devices[$id],['generation'=>$p[0],'active'=>1,'last_seen'=>$p[1],'allow_mission'=>0,'allow_computer'=>0,'allow_chat'=>0,'allow_history'=>0,'allow_update'=>0,'allow_settings'=>0,'client_version'=>'']);return new Result;
+        $id=(int)$p[2];$d->devices[$id]=array_replace($d->devices[$id],['generation'=>$p[0],'active'=>1,'last_seen'=>$p[1],'allow_mission'=>0,'allow_computer'=>0,'allow_chat'=>0,'allow_history'=>0,'allow_update'=>0,'allow_settings'=>0,'allow_task_control'=>0,'task_control_revision'=>'','client_version'=>'']);return new Result;
     }
     if(str_starts_with($s,'update ph_devices set last_seen=?')){
         $id=(int)$p[5];$d->devices[$id]=array_replace($d->devices[$id],['last_seen'=>$p[0],'allow_mission'=>$p[1],'allow_computer'=>$p[2],'allow_chat'=>$p[3],'client_version'=>$p[4]]);return new Result;
+    }
+    if(str_starts_with($s,'update ph_devices set allow_task_control=0,task_control_revision=')&&str_contains($s,'where user_id=?')){
+        foreach($d->devices as &$row)if($row['user_id']===(int)$p[0]){$row['allow_task_control']=0;$row['task_control_revision']='';}unset($row);return new Result;
+    }
+    if(str_starts_with($s,'select id from ph_devices where user_id=?'))return new Result($d->selectDevices(fn($row)=>$row['user_id']===(int)$p[0]));
+    if(str_starts_with($s,'update ph_devices set allow_task_control=?')){$d->devices[(int)$p[2]]['allow_task_control']=$p[0];$d->devices[(int)$p[2]]['task_control_revision']=$p[1];return new Result;}
+    if(str_starts_with($s,'update ph_device_jobs set delivery=rejected,message=controle revogado')){
+        foreach($d->jobs as &$j)if($j['device_id']==(int)$p[0]&&$j['generation']===$p[1]&&$j['kind']==='control'&&in_array($j['delivery'],['pending','sent'],true))$j['delivery']='rejected';unset($j);return new Result;
+    }
+    if(str_starts_with($s,'update ph_device_jobs set evidence_json=?')){
+        [$json,$hold,$id,$device,$gen]=$p;$j=$d->jobs[$id]??null;
+        if($j&&$j['device_id']==(int)$device&&$j['generation']===$gen&&in_array($j['kind'],['mission','computer'],true)&&$j['delivery']==='accepted'){$d->jobs[$id]['evidence_json']=$json;$d->jobs[$id]['job_hold']=$hold;}
+        return new Result;
+    }
+    if(str_starts_with($s,'update ph_device_jobs set message=? where id=?')){
+        [$message,$id,$device,$gen]=$p;$j=$d->jobs[$id]??null;
+        if($j&&$j['device_id']==(int)$device&&$j['generation']===$gen&&in_array($j['kind'],['mission','computer'],true)&&$j['delivery']==='accepted')$d->jobs[$id]['message']=$message;
+        return new Result;
     }
     if(str_starts_with($s,'update ph_devices set allow_settings=?')){$d->devices[(int)$p[1]]['allow_settings']=$p[0];return new Result;}
     if(str_starts_with($s,'update ph_devices set allow_update=?')){$d->devices[(int)$p[1]]['allow_update']=$p[0];return new Result;}
@@ -126,7 +144,10 @@ function q(string $sql,array $p=[]): Result {
         $d->devices[(int)$p[1]]['name']=$p[0];return new Result;
     }
     if(str_starts_with($s,'select ')&&str_contains($s,'from ph_device_jobs where id=? and device_id=?')){
-        $r=$d->jobs[$p[0]]??null;if(str_starts_with($s,'select chat_id '))return new Result($r&&$r['device_id']==(int)$p[1]&&$r['generation']===$p[2]?($r['chat_id']??false):false);return new Result($r&&$r['device_id']==(int)$p[1]?$r:false);
+        $r=$d->jobs[$p[0]]??null;
+        if(str_starts_with($s,'select objective from ph_device_jobs')&&str_contains($s,'kind=control'))return new Result($r&&$r['device_id']==(int)$p[1]&&$r['generation']===$p[2]&&$r['kind']==='control'&&in_array($r['delivery'],['sent','expired'],true)?['objective'=>$r['objective']]:false);
+        if(str_starts_with($s,'select id,kind,delivery,job_status,job_hold'))return new Result($r&&$r['device_id']==(int)$p[1]&&$r['generation']===$p[2]&&in_array($r['kind'],['mission','computer'],true)?$r:false);
+        if(str_starts_with($s,'select chat_id '))return new Result($r&&$r['device_id']==(int)$p[1]&&$r['generation']===$p[2]?($r['chat_id']??false):false);return new Result($r&&$r['device_id']==(int)$p[1]?$r:false);
     }
     if(str_starts_with($s,'select id,delivery,job_status from ph_device_jobs where device_id=?')){ $r=array_values(array_filter($d->jobs,fn($j)=>$j['device_id']===(int)$p[0]&&$j['generation']===$p[1]&&$j['kind']==='update'&&in_array($j['delivery'],['pending','sent','accepted'],true)&&!acc_update_terminal($j)));usort($r,fn($a,$b)=>[$b['created'],$b['id']]<=>[$a['created'],$a['id']]);return new Result($r[0]??false); }
     if(str_starts_with($s,'update ph_device_jobs set delivery=cancelled,message=atualização cancelada')){ $j=$d->jobs[$p[0]]??null;if($j&&$j['device_id']===(int)$p[1]&&$j['generation']===$p[2]&&$j['kind']==='update'&&$j['delivery']==='pending'){$d->jobs[$p[0]]['delivery']='cancelled';return new Result(1);}return new Result(0); }
@@ -320,6 +341,40 @@ $badShape=['snapshot'=>['policy'=>['settings'=>true,'mission'=>true],'config_syn
 rejects(fn()=>submit($a,$ida,str_repeat('8',32),'settings','arbitrary command'),'generic submit cannot invoke settings');
 $answer=device($ta,$ga,'poll',$policy);check(!$db->devices[$ida]['allow_settings'],'legacy/withdrawn settings permission disabled');check($answer['policy_ack']===['chat'=>false,'history'=>false,'update'=>false,'settings'=>false],'withdrawn and omitted flags acknowledged false');
 rejects(fn()=>device($ta,$ga,'settings_fetch',['request_id'=>str_repeat('8',32),'offset'=>0]),'settings fetch disabled after opt-out');
+// Remote receipt/control uses exact current-generation job and explicit local opt-in.
+$controlTarget=substr(hash('sha256','fixture-control-target'),0,32);$controlId=substr(hash('sha256','fixture-control-command'),0,32);
+submit($a,$ida,$controlTarget);
+device($ta,$ga,'poll',$policy);
+device($ta,$ga,'ack',['ack'=>['id'=>$controlTarget,'accepted'=>true]]);
+$receipt=['counts'=>['concluida'=>1,'agents_total'=>2,'agents_done'=>2],'artifacts'=>[
+ ['name'=>'Planilha.xlsx','format'=>'XLSX','sha256'=>str_repeat('a',64),'bytes'=>123,'validated'=>true,'raw'=>'never forwarded'],
+ ['name'=>'C:'.chr(92).'Private.xlsx','format'=>'XLSX','sha256'=>str_repeat('b',64),'bytes'=>20,'validated'=>true],
+ ['name'=>'bad.xlsx','format'=>'XLSX','sha256'=>'bad','bytes'=>5,'validated'=>true]],'delivery_incomplete'=>false];
+$snap=['snapshot'=>['policy'=>['mission'=>true,'control'=>false],'jobs'=>[['request_id'=>$controlTarget,'kind'=>'mission','status'=>'queued','hold'=>false,'task_receipt'=>$receipt]]]];
+device($ta,$ga,'poll',$snap);
+$row=json_decode($db->jobs[$controlTarget]['evidence_json'],true);check(count($row['artifacts'])===1&&$row['artifacts'][0]['name']==='Planilha.xlsx'&&!isset($row['artifacts'][0]['raw']),'validated task receipt is bounded and strips paths/private fields');
+function task_control_request(array $u,int $device,string $target,string $rid,string $op):void{
+ $_POST=['device'=>(string)$device,'job'=>$target,'request_id'=>$rid,'operation'=>$op];try{acc_web_action('device_job_control',$u);}catch(Redirected $r){}
+}
+rejects(fn()=>task_control_request($a,$ida,$controlTarget,$controlId,'pause'),'old device cannot control without explicit local grant');
+$snap['snapshot']['policy']['control']=true;$snap['snapshot']['control_revision']=str_repeat('f',32);
+check(device($ta,$ga,'poll',$snap)['policy_ack']['control']===true,'local task control capability acknowledged');
+rejects(fn()=>task_control_request($b,$ida,$controlTarget,$controlId,'pause'),'wrong account cannot control task');
+task_control_request($a,$ida,$controlTarget,$controlId,'pause');
+$command=device($ta,$ga,'poll',$snap)['command'];check($command['kind']==='control'&&$command['id']===$controlId&&json_decode($command['objective'],true)===['target'=>$controlTarget,'operation'=>'pause','revision'=>str_repeat('f',32)],'control only targets existing relay request');
+device($ta,$ga,'ack',['ack'=>['id'=>$controlId,'accepted'=>true,'message'=>'Pausa aplicada']]);
+check($db->jobs[$controlTarget]['message']==='Pausa aplicada'&&$db->jobs[$controlTarget]['job_status']==='queued','control acknowledgement attached to target without claiming execution status');
+$snap['snapshot']['jobs'][0]['hold']=true;device($ta,$ga,'poll',$snap);
+check(in_array('resume',portal_task_controls($db->devices[$ida],$db->jobs[$controlTarget]),true),'held queue job exposes resume');
+$staleControl=substr(hash('sha256','fixture-stale-grant'),0,32);
+task_control_request($a,$ida,$controlTarget,$staleControl,'resume');
+$snap['snapshot']['control_revision']=str_repeat('e',32);
+check(device($ta,$ga,'poll',$snap)['command']===null&&$db->jobs[$staleControl]['delivery']==='rejected','previous grant control retired before dispatch after regrant');
+device($tb,$gb,'poll',['snapshot'=>['policy'=>['control'=>true],'control_revision'=>str_repeat('d',32)]]);
+settings_clear_user((int)$a['id']);
+check($db->devices[$ida]['allow_task_control']===0&&$db->devices[$ida]['task_control_revision']===''&&$db->devices[$idb]['allow_task_control']===1,'account-wide password/block cleanup revokes only owned task-control grants');
+$snap['snapshot']['policy']['control']=false;device($ta,$ga,'poll',$snap);
+rejects(fn()=>task_control_request($a,$ida,$controlTarget,str_repeat('c',32),'resume'),'revocation prevents control');
 $rid3=str_repeat('3',32);submit($a,$ida,$rid3);
 device($ta,$gc,'activate');
 check($db->jobs[$rid3]['delivery']==='cancelled','generation change retires pending tasks');

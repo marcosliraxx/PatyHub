@@ -8,7 +8,7 @@ import base64, binascii, hashlib, json, re, secrets, threading, time, ssl, socke
 from urllib.request import Request, build_opener, HTTPRedirectHandler, ProxyHandler
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit, urlencode
-from .remote_dashboard import RemoteError, _job, _submit_allowed
+from .remote_dashboard import RemoteError, _job, _submit_allowed, _task_receipt
 from .store import StoreError, protect, unprotect
 from .hosted_chat_sync import ChatMirror
 
@@ -21,7 +21,7 @@ NATIVE_TOKEN = DEFAULT_ORIGIN + "/index.php?device_token=1"
 NATIVE_VERIFICATION = DEFAULT_ORIGIN + "/?view=native_authorize&request="
 NATIVE_CLIENT = "patyhub-windows"
 NATIVE_GRANT = "urn:ietf:params:oauth:grant-type:device_code"
-NATIVE_UA = "PatyHubPremium/4.0.30 (native device authorization)"
+NATIVE_UA = "PatyHubPremium/4.0.31 (native device authorization)"
 
 
 def account_mode(rec):
@@ -86,7 +86,7 @@ class HostedMobile:
 
     def _record(self):
         try:return self.store.get("remote",CONFIG)
-        except StoreError:return {"id":CONFIG,"enabled":False,"origin":DEFAULT_ORIGIN,"jobs":{},"generation":""}
+        except StoreError:return {"id":CONFIG,"enabled":False,"origin":DEFAULT_ORIGIN,"jobs":{},"task_controls":{},"generation":""}
 
     def _write(self,rec):
         try:self.store.modify("remote",CONFIG,lambda d:d.update(rec))
@@ -278,7 +278,7 @@ class HostedMobile:
                 self._save_browser(rec,None)
                 raise RemoteError("O servidor não confirmou a mesma conta licenciada deste perfil.")
             candidate={"id":CONFIG,"origin":DEFAULT_ORIGIN,"mode":"account","device_name":p["name"],
-                "sealed":self.seal(token),"enabled":False,"jobs":{},"generation":p["generation"]}
+                "sealed":self.seal(token),"enabled":False,"jobs":{},"task_controls":{},"generation":p["generation"]}
             # Existing JSON activation remains the authentic operational path.
             # A 406 here is a blocker, not grounds for alternate/spoofed traffic.
             response=self._call(candidate,"activate",generation=p["generation"])
@@ -407,7 +407,7 @@ class HostedMobile:
         total=self._config_total if saved_settings else 0
         sent=min(total,self.remote_settings.offset) if saved_settings else 0
         if saved_settings and self.remote_settings.gen!=rec.get("generation"):sent=0;total=0
-        return {"confirmed":fresh,**{key:flags.get(key) for key in ("chat","history","update","settings")},
+        return {"confirmed":fresh,**{key:flags.get(key) for key in ("chat","history","update","settings","control")},
                 "config_state":state,"config_sent_bytes":sent,"config_total_bytes":total}
 
     def _record_portal_ack(self,rec,answer,snapshot):
@@ -417,7 +417,7 @@ class HostedMobile:
         # Older servers return no acknowledgement. Never infer a server grant
         # from the client's outgoing request or a generic HTTP success.
         keys={"chat","history","update","settings"}
-        if not isinstance(ack,dict) or set(ack)!=keys or any(type(ack[k]) is not bool for k in keys):
+        if not isinstance(ack,dict) or set(ack) not in (keys,keys|{"control"}) or any(type(v) is not bool for v in ack.values()):
             self._portal_ack=None;return
         if self._portal_ack_generation!=rec["generation"]:
             self._config_state="waiting";self._config_total=0
@@ -445,6 +445,8 @@ class HostedMobile:
                     "message":self.message,"raw_screen":False,"remote_chat":self._chat_allowed(rec),"sync_history":self._history_allowed(rec),"remote_update":self.remote_updates.granted(rec),"remote_update_supported":self.remote_updates.supported(),"remote_settings":self.remote_settings.granted(rec),
                     "remote_update_saved":bool(account_mode(rec) and rec.get("enabled") and rec.get("generation") and rec.get("update_generation")==rec["generation"] and rec.get("remote_update_enabled") is True),
                     "remote_settings_saved":bool(account_mode(rec) and rec.get("enabled") and rec.get("generation") and rec.get("settings_generation")==rec["generation"] and rec.get("remote_settings_enabled") is True),
+                    "remote_task_control_saved":self._task_control_saved(rec),
+                    "remote_task_control":self._task_control_allowed(rec),
                     "portal_permissions":self._portal_permissions(rec)}
 
     def enroll_account(self,email,password,name):
@@ -497,7 +499,7 @@ class HostedMobile:
             # Use the exact same generation for an idempotent activation after
             # a lost response. Identity is only verified by the token response.
             candidate={"id":CONFIG,"origin":DEFAULT_ORIGIN,"mode":"account","device_name":name,
-                       "sealed":sealed,"enabled":False,"jobs":{},"generation":generation}
+                       "sealed":sealed,"enabled":False,"jobs":{},"task_controls":{},"generation":generation}
             try:
                 response=self._call(candidate,"activate",generation=generation)
             except RemoteError as exc:
@@ -574,6 +576,16 @@ class HostedMobile:
                 if set(data)!={"action","confirmed"} or data["confirmed"] is not True or not self.access_verified():
                     raise RemoteError("Confirme o acesso do portal.")
                 self._portal_defaults(rec)
+                return self.settings()
+            if action=="remote_task_control":
+                on=data.get("enabled")
+                if set(data)!={"action","enabled","confirmed"} or type(on) is not bool or data.get("confirmed") is not True:
+                    raise RemoteError("Confirme o controle de tarefas enviadas pelo portal.")
+                if on and (not account_mode(rec) or not rec.get("enabled") or not self.access_verified()):
+                    raise RemoteError("Conecte uma Conta PatyHub antes de autorizar controles remotos.")
+                rec.update(remote_task_control_enabled=on,task_control_generation=rec.get("generation") if on else "",
+                           task_control_revision=secrets.token_hex(16) if on else "")
+                self._write(rec);self.wake.set()
                 return self.settings()
             if action=="remote_settings":
                 try:self.remote_settings.configure(rec,data)
@@ -676,13 +688,13 @@ class HostedMobile:
                     if is_account:payload["device_name"]=name
                     try:self.request(ACCOUNT_ENDPOINT if is_account else url,payload)
                     except RemoteError as exc:raise RemoteError("Cadastro: "+str(exc)) from None
-                    rec={"id":CONFIG,"origin":url,"mode":mode,"device_name":name,"sealed":sealed,"enabled":False,"jobs":{},"generation":generation,
+                    rec={"id":CONFIG,"origin":url,"mode":mode,"device_name":name,"sealed":sealed,"enabled":False,"jobs":{},"task_controls":{},"generation":generation,
                          "pending_origin":"","pending_sealed":"","pending_mode":"","pending_digest":"","pending_generation":"","enrollment_digest":digest if is_account else "","sealed_account":""}
                     self._write(rec)
                 generation=secrets.token_hex(16)
                 try:response=self._call(rec,"activate",generation=generation)
                 except RemoteError as exc:raise RemoteError("Ativação: "+str(exc)) from None
-                rec.update(enabled=True,generation=generation,jobs={},enrollment_digest="")
+                rec.update(enabled=True,generation=generation,jobs={},task_controls={},enrollment_digest="")
                 self._account_from_response(rec,response)
                 self._write(rec);self.message="Computador conectado à Conta PatyHub. Entre na mesma conta pelo celular." if is_account else "Servidor próprio conectado. Gere um código para o celular."
                 self.connected=True;self.last=time.monotonic();self.wake.set()
@@ -701,7 +713,7 @@ class HostedMobile:
                 if not rec.get("enabled"):raise RemoteError("Acesso próprio desativado.")
                 # Rotate locally before discussing remote revocation, preventing
                 # execution of previously issued commands even if server is down.
-                gen=secrets.token_hex(16);rec.update(enabled=False,generation="",jobs={});self._write(rec)
+                gen=secrets.token_hex(16);rec.update(enabled=False,generation="",jobs={},task_controls={},remote_task_control_enabled=False,task_control_generation="");self._write(rec)
                 self.connected=False;self.identity_confirmed=False
                 response=self._call(rec,"activate",generation=gen)
                 self._account_from_response(rec,response)
@@ -825,9 +837,13 @@ class HostedMobile:
         for rid,local_id in list(mapped.items())[-30:]:
             if local_id in by_id:
                 j=_job(by_id[local_id],"queue")
-                jobs.append({"request_id":rid,"kind":j["kind"],"status":j["status"],
+                entry={"request_id":rid,"kind":j["kind"],"status":j["status"],
                              "progress":j["progress"][:300],"result":j["result"][:3000],
-                             "error":j["error"][:500]})
+                             "error":j["error"][:500]}
+                if account_mode(rec):
+                    entry["task_receipt"]=_task_receipt(self.store,by_id[local_id],"queue")
+                    entry["hold"]=j["hold"]
+                jobs.append(entry)
         enabled=not getattr(self.engine,"closing",False)
         if account_mode(rec):
             from . import __version__
@@ -836,7 +852,8 @@ class HostedMobile:
             setting_jobs=self.remote_settings.snapshot(rec)
             history=self._history_allowed(rec);settings=self.remote_settings.granted(rec)
             special=updates+setting_jobs
-            snapshot={"policy":{"mission":enabled and _submit_allowed(policy,"mission"),"computer":enabled and _submit_allowed(policy,"computer"),"chat":self._chat_allowed(rec),"history":history,"update":self.remote_updates.allowed(rec),"settings":settings},
+            snapshot={"policy":{"mission":enabled and _submit_allowed(policy,"mission"),"computer":enabled and _submit_allowed(policy,"computer"),"chat":self._chat_allowed(rec),"history":history,"update":self.remote_updates.allowed(rec),"settings":settings,"control":self._task_control_allowed(rec)},
+                      "control_revision":rec["task_control_revision"] if self._task_control_allowed(rec) else "",
                       "client_version":__version__,"jobs":self._mixed_jobs(chats,jobs)[:max(0,30-len(special))]+special}
             if history:snapshot["chat_sync"]=self.chat_mirror.build(self.store,rec["generation"])
             else:self.chat_mirror.reset()
@@ -862,6 +879,53 @@ class HostedMobile:
         return {"policy":{"mission":enabled and _submit_allowed(policy,"mission"),
                           "computer":enabled and _submit_allowed(policy,"computer")},"jobs":jobs}
 
+    def _task_control_saved(self,rec):
+        return bool(account_mode(rec) and rec.get("enabled") and rec.get("generation") and
+                    rec.get("remote_task_control_enabled") is True and rec.get("task_control_generation")==rec["generation"] and
+                    isinstance(rec.get("task_control_revision"),str) and RID.fullmatch(rec["task_control_revision"]))
+
+    def _task_control_allowed(self,rec):
+        return bool(self._task_control_saved(rec) and self.access_verified() and not getattr(self.engine,"closing",False))
+
+    def _control_remote_job(self,rec,rid,obj):
+        """Scope controls to relay-created jobs in this exact enrollment.
+        Commit an intent before dispatch so an uncertain crash never replays.
+        """
+        refused=lambda message:{"id":rid,"accepted":False,"message":message}
+        if not self._task_control_allowed(rec):return refused("Autorize o controle de tarefas na Central deste computador.")
+        try:
+            if not isinstance(obj,str) or len(obj)>240:return refused("Controle inválido.")
+            payload=json.loads(obj)
+            if not isinstance(payload,dict) or set(payload)!={"target","operation","revision"}:return refused("Controle inválido.")
+            target,operation=payload["target"],payload["operation"]
+            if not isinstance(target,str) or not RID.fullmatch(target) or operation not in {"cancel","pause","resume"}:return refused("Controle inválido.")
+            old=rec.setdefault("task_controls",{}).get(rid)
+            if payload.get("revision")!=rec.get("task_control_revision"):return refused("Autorização de controle mudou. Solicite novamente.")
+            bound=[target,operation,payload["revision"]]
+            if old:
+                if old.get("command")!=bound:return refused("Identificador já utilizado.")
+                return old.get("ack") or refused("Controle anterior sem confirmação. Confira o estado antes de repetir.")
+            local=rec.get("jobs",{}).get(target)
+            if not local:return refused("Tarefa não pertence a esta conexão.")
+            state=self.engine.autonomy.status()
+            item=next((j for j in state.get("jobs",[]) if j.get("id")==local),None)
+            if not item:return refused("Tarefa local indisponível.")
+            status=item.get("status");kind=item.get("kind")
+            valid=(operation=="cancel" and status in {"queued","running","paused","dispatching"} or
+                   operation=="pause" and (status=="queued" and not item.get("hold") or status=="running" and kind=="mission") or
+                   operation=="resume" and (status=="queued" and item.get("hold") or status=="paused" and kind=="mission"))
+            if not valid:return refused("Esse controle não se aplica ao estado atual.")
+            controls=rec["task_controls"]
+            if len(controls)>=120:return refused("Limite de controles desta conexão atingido; confira o trabalho na Central.")
+            controls[rid]={"command":bound}
+            self._write(rec)
+            changed=self.engine.autonomy.control({"id":local,"action":operation})
+            ack={"id":rid,"accepted":True,"message":"Controle aplicado pela Central; estado: "+str(changed.get("status",""))[:40]+"."}
+            controls[rid]["ack"]=ack
+            self._write(rec)
+            return ack
+        except Exception:return refused("Não foi possível confirmar o controle. Confira o estado na Central.")
+
     def _process(self,rec,command):
         if not isinstance(command,dict):return None
         expected={"id","kind","objective","generation"}
@@ -869,6 +933,7 @@ class HostedMobile:
         rid=command["id"];kind=command["kind"];obj=command["objective"]
         if not isinstance(rid,str) or not RID.fullmatch(rid) or command["generation"]!=rec["generation"]:
             return None
+        if kind=="control":return self._control_remote_job(rec,rid,obj)
         if kind=="settings":return self.remote_settings.accept(rec,rid,obj)
         if kind=="update":return self.remote_updates.accept(rec,rid,obj)
         if kind not in ("mission","computer","chat") or not isinstance(obj,str) or not 1<=len(obj.strip())<=(24000 if kind=="chat" else 12000):

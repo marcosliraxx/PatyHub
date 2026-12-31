@@ -18,7 +18,9 @@ WEB=ROOT/"web"
 VERSION=re.search(r'__version__\s*=\s*"([^"]+)"',(ROOT/"patyhub/__init__.py").read_text()).group(1)
 CSP=re.search(r'self.send_header\("Content-Security-Policy","([^"]+)"\)',(ROOT/"patyhub/server.py").read_text()).group(1)
 avatar_writes=[]
-portal_flags={"sync_history":True,"remote_update_saved":True,"remote_settings_saved":True}
+portal_flags={"sync_history":True,"remote_update_saved":True,"remote_settings_saved":True,"remote_task_control_saved":False,"remote_task_control":False}
+portal_control_ack=False
+portal_control_refused=False
 portal_writes=[]
 A="a"*32;B="b"*32
 chats=[{"id":A,"title":"Revisão de projetos","updated_at":"2026-12-30T21:59:00+00:00"},{"id":B,"title":"Outro projeto","updated_at":"2026-12-30T21:58:00+00:00"}]
@@ -28,6 +30,7 @@ calls=[]
 mission_fixture={"id":"qa-task","title":"Tarefa de teste","status":"rascunho","objective":"Teste de layout","runs":[],"actions":[],"events":[],"changed":[],"context":[],"permissions":{}}
 account_fixture={"id":42,"name":"Cliente QA","email":"qa@example.invalid","plan":"Profissional"}
 def route(req):
+    global portal_control_ack, portal_control_refused
     path=urlparse(req.request.url).path
     if path.startswith("/api/"):
         calls.append((req.request.method,path))
@@ -36,10 +39,15 @@ def route(req):
         elif path.startswith("/api/chat/") and path.split("/")[-1] in (A,B):value.update(id=path.split("/")[-1],status="idle",messages=messages,operators=[])
         elif path=="/api/hosted-mobile/settings":
             body=json.loads(req.request.post_data or "{}")
-            if body.get("action") in ("remote_chat","remote_update","remote_settings"):
+            if body.get("action") in ("remote_chat","remote_update","remote_settings","remote_task_control"):
                 assert body.get("confirmed") is True and type(body.get("enabled")) is bool
-                portal_flags[{"remote_chat":"sync_history","remote_update":"remote_update_saved","remote_settings":"remote_settings_saved"}[body["action"]]]=body["enabled"]
                 portal_writes.append(body.copy())
+                if body["action"]=="remote_task_control" and portal_control_refused:
+                    req.fulfill(status=403,content_type="application/json",body=json.dumps({"error":"Autorização não confirmada pelo computador."}))
+                    return
+                portal_flags[{"remote_chat":"sync_history","remote_update":"remote_update_saved","remote_settings":"remote_settings_saved","remote_task_control":"remote_task_control_saved"}[body["action"]]]=body["enabled"]
+                if body["action"]=="remote_task_control":
+                    portal_flags["remote_task_control"]=body["enabled"]
             if body.get("action")=="account_profile_save":
                 assert set(body)=={"action","name"}
                 account_fixture["name"]=body["name"]
@@ -51,7 +59,7 @@ def route(req):
             if body.get("action")=="account_avatar_remove":
                 assert set(body)=={"action"}
                 account_fixture.pop("avatar",None)
-            value.update(mode="account",enabled=True,connected=True,licensed=True,account_verified=True,device_name="Computador QA",account=account_fixture,**portal_flags,portal_permissions={"confirmed":True,"chat":True,"history":True,"update":True,"settings":True},remote_update_supported=True,plan_details={"name":"Profissional","description":"Plano de teste","price_cents":10000,"active":True})
+            value.update(mode="account",enabled=True,connected=True,licensed=True,account_verified=True,device_name="Computador QA",account=account_fixture,**portal_flags,portal_permissions={"confirmed":True,"chat":True,"history":True,"update":True,"settings":True,"control":portal_control_ack},remote_update_supported=True,plan_details={"name":"Profissional","description":"Plano de teste","price_cents":10000,"active":True})
         elif path=="/api/missions/qa-task":value.update(mission_fixture)
         elif path=="/api/mission/prepare":value.update(providers=[{"id":1,"name":"Ollama local","model":"llama3.2:1b","url":"http://localhost:11434/v1","adapter":"openai","connection_status":"tested","consent_token":"qa-token"}],standing_approval=False)
         elif path=="/api/autonomy":value.update(policy={"enabled":True},jobs=[],counts={},scheduled=0)
@@ -73,7 +81,8 @@ with sync_playwright() as pw:
     for w,h in ((1440,900),(390,844)):
         account_fixture["name"]="Cliente QA";account_fixture.pop("avatar",None)
         mission_fixture.update(status="rascunho",events=[],runs=[])
-        portal_flags.update(sync_history=True,remote_update_saved=True,remote_settings_saved=True)
+        portal_flags.update(sync_history=True,remote_update_saved=True,remote_settings_saved=True,remote_task_control_saved=False,remote_task_control=False)
+        portal_control_ack=False;portal_control_refused=False
         page=browser.new_page(viewport={"width":w,"height":h})
         errors=[]
         if w>850:page.add_init_script("window.__patyNativeWindow=true;window.__nativeRoutes=[];window.open=(url)=>{window.__nativeRoutes.push(url);return null}")
@@ -175,6 +184,37 @@ with sync_playwright() as pw:
                 page.locator("#modal").get_by_role("button",name="Autorizar",exact=True).click()
                 expect(update).to_have_attribute("aria-checked","true")
                 assert [x["enabled"] for x in portal_writes[before:]]==[False,True]
+                # No automatic task control grant; explicitly authorize its narrow scope.
+                control=page.get_by_role("switch",name="Controle de tarefas")
+                expect(control).to_have_attribute("aria-checked","false")
+                before=len(portal_writes)
+                control.click()
+                expect(page.locator("#modal")).to_contain_text("Não permite controlar tarefas locais nem de outros computadores.")
+                assert len(portal_writes)==before
+                page.locator("#modal").get_by_role("button",name="Cancelar",exact=True).click()
+                expect(control).to_have_attribute("aria-checked","false")
+                assert len(portal_writes)==before
+                # A refused mutation leaves the permission off and shows an actual error.
+                portal_control_refused=True
+                control.click()
+                page.locator("#modal").get_by_role("button",name="Autorizar",exact=True).click()
+                expect(control).to_have_attribute("aria-checked","false")
+                expect(page.locator("#portalPermissionMount .form-error")).to_be_visible()
+                portal_control_refused=False
+                # The local grant is pending until the server acknowledges the generation.
+                control.click()
+                page.locator("#modal").get_by_role("button",name="Autorizar",exact=True).click()
+                expect(control).to_have_attribute("aria-checked","true")
+                expect(control).to_have_text("Pendente")
+                portal_control_ack=True
+                expect(control).to_have_text("Ativo",timeout=10000)
+                control.click()
+                expect(control).to_have_attribute("aria-checked","false")
+                expect(control).to_have_text("Desativado")
+                assert portal_writes[before:]==[
+                    {"action":"remote_task_control","enabled":True,"confirmed":True},
+                    {"action":"remote_task_control","enabled":True,"confirmed":True},
+                    {"action":"remote_task_control","enabled":False,"confirmed":True}]
                 if os.getenv("QA_SCREENSHOT_DIR"):page.screenshot(path=str(Path(os.environ["QA_SCREENSHOT_DIR"])/f"permissoes-{w}.png"),animations="disabled")
         page.get_by_role("button",name="Aparência").click()
         expect(page.locator("#content")).to_contain_text("Nuvem neural")
@@ -272,7 +312,7 @@ with sync_playwright() as pw:
         check_actions(("Abrir pasta","Baixar evidências","Retomar","Cancelar","Configurações"))
         mission_fixture.update(status="falhou",events=[{"kind":"error","text":"Provedor excedeu o tempo limite."}])
         page.evaluate("refresh(true)")
-        expect(page.locator(".failure-summary")).to_contain_text("antes de iniciar a equipe")
+        expect(page.locator(".failure-summary")).to_contain_text("A tarefa não foi concluída.")
         expect(page.locator(".failure-summary")).to_contain_text("Provedor excedeu o tempo limite.")
         check_actions(("Executar","Abrir pasta","Baixar evidências","Configurações"))
         if os.getenv("QA_SCREENSHOT_DIR"):page.screenshot(path=str(Path(os.environ["QA_SCREENSHOT_DIR"])/f"tarefa-falha-{w}.png"),animations="disabled")

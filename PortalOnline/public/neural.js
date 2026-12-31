@@ -196,3 +196,5 @@
   });
   refreshControls();
 })();
+
+for(const notice of document.querySelectorAll('.neural-alert')){notice.querySelector('[data-notice-dismiss]')?.addEventListener('click',()=>notice.remove());if(notice.matches('[data-notice-auto]'))setTimeout(()=>notice.remove(),6500);}

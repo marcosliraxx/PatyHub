@@ -20,6 +20,8 @@ function avatar_exists(int $id):bool{return false;}
 function plans():array{return [['id'=>1,'name'=>'Profissional','description'=>'QA','price_cents'=>null]];}
 function money(?string $v):string{return 'Sob consulta';}
 function acc_update_terminal(array $j):bool{return in_array($j['job_status']??'',['completed','success','up_to_date','failed','interrupted'],true);}
+$taskSource=file_get_contents(dirname(__DIR__).'/storage/account-devices.php');$taskStart=strpos($taskSource,'function portal_task_controls(');$taskEnd=strpos($taskSource,'function acc_update_terminal(',$taskStart);eval(substr($taskSource,$taskStart,$taskEnd-$taskStart));
+function acc_id(mixed $v):bool{return is_string($v)&&preg_match('/^[a-f0-9]{32}$/D',$v)===1;}
 function acc_online(array $d):bool{return (bool)$d['active']&&!(bool)$d['revoked']&&time()-(int)$d['last_seen']<30;}
 function q(string $sql,array $p=[]):object{
   global $case;
@@ -27,7 +29,7 @@ function q(string $sql,array $p=[]):object{
   elseif(str_contains($sql,'FROM ph_plans'))$rows=[['name'=>'Profissional','description'=>'QA','price_cents'=>null]];
   elseif(str_contains($sql,'FROM ph_devices WHERE user_id=? AND revoked=0')){
     if($p!==[55])throw new RuntimeException('Seleção fora do usuário.');
-    $base=['active'=>1,'revoked'=>0,'paused'=>0,'last_seen'=>time(),'allow_mission'=>1,'allow_computer'=>1,'allow_chat'=>0,'client_version'=>''];
+    $base=['active'=>1,'revoked'=>0,'paused'=>0,'last_seen'=>time(),'allow_mission'=>1,'allow_computer'=>1,'allow_task_control'=>$case==='mission'?1:0,'task_control_revision'=>str_repeat('a',32),'allow_chat'=>0,'client_version'=>''];
     $rows=[['id'=>101,'name'=>$case==='devices-renamed'?'Mesa Nova':'PC próprio & A','paused'=>in_array($case,['devices-paused','paused-operation'],true)?1:0,'allow_chat'=>in_array($case,['chat','history','history-foreign','history-search','history-search-none'])?1:0,'allow_history'=>str_starts_with($case,'history')?1:0,'client_version'=>str_starts_with($case,'update')?'v4.0.17':($case==='chat'?'v4.0.12':''),'allow_update'=>in_array($case,['update','update-running','update-success','update-error'],true)?1:0]+$base,['id'=>102,'name'=>'PC offline','active'=>0]+$base,['id'=>103,'name'=>'PC somente operação','allow_mission'=>0]+$base,['id'=>105,'name'=>'Máquina pausada','paused'=>1]+$base];
     if($case==='devices-empty')$rows=[];
     if($case==='devices-removed')$rows=array_values(array_filter($rows,fn($d)=>$d['id']!==101));
@@ -40,7 +42,7 @@ function q(string $sql,array $p=[]):object{
     if(!str_contains($sql,'WHERE d.user_id=? AND d.id=? AND d.revoked=0'))throw new RuntimeException('Histórico sem isolamento.');
     if(str_contains($sql,'COUNT(*)'))$rows=[['total'=>1,'waiting'=>1,'accepted'=>0]];
     else $rows=[['id'=>str_repeat('d',32),'kind'=>$case==='chat'?'chat':'mission','objective'=>'QA objetivo permitido','delivery'=>'pending','created'=>time(),'message'=>'','job_status'=>'','progress'=>'','result'=>$case==='chat'?'Resposta de teste':'','error'=>'','device_id'=>$p[1],'device'=>'PC próprio & A']];
-    if($case==='mission'&&!str_contains($sql,'COUNT(*)'))$rows[]=['id'=>str_repeat('e',32),'kind'=>'mission','objective'=>'Tarefa concluída QA','delivery'=>'accepted','created'=>time()-1,'message'=>'','job_status'=>'completed','progress'=>'','result'=>'Evidência <script>QA</script>','error'=>'','device_id'=>$p[1],'device'=>'PC próprio & A'];
+    if($case==='mission'&&!str_contains($sql,'COUNT(*)')){$rows[]=['id'=>str_repeat('b',32),'kind'=>'mission','objective'=>'Tarefa executando QA','delivery'=>'accepted','created'=>time()-2,'message'=>'','job_status'=>'running','progress'=>'Processando','result'=>'','error'=>'','evidence_json'=>json_encode(['artifacts'=>[['name'=>'teste.txt','bytes'=>40,'format'=>'TXT','sha256'=>str_repeat('a',64),'validated'=>true]],'counts'=>['concluida'=>1],'delivery_incomplete'=>false]),'job_hold'=>0,'device_id'=>$p[1],'device'=>'PC próprio & A'];$rows[]=['id'=>str_repeat('e',32),'kind'=>'mission','objective'=>'Tarefa concluída QA','delivery'=>'accepted','created'=>time()-1,'message'=>'','job_status'=>'completed','progress'=>'','result'=>'Evidência <script>QA</script>','error'=>'','device_id'=>$p[1],'device'=>'PC próprio & A'];}
   }else throw new RuntimeException('Consulta inesperada '.$sql);
   return new class($rows) {function __construct(private array $rows){}function fetch():mixed{return $this->rows[0]??false;}function fetchAll():array{return $this->rows;}function fetchColumn():mixed{return $this->rows[0][0]??false;}};
 }

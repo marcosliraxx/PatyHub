@@ -71,7 +71,7 @@
     if(sidebarName)sidebarName.textContent=displayName;
     if(sidebarPlan)sidebarPlan.textContent=verified?(typeof identity.plan==="string"&&identity.plan.trim()?identity.plan:"Conta licenciada"):"Conta não confirmada";
     if(grant){
-      const flags=state?.portal_permissions||{},authorized=verified&&state?.connected===true&&flags.confirmed===true&&[flags.chat,flags.history,flags.update,flags.settings].some(v=>v===true);
+      const flags=state?.portal_permissions||{},authorized=verified&&state?.connected===true&&flags.confirmed===true&&[flags.chat,flags.history,flags.update,flags.settings,flags.control].some(v=>v===true);
       const label=authorized?"Acesso remoto autorizado":"Acesso remoto não confirmado";
       grant.setAttribute("aria-label",label);grant.title=label;grant.classList.toggle("enabled",authorized);grant.innerHTML=ico("shield");
     }
@@ -117,7 +117,7 @@
     root.innerHTML='<div id="patyHostedBody" role="status">Conferindo este computador…</div>';
     const target=root.querySelector("#patyHostedBody");if(!target)return;
     let busy=false,lastRenderKey="";
-    const stateKey=d=>JSON.stringify([d.enabled,d.mode,d.licensed,d.account_verified,d.connected,d.device_name,d.message,d.account,d.sync_history,d.remote_update,d.remote_update_supported,d.remote_settings,d.remote_update_saved,d.remote_settings_saved,d.portal_permissions]);
+    const stateKey=d=>JSON.stringify([d.enabled,d.mode,d.licensed,d.account_verified,d.connected,d.device_name,d.message,d.account,d.sync_history,d.remote_update,d.remote_update_supported,d.remote_settings,d.remote_update_saved,d.remote_settings_saved,d.remote_task_control_saved,d.remote_task_control,d.portal_permissions]);
     async function refreshHosted(){
       if(busy||!target.isConnected)return;
       busy=true;
@@ -126,6 +126,7 @@
       finally{busy=false}
     }
     async function grantChange(action,wanted,button,key,extra={}){
+      if(!button.isConnected){addPageError(root,Error("As permissões mudaram. Confira o estado atual e tente novamente."));return;}
       if(busy||button.disabled)return;busy=true;button.disabled=true;
       try{
         const result=await timedPost("/api/hosted-mobile/settings",{action,enabled:wanted,confirmed:true,...extra},30000);
@@ -147,16 +148,19 @@
         const indicators=[
           ["Conversas e histórico","Sincroniza mensagens e histórico privado",Boolean(d.sync_history),"remote_chat","sync_history",{sync_history:!d.sync_history},d.portal_permissions?.history],
           ["Atualizações","Instala somente versões oficiais",Boolean(d.remote_update_saved??d.remote_update),"remote_update","remote_update",{},d.portal_permissions?.update],
-          ["Configurações","Sincroniza ajustes e instruções · sem chaves e senhas",Boolean(d.remote_settings_saved??d.remote_settings),"remote_settings","remote_settings",{},d.portal_permissions?.settings]
+          ["Configurações","Sincroniza ajustes e instruções · sem chaves e senhas",Boolean(d.remote_settings_saved??d.remote_settings),"remote_settings","remote_settings",{},d.portal_permissions?.settings],
+          ["Controle de tarefas","Pausar, retomar e cancelar somente tarefas iniciadas pelo portal neste computador",Boolean(d.remote_task_control_saved??d.remote_task_control),"remote_task_control","remote_task_control",{},d.remote_task_control===true&&d.portal_permissions?.control===true]
         ];
         for(const [label,scope,enabled,action,key,extra,ack] of indicators){
           const row=el("div",null,"permission-row"),copy=el("div",null,"permission-copy"),actions=el("div",null,"permission-actions");
-          copy.append(el("strong",label),el("small",scope+(enabled&&(!d.portal_permissions?.confirmed||ack!==true)?" · aguardando confirmação":"")));
+          const pending=enabled&&(!d.portal_permissions?.confirmed||ack!==true);
+          copy.append(el("strong",label),el("small",scope+(pending?" · aguardando confirmação":"")));
           const btn=el("button",null,"permission-switch");btn.type="button";btn.setAttribute("role","switch");btn.setAttribute("aria-label",label);btn.setAttribute("aria-checked",String(enabled));btn.disabled=!enabled&&(!d.licensed||action==="remote_update"&&!d.remote_update_supported);
-          const track=el("span",null,"permission-track");track.setAttribute("aria-hidden","true");btn.append(track,el("span",enabled?"Ativo":"Desativado"));
+          const track=el("span",null,"permission-track");track.setAttribute("aria-hidden","true");btn.append(track,el("span",enabled?(action==="remote_task_control"&&pending?"Pendente":"Ativo"):"Desativado"));
           btn.onclick=()=>{
             if(enabled)return grantChange(action,false,btn,key,extra);
-            confirm("Autorizar "+label.toLowerCase()+"?",scope+". A autorização fica restrita à tua conta no portal e pode ser revogada.",()=>grantChange(action,true,btn,key,extra),"Autorizar",false);
+            const explanation=action==="remote_task_control"?scope+". Não permite controlar tarefas locais nem de outros computadores. A autorização é exclusiva desta vinculação com a tua conta e pode ser revogada aqui.":scope+". A autorização fica restrita à tua conta no portal e pode ser revogada.";
+            confirm("Autorizar "+label.toLowerCase()+"?",explanation,()=>grantChange(action,true,btn,key,extra),"Autorizar",false);
           };
           actions.append(btn);row.append(copy,actions);target.append(row);
         }
