@@ -174,6 +174,46 @@ class AutonomyTest(unittest.TestCase):
         self.queue._change(j["id"],"running",operator_id=op["id"])
         self.queue._finish_from_evidence(self.store.get(KIND,j["id"]),fallback="interrupted")
         self.assertEqual(self.store.get(KIND,j["id"])["status"],"failed")
+    def test_interruption_and_round_answer_do_not_report_old_success(self):
+        self.configure();j=self.enqueue();self.queue.tick();finished=self.finish(j)
+        self.assertEqual(finished["status"],"success")
+        mid=finished["mission_id"]
+        self.store.modify("mission",mid,lambda m:m.update(status="interrompida",round_event_start=len(m["events"]),round_action_ids=[m["actions"][0]["id"]]))
+        self.store.modify("mission",mid,lambda m:m["actions"][0].update(status="incerta"))
+        self.store.event(mid,"system","Nova rodada interrompida")
+        # This fixture is a second tracked round, with an interrupted action.
+        self.queue._change(j["id"],"running",mission_round_start=self.store.get("mission",mid)["round_event_start"])
+        self.queue._finish_from_evidence(self.store.get(KIND,j["id"]),fallback="interrupted")
+        view=self.queue._public_job(self.store.get(KIND,j["id"]))
+        self.assertEqual(view["status"],"interrupted")
+        self.assertEqual(view["result"],"")
+        self.assertNotIn("Relatório final simulado",str(view.get("evidence",[])))
+
+    def test_terminal_queue_and_receipt_survive_actual_mission_rerun(self):
+        from patyhub.remote_dashboard import _task_receipt
+        self.configure();j=self.enqueue();self.queue.tick();finished=self.finish(j)
+        self.assertEqual(finished["status"],"success")
+        original=self.store.get(KIND,j["id"])
+        receipt=_task_receipt(self.store,original,"queue")
+        self.assertEqual(receipt["artifacts"][0]["name"],"evidencia.txt")
+        mid=finished["mission_id"]
+        def new_caller(p,key,system,prompt,cancel):
+            if "diretor/coordenador" in system:return json.dumps({"mensagem":"Novo plano","tarefas":[]})
+            if "especialista" in system:return "Novo relatório"
+            return json.dumps({"mensagem":"Nova rodada","acoes":[{"tipo":"criar","caminho":"outro.txt","conteudo":"Outro arquivo"}]})
+        self.engine.caller=new_caller
+        prep=self.engine.mission_prepare(mid)
+        approved=[{k:r[k] for k in ("id","url","model","adapter")} for r in prep["providers"]]
+        self.engine.start(mid,"Criar outro arquivo",True,approved)
+        new=self.finish(j)
+        self.assertTrue((Path(self.store.get("mission",mid)["workspace"])/"outro.txt").is_file())
+        self.assertEqual(new["result"],finished["result"])
+        self.assertEqual(new["evidence"],finished["evidence"])
+        self.assertEqual(_task_receipt(self.store,self.store.get(KIND,j["id"]),"queue"),receipt)
+        legacy=dict(original);legacy.pop("terminal_receipt",None);legacy.pop("terminal_evidence",None);legacy.pop("mission_round_start",None)
+        self.assertEqual(_task_receipt(self.store,legacy,"queue"),{})
+        self.assertNotIn("Nova rodada",str(self.queue._public_job(legacy)))
+
     def test_recover_never_replays_dispatched(self):
         self.configure();a=self.enqueue();b=self.enqueue()
         self.queue._change(a["id"],"dispatching","Crash marker")
@@ -213,6 +253,7 @@ class AutonomyTest(unittest.TestCase):
                 self.assertFalse((Path(m["workspace"])/"evidencia.txt").exists())
                 self.assertEqual(m["actions"][0]["status"],"pendente")
                 self.assertEqual(m["status"],"cancelada")
+                self.assertEqual(finished["status"],"cancelled")
         finally:preview_release.set()
 
     def test_worker_shutdown_does_not_dispatch_held_or_pending(self):

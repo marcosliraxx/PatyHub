@@ -798,6 +798,7 @@ class Engine:
                 doc["context"]=[]
                 doc["runs"]=[]
                 doc["round_action_ids"]=[]
+                doc["round_event_start"]=len(doc.get("events",[]))
                 doc["delivery_incomplete"]=False
             self.store.modify("mission",id,set_start)
             self.store.event(id,"user",objective)
@@ -1086,7 +1087,10 @@ class Engine:
         try:
             initial=self.store.get("mission",id)
             objective=initial.get("objective","")
-            if re.search(r"(?i)\b(?:excel|planilha)\b",objective) and re.search(r"(?i)\b(?:vba|xlsm|macro[s]?)\b",objective) and re.search(r"(?i)\b(?:cri[ae]r?|ger[ae]r?|mont[ae]r?|faça|desenvolv[ae]r?)\b",objective):
+            # Explicitly requesting a macro-free workbook is supported. A positive
+            # macro requirement still fails closed, including mixed requests.
+            macro_check=re.sub(r"(?i)\bsem\s+(?:macros?|vba)\b","",objective)
+            if re.search(r"(?i)\b(?:excel|planilha)\b",objective) and re.search(r"(?i)\b(?:vba|xlsm|macro[s]?)\b",macro_check) and re.search(r"(?i)\b(?:cri[ae]r?|ger[ae]r?|mont[ae]r?|faça|desenvolv[ae]r?)\b",objective):
                 self.store.event(id,"error","Esta tarefa exige um arquivo Excel com VBA. A Central ainda não cria nem valida arquivos XLSM ou executa macros. Nenhum arquivo foi criado. Para gerar uma planilha financeira real sem macros, use Tarefas com: Crie uma planilha de controle financeiro. A entrega será na pasta autorizada da tarefa; para a área de trabalho, selecione essa pasta antes de executar.")
                 return
             artifact_status=self._artifact_task(id,c,objective,coord)
@@ -1335,7 +1339,15 @@ class Engine:
             msg=safe_text(result.get("mensagem"),5000)
             content=result.get("conteudo")
             display=msg+("\n\n"+str(content)[:MAX_CONTEXT] if content is not None else "")
+            # A validator ran successfully but may have found an invalid file.
+            # Its actual finding, not execution alone, determines task success.
+            if a["tipo"]=="validar" and result.get("valido") is not True:
+                self._set_action(id,aid,status="bloqueada",resultado=display,expected_hash=expected_hash)
+                self.store.event(id,"error","Validação não aprovada: "+a["caminho"]+" — "+msg)
+                return result
             evidence={}
+            if a["tipo"] in {"criar","editar"} and result.get("validated") is not True:
+                raise RuntimeError("Resultado de gravação sem confirmação verificável.")
             if a["tipo"] in {"criar","editar"} and result.get("validated") is True:
                 evidence={"path":a["caminho"],"bytes":result["bytes"],"sha256":result["sha256"],"format":result["format"],"validated":True}
             self._set_action(id,aid,status="concluida",resultado=display,expected_hash=expected_hash,**({"evidence":evidence} if evidence else {}))

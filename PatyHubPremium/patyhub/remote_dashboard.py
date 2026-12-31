@@ -556,7 +556,7 @@ class RemoteDashboard:
             jobs=[]
             for item in list(state.get("jobs",[]))[:100]:
                 queue_ids.update(str(item.get(k)) for k in ("mission_id","operator_id") if item.get(k))
-                jobs.append(_job(item,"queue")|{"task_receipt":_task_receipt(self.store,item,"queue")})
+                jobs.append(_job(item,"queue")|{"task_receipt":_queue_receipt(self.store,item["id"])})
             # Existing manually started work is visible too; only stopping it is permitted.
             for kind,dest in (("mission",missions),("operator",operators)):
                 existing=self.store.all(kind)
@@ -634,13 +634,26 @@ class RemoteDashboard:
         self.pair_digest=None
         self.pair_expires=0
 
+def _queue_receipt(store, id):
+    # Public queue summaries intentionally omit persisted internal round data.
+    # Missing/dropped rows have no verified receipt, not a failed status poll.
+    try:return _task_receipt(store,store.get("autonomy_job",id),"queue")
+    except StoreError:return {}
+
 def _task_receipt(store, value, source):
     """Only measured counters and file receipts, never bytes or local paths."""
     try:
         if source=="queue":
+            if value.get("status") in {"success","failed","cancelled","blocked","review","interrupted"}:
+                # Legacy terminal jobs did not bind a receipt to their round.
+                # Do not attribute a later mission rerun to that old queue item.
+                frozen=value.get("terminal_receipt")
+                return frozen if isinstance(frozen,dict) else {}
             mid=value.get("mission_id")
             if not mid:return {}
-            value=store.get("mission",mid)
+            mission=store.get("mission",mid)
+            if value.get("mission_round_start")!=mission.get("round_event_start"):return {}
+            value=mission
         elif source!="mission":return {}
         records=value.get("actions",[])
         ids=value.get("round_action_ids")
@@ -672,7 +685,10 @@ def _job(value, source):
             events.append({"time":_clean(e.get("time"),40),"text":_clean(e.get("text"),350)})
     result=value.get("result") or value.get("summary") or ""
     if not result and source=="mission":
-        result=next((e.get("text","") for e in reversed(value.get("events",[]))
+        events_for_round=value.get("events",[])
+        start=value.get("round_event_start",0)
+        if type(start) is not int or not 0<=start<=len(events_for_round):start=len(events_for_round)
+        result=next((e.get("text","") for e in reversed(events_for_round[start:])
                      if isinstance(e,dict) and e.get("kind")=="answer"),"")
     # Avoid exposing arbitrary structured nested provider responses.
     if not isinstance(result,str):

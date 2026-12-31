@@ -1,5 +1,5 @@
 """Native mobile shell, real PHP routes with synthetic account storage; no live service."""
-import os,shutil,subprocess,tempfile,socket,time,json,urllib.request,urllib.error
+import os,shutil,subprocess,tempfile,socket,time,json,urllib.request,urllib.error,urllib.parse
 from pathlib import Path
 from playwright.sync_api import sync_playwright,expect
 here=Path(__file__).resolve().parents[1];php=os.getenv('PHP_BIN','php');ua='Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 Safari/604.1'
@@ -21,7 +21,7 @@ function user(){return match($_COOKIE['qa']??''){ 'a'=>['id'=>101,'role'=>'clien
 function must_user(){return user()?:go('login');}function must_owner(){return user()?:go('login');}
 function go($v='home',$d=0,$c='',$r=''):never{header('Location: /?view='.$v.($d?'&device='.$d:''),true,303);exit;}
 function state(){return json_decode(file_get_contents(dirname(__DIR__).'/state.json'),true);}
-function process($a):never{if(($_POST['csrf']??'')!=='qa-token')throw new DomainException('Sessão expirada');$s=state();$s['posts'][]=$_POST;file_put_contents(dirname(__DIR__).'/state.json',json_encode($s));if($a==='login')go('account');if($a==='device_submit'||$a==='device_cancel'||$a==='device_job_control')go('operation',11);if(str_starts_with($a,'device_'))go('devices');if($a==='profile'||$a==='change_password')go('profile');if($a==='request_plan')go('billing');if($a==='ticket')go('support');if($a==='logout')go('home');go('account');}
+function process($a):never{if(($_POST['csrf']??'')!=='qa-token')throw new DomainException('Sessão expirada');$s=state();$s['posts'][]=$_POST;file_put_contents(dirname(__DIR__).'/state.json',json_encode($s));if($a==='login')go('account');if($a==='device_work_control'&&($_POST['source']??'')==='template'){header('Location: /?view=operation&device=11&panel=fila&tab=modelos',true,303);exit;}if($a==='device_submit'||$a==='device_cancel'||$a==='device_job_control')go('operation',11);if(str_starts_with($a,'device_'))go('devices');if($a==='profile'||$a==='change_password')go('profile');if($a==='request_plan')go('billing');if($a==='ticket')go('support');if($a==='logout')go('home');go('account');}
 function plans(){return [['id'=>1,'name'=>'Plano QA','description'=>'Plano de teste','price_cents'=>null]];}function money($v){return 'Sob consulta';}
 function q($sql,$p){$rows=[];
  if(str_contains($sql,'FROM ph_devices WHERE user_id=? AND revoked=0')){if($p!==[101])throw new RuntimeException('tenant');$rows=[['id'=>11,'name'=>'Meu PC QA','generation'=>str_repeat('a',32),'active'=>1,'revoked'=>0,'paused'=>0,'last_seen'=>time(),'allow_chat'=>1,'allow_task_control'=>1,'task_control_revision'=>str_repeat('a',32),'allow_history'=>1,'allow_mission'=>1,'allow_computer'=>1,'allow_update'=>1,'allow_settings'=>1,'client_version'=>'4.0.18'],['id'=>12,'name'=>'PC offline','generation'=>str_repeat('b',32),'active'=>0,'revoked'=>0,'paused'=>0,'last_seen'=>0,'allow_chat'=>0,'allow_history'=>0,'allow_mission'=>0,'allow_computer'=>0,'allow_update'=>0,'allow_settings'=>0,'client_version'=>'4.0.17']];}
@@ -63,6 +63,13 @@ function q($sql,$p){$rows=[];
   assert 'name="group" value="conhecimento"' in get('/mobile/panel.php?section=settings&group=conhecimento','qa=a')[2]
   assert get('/?view=native_authorize')[2]=='native'
   assert get('/mobile/panel.php?section=account','qa=owner')[1]['Location']=='/?view=admin'
+  # Actual mobile entry point must retain the backend's validated Modelos tab.
+  payload=urllib.parse.urlencode({'action':'device_work_control','csrf':'qa-token','device':'11','source':'template','operation':'launch','target':'6'*32,'revision':'a'*32,'request_id':'3'*32,'template_revision':'7'*32}).encode()
+  req=urllib.request.Request(base+'/mobile/panel.php?section=fila&device=11',data=payload,headers={'User-Agent':ua,'Cookie':'qa=a','Content-Type':'application/x-www-form-urlencoded'})
+  try: resp=opener.open(req,timeout=3)
+  except urllib.error.HTTPError as ex: resp=ex
+  assert resp.status==303 and resp.headers['Location']=='/mobile/panel.php?section=fila&device=11&tab=modelos'
+
   print('PASS mobile auto route/login/register; explicit desktop and native/owner flows preserved')
   with sync_playwright() as pw:
    opts={'headless':True,'args':['--no-sandbox']}

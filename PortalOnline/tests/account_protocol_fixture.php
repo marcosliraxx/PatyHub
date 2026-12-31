@@ -383,6 +383,9 @@ settings_clear_user((int)$a['id']);
 check($db->devices[$ida]['allow_task_control']===0&&$db->devices[$ida]['task_control_revision']===''&&$db->devices[$idb]['allow_task_control']===1,'account-wide password/block cleanup revokes only owned task-control grants');
 $snap['snapshot']['policy']['control']=false;device($ta,$ga,'poll',$snap);
 rejects(fn()=>task_control_request($a,$ida,$controlTarget,str_repeat('c',32),'resume'),'revocation prevents control');
+// A schedule with an impossible calendar date must not become a different day.
+check(work_schedule_timestamp('2028-02-29T09:30:00-03:00')===work_schedule_timestamp('2028-02-29T12:30Z'),'valid leap day and explicit timezone agree');
+foreach(['2027-02-29T09:30Z','2028-02-30T09:30Z','2027-01-01T24:00Z','2027-01-01T10:60Z','2027-01-01T10:30:60Z','2027-01-01T10:30+14:01','2027-01-01T10:30+00:99','2027-01-01T10:30'] as $badSchedule)rejects(fn()=>work_schedule_timestamp($badSchedule),'impossible or missing timezone schedule rejected');
 // Native work sync: bounded catalog, digest heartbeat, ownership and scheduling.
 $wid=substr(hash('sha256','native-queue'),0,32);$wrev=str_repeat('e',32);
 $counts=array_fill_keys(['missions','active','completed','failed','agents','agents_enabled','queue_total','queued','running','review','templates','workflows','operators'],0);$counts['missions']=2;$counts['agents']=6;$counts['queue_total']=1;
@@ -405,6 +408,10 @@ unset($ws['snapshot']['work_sync']['payload']);check(device($ta,$ga,'poll',$ws)[
 $ws['snapshot']['work_sync']['digest']=str_repeat('a',64);check(device($ta,$ga,'poll',$ws)['work_ack']===null,'unseen digest cannot assert freshness');
 $ws['snapshot']['work_sync']['digest']=$digest;
 device($ta,$ga,'poll',$ws);
+$badRid=substr(hash('sha256','work-invalid-schedule'),0,32);
+$_POST=['device'=>(string)$ida,'request_id'=>$badRid,'revision'=>$wrev,'kind'=>'mission','objective'=>'Tarefa de teste','not_before'=>'2027-02-30T10:00Z'];
+rejects(fn()=>acc_web_action('device_work_enqueue',$a),'invalid calendar date cannot enqueue work');
+check(!isset($db->jobs[$badRid]),'invalid date produces no job or side effect');
 $_POST=['device'=>(string)$ida,'request_id'=>substr(hash('sha256','work-pause'),0,32),'revision'=>$wrev,'source'=>'queue','target'=>$wid,'operation'=>'pause'];
 rejects(fn()=>acc_web_action('device_work_control',$b),'foreign account cannot use local work controls');
 try{acc_web_action('device_work_control',$a);}catch(Redirected $r){}

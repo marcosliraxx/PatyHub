@@ -29,6 +29,7 @@ chats=[{"id":A,"title":"Revisão de projetos","updated_at":"2026-12-30T21:59:00+
 messages=[{"id":"message-a","role":"user","text":"Vamos organizar esta área?","time":"2026-12-30T21:59:00+00:00"},
           {"id":"message-b","role":"assistant","text":"Claro. Posso separar as tarefas por projeto.","time":"2026-12-30T22:00:00+00:00","provider":"Ollama","model":"qwen3.5:2b"}]
 calls=[]
+queue_fixture={"id":"qa-queue-job","objective":"Trabalho de teste","kind":"mission","status":"queued","hold":False,"events":[],"evidence":[],"result":""}
 mission_fixture={"id":"qa-task","title":"Tarefa de teste","status":"rascunho","objective":"Teste de layout","runs":[],"actions":[],"events":[],"changed":[],"context":[],"permissions":{}}
 account_fixture={"id":42,"name":"Cliente QA","email":"qa@example.invalid","plan":"Profissional"}
 def route(req):
@@ -72,7 +73,12 @@ def route(req):
             value.update(mode="account",enabled=True,connected=True,licensed=True,account_verified=True,device_name="Computador QA",account=account_fixture,**portal_flags,portal_permissions={"confirmed":True,"chat":True,"history":True,"update":True,"settings":True,"control":portal_control_ack,"work":portal_work_ack,"work_control":portal_work_control_ack},remote_update_supported=True,plan_details={"name":"Profissional","description":"Plano de teste","price_cents":10000,"active":True})
         elif path=="/api/missions/qa-task":value.update(mission_fixture)
         elif path=="/api/mission/prepare":value.update(providers=[{"id":1,"name":"Ollama local","model":"llama3.2:1b","url":"http://localhost:11434/v1","adapter":"openai","connection_status":"tested","consent_token":"qa-token"}],standing_approval=False)
-        elif path=="/api/autonomy":value.update(policy={"enabled":True},jobs=[],counts={},scheduled=0)
+        elif path=="/api/autonomy":value.update(policy={"enabled":True},jobs=[queue_fixture],counts={},scheduled=0)
+        elif path=="/api/autonomy/control":
+            body=json.loads(req.request.post_data or "{}")
+            assert body=={"id":queue_fixture["id"],"action":"cancel"}
+            queue_fixture["status"]="cancelled"
+            value.update(queue_fixture)
         elif path=="/api/autonomy/workflows":value.update(templates=[],runs=[])
         elif path=="/api/autonomy/configuration":value.update(policy={"enabled":True},providers=[],workstation={},computer={})
         elif path=="/api/chat/search":value.update(ids=[A] if json.loads(req.request.post_data)["query"]=="Posso separar" else [])
@@ -90,7 +96,8 @@ with sync_playwright() as pw:
     browser=pw.chromium.launch(**opts)
     for w,h in ((1440,900),(390,844)):
         account_fixture["name"]="Cliente QA";account_fixture.pop("avatar",None)
-        mission_fixture.update(status="rascunho",events=[],runs=[])
+        mission_fixture.update(status="rascunho",events=[],runs=[],actions=[],changed=[],context=[],workspace="",delivery_incomplete=False)
+        queue_fixture.update(status="queued",hold=False,events=[],evidence=[],result="")
         portal_flags.update(sync_history=True,remote_update_saved=True,remote_settings_saved=True,remote_task_control_saved=False,remote_task_control=False,remote_work_saved=False,remote_work=False,remote_work_control_saved=False,remote_work_control=False)
         portal_control_ack=False;portal_control_refused=False;portal_work_ack=False;portal_work_control_ack=False
         page=browser.new_page(viewport={"width":w,"height":h})
@@ -318,6 +325,12 @@ with sync_playwright() as pw:
         page.get_by_role("button",name="Tarefas",exact=True).click()
         expect(page.locator("#content")).to_contain_text("Tarefas")
         expect(page.locator("#assistantDrawer")).not_to_be_visible()
+        expect(page.locator("#missionFilter option[value=falhou]")).to_have_text("Falhas")
+        page.locator("#missionSearch").fill("sem correspondência")
+        expect(page.get_by_role("button",name="Nova tarefa",exact=True)).to_have_count(1)
+        expect(page.get_by_role("button",name="Limpar filtros",exact=True)).to_be_visible()
+        page.get_by_role("button",name="Limpar filtros",exact=True).click()
+        expect(page.locator("#missionSearch")).to_have_value("")
         page.get_by_role("button",name="Abrir",exact=True).click()
         expect(page.locator("#missionTabMount")).to_be_visible()
         expect(page.locator(".page-tabs button .icon")).to_have_count(5)
@@ -333,6 +346,7 @@ with sync_playwright() as pw:
             assert max(b["y"] for b in boxes)-min(b["y"] for b in boxes)<2
             assert all(b["width"]<=42 and b["height"]<=42 for b in boxes)
         check_actions(("Executar","Abrir pasta","Baixar evidências","Configurações"))
+        expect(toolbar.get_by_role("button",name="Abrir pasta")).to_be_disabled()
         toolbar.get_by_role("button",name="Executar",exact=True).click()
         modal=page.locator("#modal")
         expect(modal).to_be_visible()
@@ -347,9 +361,11 @@ with sync_playwright() as pw:
         if os.getenv("QA_SCREENSHOT_DIR"):page.screenshot(path=str(Path(os.environ["QA_SCREENSHOT_DIR"])/f"modal-tarefa-{w}.png"),animations="disabled")
         modal.get_by_role("button",name="Fechar").click()
         expect(modal).not_to_be_visible()
-        mission_fixture["status"]="executando"
+        mission_fixture.update(status="executando",events=[{"kind":"user","text":"Execução anterior"},{"kind":"answer","text":"Resultado antigo que não deve ser reapresentado"},{"kind":"user","text":"Nova execução"}])
         page.evaluate("refresh(true)")
         check_actions(("Abrir pasta","Baixar evidências","Pausar","Cancelar","Configurações"))
+        expect(toolbar.get_by_role("button",name="Configurações")).to_be_disabled()
+        expect(page.locator(".manager-result")).to_have_count(0)
         toolbar.get_by_role("button",name="Cancelar",exact=True).click()
         expect(modal).to_contain_text("A execução será interrompida")
         modal.get_by_role("button",name="Fechar").click()
@@ -361,6 +377,28 @@ with sync_playwright() as pw:
         expect(page.locator(".failure-summary")).to_contain_text("Provedor excedeu o tempo limite.")
         check_actions(("Executar","Abrir pasta","Baixar evidências","Configurações"))
         if os.getenv("QA_SCREENSHOT_DIR"):page.screenshot(path=str(Path(os.environ["QA_SCREENSHOT_DIR"])/f"tarefa-falha-{w}.png"),animations="disabled")
+        mission_fixture.update(status="aguardando_acoes",delivery_incomplete=True,actions=[
+          {"id":"create","tipo":"criar","status":"concluida","resultado":"Criado","caminho":"out.txt","evidence":{"path":"out.txt","validated":True,"format":"txt","bytes":1,"sha256":"ab"*32}},
+          {"id":"read","tipo":"ler","status":"concluida","resultado":"Conteúdo","caminho":"in.txt"},
+          {"id":"uncertain","tipo":"editar","status":"incerta","resultado":"Incerta","caminho":"out.txt"},
+          {"id":"pending","tipo":"criar","status":"pendente","caminho":"next.txt"}],changed=["out.txt","old.txt"])
+        page.evaluate("refresh(true)")
+        check_actions(("Revisar ações","Abrir pasta","Baixar evidências","Configurações"))
+        expect(page.locator("#missionTabMount")).to_contain_text("A entrega registrada está incompleta")
+        toolbar.get_by_role("button",name="Revisar ações").click()
+        expect(page.locator(".page-tabs [aria-selected=true]")).to_contain_text("Ações")
+        expect(page.locator('.action-card [data-action=action-context]')).to_have_count(1)
+        expect(page.locator('.action-card [data-action=action-context]')).to_have_attribute("data-id","read")
+        page.get_by_role("tab",name="Arquivos").click()
+        expect(page.locator(".file-row").first).to_contain_text("validação não confirmada")
+        expect(page.locator(".file-row").first).not_to_contain_text("abababab")
+        mission_fixture.update(status="cancelando")
+        page.evaluate("refresh(true)")
+        expect(toolbar.get_by_role("button",name="Cancelar")).to_have_count(0)
+        mission_fixture.update(status="interrompida",events=[{"kind":"user","text":"Execução anterior"},{"kind":"error","text":"Erro de outra execução"},{"kind":"user","text":"Execução atual"}])
+        page.evaluate("refresh(true)")
+        expect(page.locator(".failure-summary")).to_contain_text("A execução foi interrompida")
+        expect(page.locator(".failure-summary")).not_to_contain_text("Erro de outra execução")
         page.get_by_role("tab",name="Contexto").click()
         expect(page.locator(".page-tabs [aria-selected=true]")).to_contain_text("Contexto")
         page.keyboard.press("Escape")
@@ -368,6 +406,17 @@ with sync_playwright() as pw:
         page.get_by_role("button",name="Fila",exact=True).click()
         expect(page.locator("#breadcrumb")).to_have_text("Fila")
         expect(page.locator(".workflow-tabs button .icon")).to_have_count(2)
+        job=page.locator(".workflow-job").first
+        expect(job).to_contain_text("Trabalho de teste")
+        job.locator("summary").click()
+        expect(job).to_contain_text("Nenhum resultado ou evento confirmado ainda.")
+        before=calls.count(("POST","/api/autonomy/control"))
+        job.get_by_role("button",name="Cancelar",exact=True).click()
+        expect(page.locator("#modal")).to_contain_text("Efeitos já realizados não serão desfeitos.")
+        assert calls.count(("POST","/api/autonomy/control"))==before
+        page.locator("#modal").get_by_role("button",name="Cancelar tarefa",exact=True).click()
+        expect(job).to_contain_text("Cancelada")
+        assert calls.count(("POST","/api/autonomy/control"))==before+1
         page.get_by_role("tab",name="Modelos",exact=True).click()
         expect(page.locator(".workflow-tabs [aria-selected=true]")).to_have_text("Modelos")
         expect(page.get_by_role("tab",name="Permissões",exact=True)).to_have_count(0)

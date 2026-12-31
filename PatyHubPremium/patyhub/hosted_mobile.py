@@ -8,7 +8,7 @@ import base64, binascii, hashlib, json, re, secrets, threading, time, ssl, socke
 from urllib.request import Request, build_opener, HTTPRedirectHandler, ProxyHandler
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit, urlencode
-from .remote_dashboard import RemoteError, _job, _submit_allowed, _task_receipt
+from .remote_dashboard import RemoteError, _job, _submit_allowed, _queue_receipt
 from .store import StoreError, protect, unprotect
 from .hosted_chat_sync import ChatMirror
 from .hosted_work_sync import WorkMirror, build as build_work
@@ -22,7 +22,7 @@ NATIVE_TOKEN = DEFAULT_ORIGIN + "/index.php?device_token=1"
 NATIVE_VERIFICATION = DEFAULT_ORIGIN + "/?view=native_authorize&request="
 NATIVE_CLIENT = "patyhub-windows"
 NATIVE_GRANT = "urn:ietf:params:oauth:grant-type:device_code"
-NATIVE_UA = "PatyHubPremium/4.0.32 (native device authorization)"
+NATIVE_UA = "PatyHubPremium/4.0.33 (native device authorization)"
 
 
 def account_mode(rec):
@@ -861,7 +861,7 @@ class HostedMobile:
                              "progress":j["progress"][:300],"result":j["result"][:3000],
                              "error":j["error"][:500]}
                 if account_mode(rec):
-                    entry["task_receipt"]=_task_receipt(self.store,by_id[local_id],"queue")
+                    entry["task_receipt"]=_queue_receipt(self.store,local_id)
                     entry["hold"]=j["hold"]
                 jobs.append(entry)
         enabled=not getattr(self.engine,"closing",False)

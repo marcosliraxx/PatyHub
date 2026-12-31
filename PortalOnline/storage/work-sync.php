@@ -109,6 +109,15 @@ function work_read(array $d):?array{
  $last=q("SELECT id,delivery,message,created FROM ph_device_jobs WHERE device_id=? AND generation=? AND kind='work_control' ORDER BY created DESC,id DESC LIMIT 1",[(int)$d['id'],$d['generation']])->fetch();
  return $data+['revision'=>$row['revision'],'updated'=>(int)$row['updated'],'stale'=>$stale,'allow_control'=>$control,'last_control'=>$last?:null];
 }
+// Reject normalized impossible dates rather than silently scheduling a different day.
+function work_schedule_timestamp(string $stamp):int{
+ if(!preg_match('/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?(Z|[+-]\d{2}:\d{2})$/D',$stamp,$m))throw new DomainException('Informe data e hora com fuso.');
+ if(!checkdate((int)$m[2],(int)$m[3],(int)$m[1])||(int)$m[4]>23||(int)$m[5]>59||($m[6]!==''&&(int)$m[6]>59))throw new DomainException('Data ou hora inválida.');
+ $zone=$m[7];
+ if($zone!=='Z'&&((int)substr($zone,1,2)>14||(int)substr($zone,4,2)>59||((int)substr($zone,1,2)===14&&substr($zone,4,2)!=='00')))throw new DomainException('Fuso horário inválido.');
+ try{$when=new DateTimeImmutable($stamp);}catch(Throwable){throw new DomainException('Data inválida.');}
+ return $when->getTimestamp();
+}
 function work_web_action(string $action,array $u,int $id):never{
  $rid=txt('request_id',32);$revision=txt('revision',32);
  if(!work_id($rid)||!work_id($revision))throw new DomainException('Solicitação inválida.');
@@ -122,9 +131,7 @@ function work_web_action(string $action,array $u,int $id):never{
    $kind=txt('kind',20);$objective=txt('objective',12000);$stamp=txt('not_before',40,false);
    if(!in_array($kind,['mission','computer'],true)||empty($work['queue_policy'][$kind==='computer'?'can_computer':'can_dispatch']))throw new DomainException('Fila não autorizada.');
    if($stamp!==''){
-    if(!preg_match('/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?(?:Z|[+-]\d{2}:\d{2})$/D',$stamp))throw new DomainException('Informe data e hora com fuso.');
-    try{$when=new DateTimeImmutable($stamp);}catch(Throwable){throw new DomainException('Data inválida.');}
-    if($when->getTimestamp()>time()+366*86400)throw new DomainException('Data fora do limite.');
+    if(work_schedule_timestamp($stamp)>time()+366*86400)throw new DomainException('Data fora do limite.');
    }
    $p=['source'=>'queue','target'=>'','operation'=>'enqueue','revision'=>$revision,'kind'=>$kind,'objective'=>$objective,'not_before'=>$stamp];
   }else{

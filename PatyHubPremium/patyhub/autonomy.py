@@ -490,7 +490,9 @@ class AutonomyService:
                    "mission_id","operator_id","hold","result","error","progress","events",
                    "workflow_run_id","workflow_name","step_title","step_index","step_count")}
         # Read-only evidence is current, not synthetic progress. Bound payload size.
-        evidence = self._evidence(job)
+        # A completed queue item is a historical execution, not a live alias
+        # for the mission which a user could run again later.
+        evidence = job.get("terminal_evidence") if job["status"] in JOB_TERMINAL else self._evidence(job)
         if evidence:
             view["progress"] = evidence["progress"]
             view["result"] = evidence["result"]
@@ -501,8 +503,14 @@ class AutonomyService:
         try:
             if j.get("mission_id"):
                 m = self.store.get("mission",j["mission_id"])
-                answer = next((str(e.get("text","")) for e in reversed(m.get("events",[])) if e.get("kind")=="answer"),"")
-                events = [{"time":e.get("time"),"text":str(e.get("text",""))[:500]} for e in m.get("events",[])[-8:]]
+                if j.get("mission_round_start")!=m.get("round_event_start"):return None
+                # New round answers must never appear as a replay of earlier success.
+                history=m.get("events",[])
+                start=m.get("round_event_start",0)
+                if type(start) is not int or start<0 or start>len(history):start=len(history)
+                round_events=history[start:]
+                answer = next((str(e.get("text","")) for e in reversed(round_events) if e.get("kind")=="answer"),"")
+                events = [{"time":e.get("time"),"text":str(e.get("text",""))[:500]} for e in round_events[-8:]]
                 round_ids=m.get("round_action_ids")
                 records=[a for a in m.get("actions",[]) if round_ids is None or a["id"] in round_ids]
                 counts = {s:sum(a.get("status")==s for a in records) for s in ("concluida","pendente","bloqueada","incerta","recusada")}
@@ -630,7 +638,11 @@ class AutonomyService:
                 self._change(j["id"],fallback,"Execução anterior sem confirmação final; confira os efeitos antes de repetir.",error="Nenhuma repetição automática foi iniciada.")
             return
         counts=evidence.get("counts",{})
-        if evidence.get("delivery_incomplete") and state not in {"cancelada","cancelled","interrompida","timeout"}:
+        if state in {"cancelada","cancelled"}:
+            status,error="cancelled",j.get("error") or "Cancelada; confira efeitos anteriores."
+        elif state in {"interrompida","timeout"}:
+            status,error="interrupted","Execução interrompida; confira efeitos antes de reenviar."
+        elif evidence.get("delivery_incomplete"):
             status,error="review","Entrega parcial: confira o arquivo realmente produzido, o destino solicitado e a revisão pendente. Nenhuma ação externa foi presumida."
         elif state in {"aguardando_acoes","partial"} or any(counts.get(x,0) for x in ("pendente","bloqueada","incerta","recusada")):
             status="review"
@@ -641,14 +653,16 @@ class AutonomyService:
                    "Existem ações não executadas ou de resultado incerto. Revise a missão; nenhuma aprovação foi presumida.")
         elif state in {"concluida","success"}:
             status,error="success",""
-        elif state in {"cancelada","cancelled"}:
-            status,error="cancelled",j.get("error") or "Cancelada; confira efeitos anteriores."
-        elif state in {"interrompida","timeout"}:
-            status,error="interrupted","Execução interrompida; confira efeitos antes de reenviar."
         else:
             status,error="failed" if state in {"failed","falhou"} else fallback or "failed",evidence.get("error") or "A execução não foi concluída; consulte as evidências para saber por quê."
+        # Freeze the exact linked round. The receipt serializer already removes
+        # local paths/content; never reconstruct it against a later rerun.
+        from .remote_dashboard import _task_receipt
+        receipt=_task_receipt(self.store,j,"queue") if j.get("mission_id") else {}
         self._change(j["id"],status,"Estado final confirmado: "+status,
-                     progress=evidence["progress"],result=evidence["result"],error=error)
+                     progress=evidence["progress"],result=evidence["result"],error=error,
+                     terminal_evidence={"progress":evidence["progress"],"result":evidence["result"],"events":evidence["events"]},
+                     terminal_receipt=receipt)
 
     def _recover(self):
         # Queued and not-yet-dispatched tasks retain their authorization version.
@@ -665,7 +679,9 @@ class AutonomyService:
         try:
             if j["kind"]=="mission":
                 p=self.engine.mission_quick_prepare(j["objective"])
-                self._change(id,None,mission_id=p["id"])
+                # Engine.start records this exact pre-dispatch event offset
+                # while the same engine lock is held. Durable marker before effect.
+                self._change(id,None,mission_id=p["id"],mission_round_start=len(p["mission"].get("events",[])))
                 # Never auto-grant custom path, context, or effects outside new workspace.
                 if not p.get("standing_approval"):
                     raise EngineError("A missão não está coberta pela autorização permanente.")

@@ -42,6 +42,34 @@ class DeliveryTests(unittest.TestCase):
         self.assertIn("Resumo",wb.sheetnames);self.assertIn("Lançamentos",wb.sheetnames)
         self.assertEqual(wb["Resumo"]["B4"].value,"=B2-B3")
         wb.close()
+    def test_explicit_macro_free_version_is_real_xlsx_not_vba(self):
+        obj="Crie uma planilha de controle financeiro sem macros"
+        mid,providers=self.prepare(obj);m=self.start(mid,obj,providers)
+        self.assertEqual(m["status"],"concluida",m["events"])
+        self.assertEqual(m["actions"][-1]["evidence"]["format"],"XLSX")
+        self.assertTrue((Path(m["workspace"])/m["changed"][0]).is_file())
+        self.assertFalse(self.calls)
+        obj="Crie uma planilha de controle financeiro com VBA"
+        mid,providers=self.prepare(obj);m=self.start(mid,obj,providers)
+        self.assertEqual(m["status"],"falhou")
+        self.assertFalse(list(Path(m["workspace"]).iterdir()))
+
+    def test_invalid_syntax_never_marks_task_complete(self):
+        def caller(p,key,system,prompt,cancel):
+            if "diretor/coordenador" in system:return json.dumps({"mensagem":"Plano","tarefas":[]})
+            if "especialista" in system:return "Relatório de teste"
+            return json.dumps({"mensagem":"Propostas","acoes":[
+                {"tipo":"criar","caminho":"sample.py","conteudo":"def bad(:"},
+                {"tipo":"validar","caminho":"sample.py"}]})
+        self.e.caller=caller
+        obj="Crie um arquivo Python e valide"
+        mid,providers=self.prepare(obj);m=self.start(mid,obj,providers)
+        self.assertEqual(m["status"],"falhou",m["events"])
+        self.assertEqual(m["actions"][0]["status"],"concluida")
+        self.assertTrue(m["actions"][0]["evidence"]["validated"])
+        self.assertEqual(m["actions"][1]["status"],"bloqueada")
+        self.assertIn("Sintaxe inválida",m["actions"][1]["resultado"])
+
     def test_word_sections_are_real_docx(self):
         objective="Crie um documento Word sobre gestão de projetos"
         mid,providers=self.prepare(objective);m=self.start(mid,objective,providers)

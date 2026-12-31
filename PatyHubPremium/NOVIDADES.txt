@@ -1,3 +1,11 @@
+PATYHUB 4.0.33
+
+- Tarefas e fila: validações inválidas não produzem sucesso; cancelamento/interrupção prevalecem sobre a revisão; resultado e evidências pertencem à rodada correta, mesmo após reexecutar uma missão.
+- Planilhas XLSX sem macros voltam a funcionar para pedidos que explicitamente dispensam VBA. A criação VBA/XLSM continua não suportada.
+- Interface local: controles compatíveis com o estado atual, filtros e limpeza, evidências sem hashes antigos e confirmação de cancelamento na fila.
+- Portal: atualização de dados durante edição, filtros e rascunhos preservados, controles remotos restritos à autorização existente; agendamentos rejeitam datas ou horários impossíveis.
+- Escopos e permissões preservados. Testes automatizados e de navegador; validação física do Windows permanece necessária.
+
 PATYHUB 4.0.32
 
 - Check-up geral: Painel, Tarefas, Fila e Modelos do portal passam a refletir a Central selecionada, com os mesmos contadores, cards, abas, filtros e dados realmente sincronizados.

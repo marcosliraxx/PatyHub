@@ -44,7 +44,7 @@ with sync_playwright() as pw:
         expect(page.locator("[data-wb-row]:visible")).to_have_count(1)
         page.locator("[data-wb-filter]").select_option("")
         page.locator("[data-wb-row]").filter(has_text="Relatório QA").get_by_role("link",name="Abrir").click()
-        expect(page.locator(".wb-tabs a")).to_have_text(["Equipe","Ações","Atividade","Arquivos","Contexto"])
+        expect(page.locator(".wb-tabs a")).to_have_text(["Equipe1","Ações","Atividade","Arquivos1","Contexto"])
         expect(page.get_by_text("relatorio.txt",exact=True)).to_be_visible()
         expect(page.get_by_role("button",name="Pausar",exact=True)).to_be_visible()
         screenshot("detalhe")

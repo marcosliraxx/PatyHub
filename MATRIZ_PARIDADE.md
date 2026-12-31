@@ -53,3 +53,8 @@ Esta matriz mapeia o código e o contrato de 4.0.31. A evolução 4.0.32 deve se
 - Exclusão individual de conversa do aplicativo por comando do portal: **pendente**, sem controle nesta release; requer autorização explícita e protocolo de exclusão específico. Nenhuma operação de exclusão sincronizada foi habilitada.
 - Integração do portal: Painel, Tarefas, Fila e Modelos recebem snapshot real limitado e controles enumerados; configurações existentes continuam sincronizadas, outras áreas apresentam contagens agregadas quando disponíveis. Detalhes completos, conteúdo de arquivos e demais ações dos módulos continuam sem paridade integral.
 - Testes Chromium das interfaces novas passaram em desktop 1440×900 e mobile 390×844 usando a entrada HTML real e resposta de API simulada. O teste cobre consentimento, ausência de concessão por padrão, estado Pendente→Ativo e revogações. Validação de backend e portal pertence aos testes integrados respectivos. Não se confunde fixture com a instalação real do usuário.
+
+## Revisão 4.0.33
+- Corrigidas inconsistências de status, validação e evidência por rodada em tarefas e fila.
+- Interface mantém controles compatíveis com o estado atual; portal preserva rascunhos durante atualizações e rejeita horários e datas impossíveis.
+- Sem ampliação de autorização ou transmissão de dados. Exclusão remota de conversa e paridade integral permanecem pendentes.

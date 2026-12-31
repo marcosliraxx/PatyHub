@@ -44,6 +44,9 @@ def parse_spreadsheet(objective):
     match=re.fullmatch(r"(?:crie|cria|criar|gere|gerar|monte|montar|faca)\s+(?:(?:uma|um)\s+)?(?:planilha\s+(?:excel\s+|xlsx\s+)?|(?:excel|xlsx)\s+)(.+?)\s*[.!]?",clean)
     if not match:return None
     content=match.group(1).rstrip(" .!")
+    # Optional explicit macro-free qualifier is a supported plain XLSX request.
+    content=re.sub(r"\bsem\s+(?:macros?|vba)\b","",content)
+    content=re.sub(r"\s+"," ",content).strip()
     # Create a template only. Reject chains, macros, overwrites, private datasets,
     # unrestricted destinations and instructions we cannot implement directly.
     if re.search(r"\b(?:sobrescrev\w*|apagu\w*|exclu\w*|envie|publique|compartilhe|depois|em seguida|existente|meus dados|meus extratos|meus arquivos|xlsm|macros?|vba|edite|altere|importe|execute)\b",content):return None

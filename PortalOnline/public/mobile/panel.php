@@ -22,7 +22,7 @@ try{
    header_register_callback(static function()use($section,$id,$action):void{
      foreach(headers_list() as $h){if(!str_starts_with(strtolower($h),'location: '))continue;$parts=parse_url(substr($h,10));if(!$parts||isset($parts['host'])||($parts['path']??null)!=='/')continue;parse_str($parts['query']??'',$p);$view=$p['view']??'';
        if($action==='logout'&&$view==='home'){header('Location: /mobile/',true,303);break;}
-       if(in_array($section,['tasks','fila'],true)&&$view==='operation'||$section==='computers'&&in_array($view,['devices','operation'],true)||in_array($section,['profile','billing','support'],true)&&$view===$section){header('Location: '.mobile_route($section,$id),true,303);break;}
+       if(in_array($section,['tasks','fila'],true)&&$view==='operation'||$section==='computers'&&in_array($view,['devices','operation'],true)||in_array($section,['profile','billing','support'],true)&&$view===$section){header('Location: '.mobile_route($section,$id).($section==='fila'&&($p['tab']??'')==='modelos'?'&tab=modelos':''),true,303);break;}
      }
    });
    if(in_array($action,['avatar_upload','avatar_remove'],true))avatar_action($action);process($action);

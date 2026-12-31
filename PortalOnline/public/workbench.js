@@ -1,55 +1,121 @@
 "use strict";
 (() => {
  const active=new Set(["planejando","executando","sintetizando","aplicando","cancelando","dispatching","running","paused","cancelling"]);
- let retainedDraft=null;
  const terminal=new Set(["success","failed","cancelled","blocked","review","interrupted"]);
+ const filters=["[data-wb-search]","[data-wb-filter]","[data-wb-kind]"];
+ let retainedDraft=null;
+ const field=(form,name)=>form?.querySelector('[name="'+name+'"]');
  function filter(page) {
-  const q=(page.querySelector("[data-wb-search]")?.value||"").trim().toLocaleLowerCase("pt-BR");
-  const f=page.querySelector("[data-wb-filter]")?.value||"", k=page.querySelector("[data-wb-kind]")?.value||"";
-  for(const row of page.querySelectorAll("[data-wb-row]")) {
+  const q=(page.querySelector(filters[0])?.value||"").trim().toLocaleLowerCase("pt-BR");
+  const f=page.querySelector(filters[1])?.value||"",k=page.querySelector(filters[2])?.value||"";
+  const rows=[...page.querySelectorAll("[data-wb-row]")];
+  let visible=0;
+  for(const row of rows){
    const s=row.dataset.state;
-   row.hidden=!( (!q||(row.dataset.title||"").toLocaleLowerCase("pt-BR").includes(q)) && (!k||k===row.dataset.kind) &&
-    (!f||(f==="active"?active.has(s):f==="terminal"?terminal.has(s):f==="review"?["review","failed","blocked","interrupted"].includes(s):f===s)) );
+   row.hidden=!((!q||(row.dataset.title||"").toLocaleLowerCase("pt-BR").includes(q))&&(!k||k===row.dataset.kind)&&
+    (!f||(f==="active"?active.has(s):f==="terminal"?terminal.has(s):f==="review"?["review","failed","blocked","interrupted"].includes(s):f===s)));
+   if(!row.hidden)visible++;
   }
+  for(const empty of page.querySelectorAll("[data-wb-filter-empty]"))empty.hidden=rows.length===0||visible!==0;
+  const count=page.querySelector("[data-wb-count]");if(count)count.textContent=String(visible);
  }
- document.addEventListener("input",e=>{const page=e.target.closest("[data-workbench]");if(!page)return;if(e.target.matches("[data-wb-search]"))filter(page);if(e.target.matches("textarea,input:not([type=hidden]),select"))page.dataset.dirty="1";});
- document.addEventListener("change",e=>{const page=e.target.closest("[data-workbench]");if(page&&e.target.matches("[data-wb-filter],[data-wb-kind]")){page.dataset.dirty="1";filter(page);}});
- document.addEventListener("click", e=>{const newButton=e.target.closest("[data-wb-new]");if(!newButton)return;const page=newButton.closest("[data-workbench]"),pane=page.querySelector("[data-wb-new-pane]");pane.hidden=!pane.hidden;newButton.setAttribute("aria-expanded",String(!pane.hidden));if(!pane.hidden){page.dataset.dirty="1";pane.querySelector("textarea")?.focus();}});
- document.addEventListener("submit",e=>{const when=e.target.querySelector?.("[data-wb-when]"),field=e.target.querySelector?.("[name=not_before]");if(when&&field){if(when.value){const d=new Date(when.value);if(!Number.isFinite(+d)){e.preventDefault();return;}field.value=d.toISOString().replace(/\.\d{3}Z$/,"Z");}else field.value="";}if(e.submitter?.matches("[data-confirm-stop]")&&!window.confirm("Pedir a parada desta tarefa? Efeitos já realizados não serão desfeitos.")){e.preventDefault();}});
+ document.addEventListener("input",e=>{const page=e.target.closest("[data-workbench]");if(page&&e.target.matches(filters.join(",")))filter(page);});
+ document.addEventListener("change",e=>{const page=e.target.closest("[data-workbench]");if(page&&e.target.matches(filters.join(",")))filter(page);});
+ document.addEventListener("click",e=>{const button=e.target.closest("[data-wb-new]");if(!button)return;const pane=button.closest("[data-workbench]")?.querySelector("[data-wb-new-pane]");if(!pane)return;pane.hidden=!pane.hidden;button.setAttribute("aria-expanded",String(!pane.hidden));if(!pane.hidden)pane.querySelector("input[name=title],textarea")?.focus();});
+ document.addEventListener("submit",e=>{
+  const page=e.target.closest?.("[data-workbench]");if(!page)return;
+  const when=e.target.querySelector("[data-wb-when]"),target=field(e.target,"not_before");
+  if(when&&target){if(when.value){const date=new Date(when.value);if(!Number.isFinite(+date)){e.preventDefault();return;}target.value=date.toISOString().replace(/\.\d{3}Z$/,"Z");}else target.value="";}
+  if(e.submitter?.matches("[data-confirm-stop]")&&!window.confirm("Pedir a parada desta tarefa? Efeitos já realizados não serão desfeitos.")){e.preventDefault();return;}
+  if(!e.defaultPrevented)page.dataset.submitting="1";
+ });
+ function binding(form,page){
+  if(!form)return null;
+  return JSON.stringify([page.dataset.workDevice,page.dataset.workbench,field(form,"action")?.value||"",field(form,"revision")?.value||""]);
+ }
+ function currentDraft(page,form){
+  if(!form)return;
+  const signature=binding(form,page),objective=field(form,"objective")?.value||"",title=field(form,"title")?.value||"",when=form.querySelector("[data-wb-when]")?.value||"";
+  if(objective||title||when){retainedDraft={device:page.dataset.workDevice,view:page.dataset.workbench,signature,objective,title,kind:field(form,"kind")?.value||"",when,request:field(form,"request_id")?.value||""};}
+  else if(retainedDraft?.signature===signature)retainedDraft=null;
+ }
+ function validDraft(page,form){
+  if(!retainedDraft||!form||retainedDraft.signature!==binding(form,page))return false;
+  return !retainedDraft.kind||[...field(form,"kind")?.options||[]].some(o=>o.value===retainedDraft.kind);
+ }
+ function restoreDraft(page,form){
+  if(!validDraft(page,form))return false;
+  for(const name of ["objective","title","kind"])if(field(form,name))field(form,name).value=retainedDraft[name];
+  if(field(form,"request_id")&&retainedDraft.request)field(form,"request_id").value=retainedDraft.request;
+  const when=form.querySelector("[data-wb-when]");if(when)when.value=retainedDraft.when;
+  return true;
+ }
  function showRetained(page){
+  page.querySelector(".wb-retained")?.remove();
   if(!retainedDraft||retainedDraft.device!==page.dataset.workDevice||retainedDraft.view!==page.dataset.workbench)return;
-  const pane=document.createElement("section");pane.className="wb-panel wb-retained";const label=document.createElement("label");label.textContent="Rascunho local · envio bloqueado";const input=document.createElement("textarea");input.value=retainedDraft.text;input.readOnly=true;label.append(input);pane.append(label);page.prepend(pane);
+  const pane=document.createElement("section");pane.className="wb-panel wb-retained";
+  const label=document.createElement("label");label.textContent="Rascunho local · envio bloqueado";
+  const input=document.createElement("textarea");input.value=retainedDraft.objective;input.readOnly=true;label.append(input);pane.append(label);if(retainedDraft.title){const title=document.createElement("p");title.textContent="Título: "+retainedDraft.title;pane.append(title);}if(retainedDraft.when){const when=document.createElement("p");when.textContent="Agendamento: "+retainedDraft.when;pane.append(when);}
+  const note=document.createElement("p");note.textContent="O tipo de operação ou a autorização mudou. Este texto não foi enviado; copie-o se quiser criar uma nova solicitação.";pane.append(note);
+  page.prepend(pane);
+ }
+ function openNew(page){const pane=page.querySelector("[data-wb-new-pane]");if(pane){pane.hidden=false;page.querySelector("[data-wb-new]")?.setAttribute("aria-expanded","true");}}
+ function carryFilters(page,next){for(const selector of filters){const a=page.querySelector(selector),b=next.querySelector(selector);if(a&&b)b.value=a.value;}}
+ function detailsKey(node){const parent=node.closest("[data-id],[data-job]");return parent?(parent.dataset.id||parent.dataset.job):null;}
+ function carryDetails(page,next){
+  const opened=new Set([...page.querySelectorAll("details[open]")].map(detailsKey).filter(Boolean));
+  if(page.querySelector(".wb-receipts[open]")&&next.querySelector(".wb-receipts"))next.querySelector(".wb-receipts").open=true;
+  for(const detail of next.querySelectorAll("details"))if(opened.has(detailsKey(detail)))detail.open=true;
+ }
+ function swapLive(page,next){
+  // Preserve the actual input DOM node (including IME, caret and mobile
+  // keyboard), while the authoritative rows, receipts and all controls refresh.
+  for(const source of next.querySelectorAll("[data-wb-live]")){
+   const key=source.dataset.wbLive;
+   const old=[...page.querySelectorAll("[data-wb-live]")].find(n=>n.dataset.wbLive===key);
+   if(old)old.replaceWith(source);
+  }
+  for(const key of ["workShared","workCurrent","workControl"])page.dataset[key]=next.dataset[key]||"0";
+  page.querySelector(".wb-network-error")?.remove();
+  filter(page);
+ }
+ function showNetworkError(page){
+  for(const b of page.querySelectorAll("form button[type=submit]"))b.disabled=true;
+  if(!page.querySelector(".wb-network-error")){const note=document.createElement("p");note.className="wb-notice wb-network-error";note.setAttribute("role","status");note.textContent="Conexão indisponível. Controles bloqueados até nova sincronização.";page.prepend(note);}
  }
  async function refresh(){
-  const page=document.querySelector("[data-workbench]");if(!page||document.hidden||page.dataset.polling==="1")return;
+  const page=document.querySelector("[data-workbench]");if(!page||document.hidden||page.dataset.polling==="1"||page.dataset.submitting==="1")return;
   page.dataset.polling="1";
   try{
-   const form=page.querySelector(".wb-compose form"),currentText=form?.querySelector("textarea")?.value;
-   if(form&&currentText==="")retainedDraft=null;
-   if(currentText)retainedDraft={device:page.dataset.workDevice,view:page.dataset.workbench,text:currentText,title:form.querySelector("[name=title]")?.value||"",kind:form.querySelector("[name=kind]")?.value||"",when:form.querySelector("[data-wb-when]")?.value||""};
    const r=await fetch(location.pathname+location.search,{credentials:"same-origin",cache:"no-store",redirect:"error"});
+   if(!page.isConnected||page.dataset.submitting==="1")return;
+   const oldForm=page.querySelector(".wb-compose form");currentDraft(page,oldForm);
    const next=new DOMParser().parseFromString(await r.text(),"text/html").querySelector("[data-workbench]");
    if(!r.ok||!next||next.dataset.workDevice!==page.dataset.workDevice||next.dataset.workbench!==page.dataset.workbench){
     page.replaceChildren(Object.assign(document.createElement("p"),{textContent:"Acesso indisponível. Atualize a página."}));showRetained(page);return;
    }
-   const noLongerShared=page.dataset.workShared==="1"&&next.dataset.workShared!=="1";
-   const stale=page.dataset.workCurrent==="1"&&next.dataset.workCurrent!=="1";
-   const oldForm=page.querySelector(".wb-compose form"),newForm=next.querySelector(".wb-compose form");
-   const oldPane=page.querySelector("[data-wb-new-pane]"),newPane=next.querySelector("[data-wb-new-pane]");
-   const oldType=oldForm?.querySelector("[name=kind]")?.value;
-   const allowed=!!newForm&&(!oldType||[...newForm.querySelector("[name=kind]")?.options||[]].some(o=>o.value===oldType));
-   const draft=oldForm?.querySelector("textarea").value||"";
-   const focused=page.contains(document.activeElement)&&document.activeElement.matches("input,textarea,select");
-   const nextHasControl=!!next.querySelector(".wb-control"),oldHasControl=!!page.querySelector(".wb-control");
-   if(focused&&!noLongerShared&&!stale&&!(oldHasControl&&!nextHasControl)&&(!oldForm||allowed))return;
-   if(newPane&&oldPane&&!oldPane.hidden){newPane.hidden=false;next.querySelector("[data-wb-new]")?.setAttribute("aria-expanded","true");}
-   if(allowed){const saved=retainedDraft?.device===next.dataset.workDevice&&retainedDraft?.view===next.dataset.workbench?retainedDraft:null;newForm.querySelector("textarea").value=draft||saved?.text||"";if(oldType&&newForm.querySelector("[name=kind]"))newForm.querySelector("[name=kind]").value=oldType;const oldTitle=oldForm?.querySelector("[name=title]"),newTitle=newForm.querySelector("[name=title]");if(newTitle)newTitle.value=oldTitle?.value||saved?.title||"";const when=oldForm?.querySelector("[data-wb-when]"),newWhen=newForm.querySelector("[data-wb-when]");if(newWhen)newWhen.value=when?.value||saved?.when||"";if(saved&&newPane){newPane.hidden=false;next.querySelector("[data-wb-new]")?.setAttribute("aria-expanded","true");}}else showRetained(next);
-   for(const selector of ["[data-wb-search]","[data-wb-filter]","[data-wb-kind]"]){const a=page.querySelector(selector),b=next.querySelector(selector);if(a&&b)b.value=a.value;}
-   const opened=new Set([...page.querySelectorAll("details[open]")].map(d=>d.closest("[data-id],[data-job]")?.dataset.id||d.closest("[data-job]")?.dataset.job).filter(Boolean));
-   if(page.querySelector(".wb-receipts[open]")&&next.querySelector(".wb-receipts"))next.querySelector(".wb-receipts").open=true;
-   for(const d of next.querySelectorAll("details")){const parent=d.closest("[data-id],[data-job]");if(parent&&opened.has(parent.dataset.id||parent.dataset.job))d.open=true;}
+   const newForm=next.querySelector(".wb-compose form"),oldKind=field(oldForm,"kind")?.value;
+   const sameScope=oldForm&&newForm&&binding(oldForm,page)===binding(newForm,next)&&(!oldKind||[...field(newForm,"kind")?.options||[]].some(o=>o.value===oldKind));
+   const sameVisibility=page.dataset.workShared===next.dataset.workShared&&page.dataset.workCurrent===next.dataset.workCurrent&&page.dataset.workControl===next.dataset.workControl;
+   const focus=document.activeElement,focusFilter=filters.find(selector=>focus?.matches(selector)&&page.contains(focus));
+   const focusForm=oldForm?.contains(focus)&&focus.matches("textarea,input,select");
+   carryFilters(page,next);carryDetails(page,next);
+   if(sameVisibility&&((focusFilter&&((!oldForm&&!newForm)||sameScope))||(focusForm&&sameScope))){
+    // Update candidate mode choices and network-disabled submit state without
+    // replacing the focused form. A changed binding takes the full swap path.
+    if(sameScope){
+     const oldSelect=field(oldForm,"kind"),newSelect=field(newForm,"kind");
+     if(oldSelect&&newSelect&&oldSelect.innerHTML!==newSelect.innerHTML){oldSelect.replaceChildren(...newSelect.querySelectorAll("option"));oldSelect.value=oldKind;}
+     const send=oldForm.querySelector("button[type=submit]");if(send)send.disabled=false;
+    }
+    swapLive(page,next);return;
+   }
+   if(!page.querySelector("[data-wb-new-pane]")?.hidden)openNew(next);
+   if(restoreDraft(next,newForm)){openNew(next);}else showRetained(next);
+   const cursor=focusFilter&&focus.matches("input")?[focus.selectionStart,focus.selectionEnd]:null;
    page.replaceWith(next);filter(next);
-  }catch{for(const b of page.querySelectorAll("form button[type=submit]"))b.disabled=true;}
+   if(focusFilter){const replacement=next.querySelector(focusFilter);replacement?.focus({preventScroll:true});if(cursor&&cursor[0]!==null)try{replacement.setSelectionRange(...cursor);}catch{}}
+  }catch{if(page.isConnected)showNetworkError(page);}
   finally{delete page.dataset.polling;}
  }
  setInterval(refresh,8000);document.addEventListener("visibilitychange",()=>{if(!document.hidden)refresh();});

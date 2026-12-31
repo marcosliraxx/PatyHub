@@ -23,6 +23,13 @@ const mission={changed:['financeiro.xlsx','antigo.txt'],actions:[good]};
 const html=c.filesBody(mission);
 assert(html.includes('XLSX'));assert(html.includes('2 KB'));assert(html.includes(good.evidence.sha256));assert(html.includes('antigo.txt'));
 assert.equal(c.fileEvidence(mission,'antigo.txt'),'');
+assert(html.includes('Alteração registrada · validação não confirmada'));
+const latestEdit={tipo:'editar',caminho:'financeiro.xlsx',status:'incerta'};
+assert.equal(c.fileEvidence({...mission,actions:[good,latestEdit]},good.caminho),'');
+assert.equal(c.fileEvidence({...mission,actions:[good,{...latestEdit,status:'executando'}]},good.caminho),'');
+assert.equal(c.fileEvidence({...mission,actions:[good,{...latestEdit,status:'concluida'}]},good.caminho),'');
+assert(c.fileEvidence({...mission,actions:[good,{tipo:'ler',caminho:good.caminho,status:'concluida'}]},good.caminho).includes(good.evidence.sha256));
+
 for(const e of [{...good.evidence,path:'outro.xlsx'}, {...good.evidence,validated:false}, {...good.evidence,sha256:'<script>'}, {...good.evidence,bytes:-1}]){
  assert.equal(c.fileEvidence({actions:[{...good,evidence:e}]},good.caminho),'');
 }

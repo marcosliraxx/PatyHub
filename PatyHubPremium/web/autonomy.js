@@ -85,7 +85,7 @@
   }
   function jobItem(j,expanded){
     const item=el("article",null,"workflow-job");
-    const text=j.step_title||j.objective;
+    const text=j.step_title||j.objective||"Tarefa da fila";
     const title=el("h3",text),status=el("span",j.hold&&j.status==="queued"?"Em espera":label[j.status]||j.status,"workflow-status");
     status.dataset.state=j.status;
     put(item,put(el("div",null,"workflow-job-head"),title,status));
@@ -97,17 +97,21 @@
     const actions=el("div",null,"buttonset");
     for(const command of (j.status==="queued"?(j.hold?["resume","cancel"]:["pause","cancel"]):j.status==="running"?(j.kind==="mission"?["pause","cancel"]:["cancel"]):j.status==="paused"?["resume","cancel"]:[])){
       actions.append(btn(({pause:"Pausar",resume:"Continuar",cancel:"Cancelar"})[command],async()=>{
-        if(command==="cancel"&&!window.confirm("Pedir a parada desta tarefa? Efeitos já realizados não serão desfeitos."))return;
-        await call("/api/autonomy/control",{id:j.id,action:command});
-        report("Comando registrado.");await refresh();
+        const apply=async()=>{const updated=await call("/api/autonomy/control",{id:j.id,action:command});
+          report("Comando solicitado."+(updated?.status?" Estado informado: "+(label[updated.status]||updated.status)+".":""));await refresh();
+        };
+        if(command==="cancel"){confirm("Cancelar tarefa da fila","Pedir a parada desta tarefa? Efeitos já realizados não serão desfeitos.",apply,"Cancelar tarefa");return;}
+        await apply();
       },command==="cancel"?"dangerbutton compact":"secondary compact"));
     }
-    if(j.mission_id)actions.append(btn("Abrir missão",async()=>{await openMission(j.mission_id);}));
+    if(j.mission_id)actions.append(btn("Abrir tarefa",async()=>{await openMission(j.mission_id);}));
     item.append(actions);
     const details=el("details");details.dataset.job=j.id;details.open=expanded.has(j.id);
     details.append(el("summary","Progresso e evidências"));
-    for(const e of [...(j.events||[]),...(j.evidence||[])].slice(-15)) details.append(el("p",(e.time?new Date(e.time).toLocaleTimeString()+" · ":"")+(e.text||""),"small muted"));
-    if(j.result)details.append(el("p",j.result,"linewrap"));
+    const evidence=[...(Array.isArray(j.events)?j.events:[]),...(Array.isArray(j.evidence)?j.evidence:[])].slice(-15);
+    for(const e of evidence) details.append(el("p",(e.time?new Date(e.time).toLocaleTimeString()+" · ":"")+(e.text||""),"small muted"));
+    if(j.result){details.append(el("strong","Resultado registrado"));details.append(el("p",j.result,"linewrap"));}
+    if(!j.result&&!evidence.length)details.append(el("p","Nenhum resultado ou evento confirmado ainda.","small muted"));
     item.append(details);return item;
   }
   function renderJobs(){
@@ -119,7 +123,7 @@
       (f==="all"||(f==="pending"&&j.status==="queued")||(f==="active"&&["dispatching","running","paused","cancelling"].includes(j.status))||
         (f==="review"&&["review","failed","blocked","interrupted"].includes(j.status))||(f==="terminal"&&terminal.has(j.status))));
     jobsPane.replaceChildren(el("h3",result.length+" tarefa(s)"),el("p","Até 100 tarefas finalizadas recentes; os contadores incluem todo o histórico retido.","small muted"));
-    if(!result.length)jobsPane.append(el("p","Nenhuma tarefa corresponde aos filtros.","muted"));
+    if(!result.length)jobsPane.append(el("p",latestJobs.length?"Nenhuma tarefa corresponde aos filtros.":"Nenhuma tarefa registrada na fila.","muted"));
     for(const j of result)jobsPane.append(jobItem(j,expanded));
   }
   async function refresh(){
