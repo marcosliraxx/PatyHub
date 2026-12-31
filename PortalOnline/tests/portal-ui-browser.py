@@ -14,7 +14,7 @@ from playwright.sync_api import sync_playwright, expect
 HERE = Path(__file__).resolve().parent
 php = os.environ.get("PHP_BIN", "php")
 pages = {case: subprocess.check_output([php, "-n", str(HERE / "device-selection-fixture.php"), case, "page"], text=True)
-         for case in ("owned", "update", "update-running", "update-success", "update-error", "update-old", "history", "history-foreign", "mission", "offline", "foreign", "missing", "overview",
+         for case in ("owned", "update", "update-running", "update-success", "update-error", "update-old", "history", "history-search", "history-search-none", "history-foreign", "mission", "offline", "foreign", "missing", "overview",
                       "paused-operation", "devices", "devices-paused", "devices-renamed", "devices-removed",
                       "settings", "settings-fila", "settings-trabalho", "settings-conhecimento", "settings-controle", "account-menu", "overview-panel", "billing", "profile", "support", "devices-empty")}
 assert all("<!doctype html>" in html for html in pages.values())
@@ -70,6 +70,8 @@ with sync_playwright() as pw:
                     raise AssertionError(action)
             if view=="operation" and query.get("qa_update"):
                 case=update_override[0] or query["qa_update"][0]
+            elif view=="operation" and query.get("chat_search") and history_enabled[0]:
+                case="history-search" if query["chat_search"]==["Resposta local"] else "history-search-none"
             elif view=="operation" and query.get("chat") and history_enabled[0]:
                 case="history" if query.get("chat")==["c"*32] else "history-foreign"
             elif view in ("devices", "downloads"):
@@ -123,19 +125,19 @@ with sync_playwright() as pw:
             expect(toggle).to_have_attribute("aria-expanded","false");toggle.click()
         page.locator(".neural-sidebar").get_by_role("link",name="Painel",exact=True).click()
         page.wait_for_url("**panel=overview")
-        expect(page.locator(".neural-view-content").get_by_role("heading",name="Painel")).to_be_visible()
+        expect(page.locator(".neural-page-label").get_by_text("Painel",exact=True)).to_be_visible()
         expect(page.locator(".client-hero a,.client-kpi a,.client-grid a")).to_have_count(0)
         if width<=820: page.locator("[data-sidebar-toggle]").click()
         page.locator(".neural-sidebar").get_by_role("link",name="Fila",exact=True).click()
         page.wait_for_url("**panel=fila")
-        expect(page.locator("#settings-app")).to_have_attribute("data-direct-group","fila")
-        expect(page.locator("[data-settings-tab]")).to_have_count(0)
+        expect(page.locator("#settings-app")).to_have_attribute("data-direct-group","")
+        expect(page.locator("[data-settings-tab]")).to_have_text(["Fila"])
         # Each work/knowledge/control group opens its actual synced center once.
-        for label,panel,expected_tabs in [("Trabalho","trabalho",["Agentes","Recursos"]),("Conhecimento","conhecimento",["Memória"]),("Controle","controle",["Permissões","Segurança","Portal"])]:
+        for label,panel,expected_tabs in [("Trabalho","trabalho",["Agentes","Recursos"]),("Conhecimento","conhecimento",["Memória"]),("Controle","controle",["Permissões"])]:
             if not page.locator(".neural-sidebar").is_visible():page.locator("[data-sidebar-toggle]").click()
             page.locator(".neural-sidebar").get_by_role("link",name=label,exact=True).click()
             page.wait_for_url("**panel="+panel)
-            expect(page.locator(".neural-view-heading h1")).to_have_text(label)
+            expect(page.locator(".neural-page-label")).to_have_text(label)
             expect(page.locator("[data-settings-tab]")).to_have_text(expected_tabs)
             expect(page.locator(".neural-nav-group")).to_have_count(0)
         page.goto("http://portal.test/?view=operation&device=101")
@@ -250,9 +252,17 @@ with sync_playwright() as pw:
         expect(page.locator(".neural-view-content")).to_be_visible()
         expect(page.locator(".neural-drawer")).to_have_count(0)
         expect(page.locator(".neural-orb")).to_have_count(0)
-        expect(page.locator("[data-settings-tab]")).to_have_count(13)
-        page.get_by_role("button",name="Portal",exact=True).click()
-        expect(page.locator("#conversa-portal")).to_be_visible()
+        expect(page.locator("[data-settings-tab]")).to_have_count(10)
+        assert page.locator(".settings-tabs").evaluate("(el)=>getComputedStyle(el).flexWrap") == "nowrap"
+        for tab in page.locator("[data-settings-tab]").all():
+            assert tab.locator("svg").count() == 1
+            assert tab.evaluate("(el)=>getComputedStyle(el).flexDirection") == "column"
+        expect(page.locator(".neural-page-label")).to_have_text("Configurações")
+        expect(page.locator(".neural-view-heading")).to_have_count(0)
+        page.get_by_role("button",name="Permissões",exact=True).click()
+        expect(page.locator("#permissoes")).to_be_visible()
+        expect(page.locator("#voz")).to_be_hidden()
+        expect(page.locator("#aparencia")).to_be_hidden()
         if width<=820: page.locator("[data-sidebar-toggle]").click()
         page.locator(".neural-profile>summary").click()
         expect(page.locator(".neural-profile-menu")).to_be_visible()
@@ -335,6 +345,19 @@ with sync_playwright() as pw:
         expect(page.locator(".neural-picker-option.selected")).to_have_count(0)
         expect(page.locator("#device-filter")).to_have_value("online")
         expect(page.locator("[data-device-card]:visible")).to_have_count(2)
+        history_enabled[0]=True;stale[0]=False
+        page.goto("http://portal.test/?view=operation&device=101&chat="+"c"*32)
+        if width<=820 and not page.locator(".neural-sidebar").is_visible():page.locator("[data-sidebar-toggle]").click()
+        query_field=page.locator(".neural-history-search input[type=search]")
+        query_field.fill("Resposta local")
+        page.locator(".neural-history-search button").click()
+        page.wait_for_url("**chat_search=Resposta+local")
+        if width<=820 and not page.locator(".neural-sidebar").is_visible():page.locator("[data-sidebar-toggle]").click()
+        expect(page.locator(".neural-chat-index-list")).to_contain_text("Conversa QA")
+        page.locator(".neural-history-search input[type=search]").fill("inexistente")
+        page.locator(".neural-history-search button").click()
+        page.wait_for_url("**chat_search=inexistente")
+        expect(page.locator(".neural-chat-index-list")).to_contain_text("Nenhuma conversa encontrada.")
         print(f"PASS Chromium {width}x{height}: neural console, remote form, central settings, account controls, devices, polling safeguards")
         context.close()
     browser.close()

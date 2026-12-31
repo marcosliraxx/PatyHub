@@ -160,9 +160,9 @@ class StartupTests(unittest.TestCase):
         self.assertIn("RegistryValueKind]::String",ps)
         source=(root/"web"/"app.js").read_text()
         self.assertNotIn("windows-startup-toggle",source)
-        self.assertIn("Inicialização automática ativa",source)
-        self.assertIn("Inicialização automática inativa",source)
-        self.assertIn("loadStartupPreference()",source)
+        self.assertNotIn('["windows","Windows","control"]',source)
+        self.assertNotIn("windowsStartupPanel",source)
+        self.assertIn("autonomy-awake-toggle",source)
 
 
 if __name__=="__main__":unittest.main()

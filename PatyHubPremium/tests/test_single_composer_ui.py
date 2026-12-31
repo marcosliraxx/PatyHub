@@ -24,7 +24,7 @@ class SingleComposerUITest(unittest.TestCase):
         self.assertIn('PatyHub Premium "+VERSION',js)
         for file in ("index.html","memory.html"):
             from patyhub import __version__
-            self.assertIn(f'name="paty-version" content="{__version__}"',(WEB/file).read_text(encoding="utf-8"))
+            self.assertIn('name="paty-version" content="__PATY_VERSION__"',(WEB/file).read_text(encoding="utf-8"))
 
     @unittest.skipUnless(shutil.which("node"), "Node not installed")
     def test_routing_and_scroll_anchor_execution(self):

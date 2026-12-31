@@ -1,11 +1,9 @@
 /* Autonomy is a native page in the light corporate shell, not a dialog.
    Only #content scrolls; no viewport-locked heights or overlay/backdrop. */
-#patyAutonomyPage{width:100%;max-width:1380px;min-width:0;margin-inline:auto;color:var(--text)}
+#patyAutonomyPage{display:flex;flex-direction:column;width:100%;height:100%;max-width:1380px;min-height:0;min-width:0;margin-inline:auto;color:var(--text);overflow:hidden}
 #patyAutonomyPage .section-heading{margin-bottom:18px}
 #patyAutonomyPage .section-heading p{max-width:720px}
-#patyAutonomyPage .workflow-content{display:grid;gap:16px;min-width:0}
-#patyAutonomyPage .workflow-tabs{margin:0;flex-wrap:wrap}
-#patyAutonomyPage .workflow-tab{white-space:normal}
+#patyAutonomyPage .workflow-content{display:grid;gap:16px;min-width:0;min-height:0;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#36545d #0a1c26;padding:0 4px 16px 0}
 #patyAutonomyPage .workflow-page{display:grid;gap:16px;min-width:0}
 #patyAutonomyPage [hidden]{display:none!important}
 #patyAutonomyPage .workflow-metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;min-width:0}
@@ -46,4 +44,4 @@
 #patyAutonomyPage details,#patyAutonomyPage details p{min-width:0;overflow-wrap:anywhere}
 @media(max-width:1240px){#patyAutonomyPage .workflow-queue-grid{grid-template-columns:minmax(0,1fr)}#patyAutonomyPage .workflow-filter{grid-template-columns:minmax(0,1.4fr) minmax(0,1fr) minmax(0,1fr)}#patyAutonomyPage .workflow-filter input{grid-column:auto}}
 @media(max-width:850px){#patyAutonomyPage .workflow-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}
-@media(max-width:650px){#patyAutonomyPage .workflow-row,#patyAutonomyPage .workflow-filter{grid-template-columns:minmax(0,1fr)}#patyAutonomyPage .workflow-job-head h3{flex-basis:100%}#patyAutonomyPage .workflow-policy{align-items:flex-start}#patyAutonomyPage .workflow-config{padding:15px}#patyAutonomyPage .workflow-tabs{gap:0}}
+@media(max-width:650px){#patyAutonomyPage .workflow-row,#patyAutonomyPage .workflow-filter{grid-template-columns:minmax(0,1fr)}#patyAutonomyPage .workflow-job-head h3{flex-basis:100%}#patyAutonomyPage .workflow-policy{align-items:flex-start}#patyAutonomyPage .workflow-config{padding:15px}}

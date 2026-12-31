@@ -27,7 +27,7 @@ with sync_playwright() as p:
    if 'state=1' in url:r.fulfill(status=200,content_type='application/json',body=json.dumps({'ok':True,'authorized':True,'ready':not busy[0],'busy':busy[0],'revision':rev,'instruction_revision':instr,'received':15,'total':15,'full':True,'label':'','detail':''}));return
    r.fulfill(status=200,content_type='text/html',body=busy_html if 'qa_busy=1' in url else html)
   page.route('https://portal.test/**',route);page.goto('https://portal.test/device-settings.php?device=11')
-  expect(page.get_by_role('heading',name='Configurações',exact=True)).to_be_visible();page.get_by_role('button',name='Aparência',exact=True).click();expect(page.get_by_role('heading',name='Aparência')).to_be_visible();page.get_by_role('button',name='Memória',exact=True).click();expect(page.get_by_role('heading',name='Memórias')).to_be_visible();assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
+  expect(page.get_by_role('heading',name='Configurações',exact=True)).to_be_visible();page.get_by_role('button',name='Aparência',exact=True).click();expect(page.locator('#aparencia')).to_be_visible();page.get_by_role('button',name='Memória',exact=True).click();expect(page.get_by_role('heading',name='Memórias')).to_be_visible();assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
   assert not page.locator('input[type=password]').count();assert 'Chaves' in page.locator('#provedores').inner_text();assert page.locator('#memoria textarea').first.get_attribute('maxlength')=='500'
   if os.getenv('QA_SCREENSHOT_DIR'):page.screenshot(path=str(Path(os.environ['QA_SCREENSHOT_DIR'])/f'paty-settings-{width}.png'))
   if width==390:

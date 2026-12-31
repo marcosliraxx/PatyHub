@@ -4,29 +4,42 @@ No user credentials, local computer operations, microphone or live provider.
 Run explicitly with CHROMIUM_BIN and optional QA_SCREENSHOT_DIR.
 """
 import os
+import re
 import json
 import base64
+import io
+from PIL import Image
 from pathlib import Path
 from urllib.parse import urlparse
 from playwright.sync_api import sync_playwright, expect
 
 ROOT=Path(__file__).resolve().parents[1]
 WEB=ROOT/"web"
+VERSION=re.search(r'__version__\s*=\s*"([^"]+)"',(ROOT/"patyhub/__init__.py").read_text()).group(1)
+CSP=re.search(r'self.send_header\("Content-Security-Policy","([^"]+)"\)',(ROOT/"patyhub/server.py").read_text()).group(1)
+avatar_writes=[]
+portal_flags={"sync_history":True,"remote_update_saved":True,"remote_settings_saved":True}
+portal_writes=[]
 A="a"*32;B="b"*32
 chats=[{"id":A,"title":"Revisão de projetos","updated_at":"2026-12-30T21:59:00+00:00"},{"id":B,"title":"Outro projeto","updated_at":"2026-12-30T21:58:00+00:00"}]
 messages=[{"id":"message-a","role":"user","text":"Vamos organizar esta área?","time":"2026-12-30T21:59:00+00:00"},
           {"id":"message-b","role":"assistant","text":"Claro. Posso separar as tarefas por projeto.","time":"2026-12-30T22:00:00+00:00","provider":"Ollama","model":"qwen3.5:2b"}]
 calls=[]
+mission_fixture={"id":"qa-task","title":"Tarefa de teste","status":"rascunho","objective":"Teste de layout","runs":[],"actions":[],"events":[],"changed":[],"context":[],"permissions":{}}
 account_fixture={"id":42,"name":"Cliente QA","email":"qa@example.invalid","plan":"Profissional"}
 def route(req):
     path=urlparse(req.request.url).path
     if path.startswith("/api/"):
         calls.append((req.request.method,path))
         value={"ok":True}
-        if path=="/api/state":value.update(providers=[],catalogue=[],agents=[{"id":i,"name":"Especialista "+str(i+1),"role":"Função de teste","enabled":True} for i in range(6)],missions=[],chats=chats,settings={"max_agents":6},platform={"windows":True,"credential_storage":"DPAPI"},assistant_profile={},local_bootstrap={"state":"ready","model":"qwen3.5:2b"})
+        if path=="/api/state":value.update(providers=[{"id":1,"name":"Ollama local","model":"llama3.2:1b","url":"http://localhost:11434/v1","adapter":"openai","connection_status":"tested"},{"id":2,"name":"Ollama (local)","model":"qwen3.5:2b","url":"http://localhost:11434/v1","adapter":"openai","connection_status":"tested"}],catalogue=[],agents=[{"id":i,"name":"Especialista "+str(i+1),"role":"Função de teste","enabled":True} for i in range(6)],missions=[mission_fixture],chats=chats,settings={"max_agents":6},platform={"windows":True,"credential_storage":"DPAPI"},assistant_profile={},local_bootstrap={"state":"ready","model":"qwen3.5:2b"})
         elif path.startswith("/api/chat/") and path.split("/")[-1] in (A,B):value.update(id=path.split("/")[-1],status="idle",messages=messages,operators=[])
         elif path=="/api/hosted-mobile/settings":
             body=json.loads(req.request.post_data or "{}")
+            if body.get("action") in ("remote_chat","remote_update","remote_settings"):
+                assert body.get("confirmed") is True and type(body.get("enabled")) is bool
+                portal_flags[{"remote_chat":"sync_history","remote_update":"remote_update_saved","remote_settings":"remote_settings_saved"}[body["action"]]]=body["enabled"]
+                portal_writes.append(body.copy())
             if body.get("action")=="account_profile_save":
                 assert set(body)=={"action","name"}
                 account_fixture["name"]=body["name"]
@@ -34,17 +47,22 @@ def route(req):
                 assert set(body)=={"action","avatar"}
                 raw=base64.b64decode(body["avatar"].split(",",1)[1],validate=True)
                 assert raw.startswith(b"\xff\xd8\xff") and raw.endswith(b"\xff\xd9") and len(raw)<=131072
-                account_fixture["avatar"]=body["avatar"]
+                account_fixture["avatar"]=body["avatar"];avatar_writes.append(body["avatar"])
             if body.get("action")=="account_avatar_remove":
                 assert set(body)=={"action"}
                 account_fixture.pop("avatar",None)
-            value.update(mode="account",enabled=True,connected=True,licensed=True,account_verified=True,device_name="Computador QA",account=account_fixture,sync_history=True,remote_update_saved=True,remote_settings_saved=True,portal_permissions={"confirmed":True,"chat":True,"history":True,"update":True,"settings":True},plan_details={"name":"Profissional","description":"Plano de teste","price_cents":10000,"active":True})
+            value.update(mode="account",enabled=True,connected=True,licensed=True,account_verified=True,device_name="Computador QA",account=account_fixture,**portal_flags,portal_permissions={"confirmed":True,"chat":True,"history":True,"update":True,"settings":True},remote_update_supported=True,plan_details={"name":"Profissional","description":"Plano de teste","price_cents":10000,"active":True})
+        elif path=="/api/missions/qa-task":value.update(mission_fixture)
+        elif path=="/api/autonomy":value.update(policy={"enabled":True},jobs=[],counts={},scheduled=0)
+        elif path=="/api/autonomy/workflows":value.update(templates=[],runs=[])
+        elif path=="/api/autonomy/configuration":value.update(policy={"enabled":True},providers=[],workstation={},computer={})
+        elif path=="/api/chat/search":value.update(ids=[A] if json.loads(req.request.post_data)["query"]=="Posso separar" else [])
         elif path=="/api/chat/profile":value.update(unified_instructions="Preferência de exemplo")
         elif path=="/api/assistant/telemetry":value.update(cpu_percent=12,ram_bytes=17179869184,ram_available_bytes=8589934592)
         req.fulfill(status=200,content_type="application/json",body=json.dumps(value));return
     file=WEB/"brand-default.png" if path=="/brand/logo.png" else WEB/path.lstrip("/") if path!="/" else WEB/"index.html"
     if file.is_file():
-        if file.suffix==".html":req.fulfill(status=200,content_type="text/html",body=file.read_text().replace("__PATY_TOKEN__","qa-token"))
+        if file.suffix==".html":req.fulfill(status=200,content_type="text/html",headers={"Content-Security-Policy":CSP},body=file.read_text().replace("__PATY_TOKEN__","qa-token").replace("__PATY_VERSION__",VERSION))
         else:req.fulfill(path=str(file))
     else:req.fulfill(status=404,body="")
 with sync_playwright() as pw:
@@ -53,6 +71,7 @@ with sync_playwright() as pw:
     browser=pw.chromium.launch(**opts)
     for w,h in ((1440,900),(390,844)):
         account_fixture["name"]="Cliente QA";account_fixture.pop("avatar",None)
+        portal_flags.update(sync_history=True,remote_update_saved=True,remote_settings_saved=True)
         page=browser.new_page(viewport={"width":w,"height":h})
         errors=[]
         if w>850:page.add_init_script("window.__patyNativeWindow=true;window.__nativeRoutes=[];window.open=(url)=>{window.__nativeRoutes.push(url);return null}")
@@ -61,6 +80,11 @@ with sync_playwright() as pw:
         page.goto("http://central.test/")
         expect(page.locator("#shell")).to_have_attribute("data-companion-mode","focus")
         expect(page.locator("#chatInput")).to_be_visible(timeout=15000)
+        expect(page.locator("#installedVersion")).to_have_text("v"+VERSION)
+        assert page.locator('meta[name=paty-version]').get_attribute("content")==VERSION
+        footer=page.locator("#shell>.footer").bounding_box()
+        assert footer["x"]==0 and footer["width"]==w and footer["y"]+footer["height"]==h
+        assert page.locator("#content").bounding_box()["y"]+page.locator("#content").bounding_box()["height"]<=footer["y"]
         if w>850:
             expect(page.locator("#menuToggle")).to_have_attribute("aria-expanded","true")
             page.locator("#menuToggle").click()
@@ -80,7 +104,9 @@ with sync_playwright() as pw:
             assert bar["y"]==0 and bar["x"]==0 and bar["width"]==w
             expect(page.locator("#brandName")).to_have_text("PatyHub")
             expect(page.locator("#sidebarDeviceName")).to_have_text("Computador QA")
-            assert page.locator("#sidebar").bounding_box()["y"]>=bar["height"]
+            side=page.locator("#sidebar").bounding_box()
+            assert side["y"]>=bar["height"] and side["y"]+side["height"]<=footer["y"]
+            assert page.locator("#nativeWindowMenu").evaluate("(e)=>getComputedStyle(e).borderBottomWidth")=="1px"
             page.evaluate('window.PatyCompanion.nativeWindowState("maximized")')
             expect(page.locator('[data-window="maximize"]')).to_have_attribute("aria-label","Restaurar tamanho da janela")
             page.evaluate('window.PatyCompanion.nativeWindowState("normal")')
@@ -99,39 +125,55 @@ with sync_playwright() as pw:
         expect(page.locator("#content .settings-tabs")).to_be_visible()
         expect(page.locator("#assistantDrawer")).not_to_be_visible()
         assert page.locator("#centralConfigMount [data-action=nav]").count()==0
-        for label in ("Instruções","Provedores","Recursos","Memória","Conversas","Permissões","Windows","Segurança","Desinstalar"):
+        for label in ("Instruções","Provedores","Recursos","Memória","Permissões","Segurança","Desinstalar"):
             expect(page.locator(".settings-tabs").get_by_role("button",name=label,exact=True)).to_be_visible()
+        expect(page.locator("#breadcrumb")).to_have_text("Configurações")
+        assert page.locator(".settings-tabs").evaluate("(el)=>getComputedStyle(el).flexWrap")=="nowrap"
+        assert page.locator(".settings-tabs button .icon").count()==10
         page.get_by_role("button",name="Instruções",exact=True).click()
         expect(page.locator("#instructionsInput")).to_be_visible()
         page.locator("#instructionsInput").fill("Preferência de exemplo")
         expect(page.locator("#instructionsInput")).to_have_value("Preferência de exemplo")
         assert not page.locator("#modal").is_visible()
         if os.getenv("QA_SCREENSHOT_DIR"):page.screenshot(path=str(Path(os.environ["QA_SCREENSHOT_DIR"])/f"settings-{w}.png"),animations="disabled")
-        for label,selector in (("Provedores","#content h1"),("Conversas","#centralConfigMount .chat-history"),("Memória","#centralConfigMount"),("Recursos","#centralConfigMount"),("Permissões","#centralConfigMount .panel"),("Windows","#centralConfigMount"),("Segurança","#patyConfigPage"),("Desinstalar","#patyConfigPage")):
+        for label,selector in (("Provedores",".provider-compact"),("Memória","#centralConfigMount"),("Recursos","#centralConfigMount"),("Permissões","#centralConfigMount .panel"),("Segurança","#patyConfigPage"),("Desinstalar","#patyConfigPage")):
             page.locator(".settings-tabs").get_by_role("button",name=label,exact=True).click()
             expect(page.locator(".settings-tabs [aria-current=page]")).to_have_text(label)
             expect(page.locator(selector).first).to_be_visible()
+            if label=="Provedores":
+                expect(page.locator(".provider-compact")).to_have_count(2)
+                expect(page.locator(".provider-compact").nth(0)).to_contain_text("llama3.2:1b")
+                expect(page.locator(".provider-compact").nth(1)).to_contain_text("qwen3.5:2b")
             if label=="Permissões":
-                expect(page.locator(".info-cell").first).to_be_visible()
-                assert page.locator(".info-cell").first.evaluate("(e)=>getComputedStyle(e).backgroundColor")!="rgb(255, 255, 255)"
+                expect(page.get_by_role("switch",name="Conversas e histórico")).to_be_visible()
+                expect(page.get_by_role("switch",name="Configurações",exact=True)).to_have_attribute("aria-checked","true")
+                update=page.get_by_role("switch",name="Atualizações")
+                expect(update).to_have_attribute("aria-checked","true")
+                before=len(portal_writes)
+                update.click();expect(update).to_have_attribute("aria-checked","false")
+                update.click();expect(page.locator("#modal")).to_be_visible()
+                assert len(portal_writes)==before+1
+                page.locator("#modal").get_by_role("button",name="Autorizar",exact=True).click()
+                expect(update).to_have_attribute("aria-checked","true")
+                assert [x["enabled"] for x in portal_writes[before:]]==[False,True]
                 if os.getenv("QA_SCREENSHOT_DIR"):page.screenshot(path=str(Path(os.environ["QA_SCREENSHOT_DIR"])/f"permissoes-{w}.png"),animations="disabled")
         page.get_by_role("button",name="Aparência").click()
         expect(page.locator("#content")).to_contain_text("Nuvem neural")
-        page.get_by_role("button",name="Portal").click()
-        expect(page.locator("#centralConfigMount")).to_be_visible()
-        expect(page.locator(".portal-status-row")).to_have_count(3)
-        expect(page.get_by_role("button",name="Desativar sincronização")).to_have_count(0)
-        if os.getenv("QA_SCREENSHOT_DIR"):page.screenshot(path=str(Path(os.environ["QA_SCREENSHOT_DIR"])/f"portal-{w}.png"),animations="disabled")
-        page.get_by_role("button",name="Segurança",exact=True).click()
-        expect(page.get_by_role("button",name="Desativar sincronização")).to_be_visible()
-        expect(page.get_by_role("button",name="Desativar atualização remota")).to_be_visible()
-        expect(page.get_by_role("button",name="Desativar configurações remotas")).to_be_visible()
+        for label in ("Portal","Windows","Conversas"):
+            expect(page.locator(".settings-tabs").get_by_role("button",name=label,exact=True)).to_have_count(0)
+        page.locator(".settings-tabs").get_by_role("button",name="Segurança",exact=True).click()
+        expect(page.get_by_role("switch",name="Conversas e histórico")).to_have_count(0)
         page.keyboard.press("Escape")
         expect(page.locator("#chatInput")).to_be_visible()
         # A catalog item is preserved as a real selectable chat; no API action
         # occurs merely from hovering/seeing the remote activity controls.
         if w<=850:page.locator("#menuToggle").click()
         expect(page.locator(".chat-history-sidebar")).to_be_visible()
+        page.locator("#chatHistorySearch").fill("Posso separar")
+        expect(page.locator(".chat-history-list .chat-history-row")).to_have_count(1)
+        expect(page.locator(".chat-history-list")).to_contain_text("Revisão de projetos")
+        page.locator("#chatHistorySearch").fill("")
+        expect(page.locator(".chat-history-list .chat-history-row")).to_have_count(2)
         expect(page.get_by_role("button",name="Painel",exact=True)).to_be_visible()
         page.get_by_role("button",name="Painel",exact=True).click()
         expect(page.locator("#content #neuralCpu")).to_be_visible()
@@ -144,7 +186,10 @@ with sync_playwright() as pw:
         expect(page.locator("#sidebarAccountPlan")).to_have_text("Profissional")
         for label,tabs in (("Trabalho",("Agentes","Metas","Monitoramento","Entrada")),("Conhecimento",("Pesquisa","Espaços","Estúdio","Armazenamento")),("Controle",("Aprovações","Auditoria"))):
             page.get_by_role("button",name=label,exact=True).click()
+            expect(page.locator("#breadcrumb")).to_have_text(label)
             expect(page.locator(".area-tabs [aria-current=page]")).to_have_text(tabs[0])
+            assert page.locator(".area-tabs").evaluate("(e)=>getComputedStyle(e).flexWrap")=="nowrap"
+            assert page.locator(".area-tabs button .icon").count()==len(tabs)
             for tab in tabs:
                 page.locator(".area-tabs").get_by_role("button",name=tab,exact=True).click()
                 expect(page.locator(".area-tabs [aria-current=page]")).to_have_text(tab)
@@ -160,18 +205,47 @@ with sync_playwright() as pw:
         page.get_by_role("button",name="Tarefas",exact=True).click()
         expect(page.locator("#content")).to_contain_text("Tarefas")
         expect(page.locator("#assistantDrawer")).not_to_be_visible()
+        page.get_by_role("button",name="Abrir",exact=True).click()
+        expect(page.locator("#missionTabMount")).to_be_visible()
+        expect(page.locator(".page-tabs button .icon")).to_have_count(5)
+        page.get_by_role("tab",name="Contexto").click()
+        expect(page.locator(".page-tabs [aria-selected=true]")).to_contain_text("Contexto")
+        page.keyboard.press("Escape")
+        if w<=850:page.locator("#menuToggle").click()
+        page.get_by_role("button",name="Fila",exact=True).click()
+        expect(page.locator("#breadcrumb")).to_have_text("Fila")
+        expect(page.locator(".workflow-tabs button .icon")).to_have_count(2)
+        page.get_by_role("tab",name="Modelos",exact=True).click()
+        expect(page.locator(".workflow-tabs [aria-selected=true]")).to_have_text("Modelos")
+        expect(page.get_by_role("tab",name="Permissões",exact=True)).to_have_count(0)
+        if os.getenv("QA_SCREENSHOT_DIR"):page.screenshot(path=str(Path(os.environ["QA_SCREENSHOT_DIR"])/f"fila-{w}.png"),animations="disabled")
         page.keyboard.press("Escape")
         if w<=850:page.locator("#menuToggle").click()
         page.locator("#accountChip").click()
         expect(page.locator("#accountMenu")).to_be_visible()
         page.get_by_role("button",name="Perfil",exact=True).click()
         expect(page.locator("#accountProfileName")).to_have_value("Cliente QA")
-        # Use a real locally generated PNG; upload canvas must return JPEG.
-        png=page.evaluate("""()=>{const c=document.createElement('canvas');c.width=c.height=32;const ctx=c.getContext('2d');ctx.fillStyle='#59dbce';ctx.fillRect(0,0,32,32);return c.toDataURL('image/png').split(',')[1]}""")
+        # Real inputs with the production CSP. Force fallback for the second
+        # decode path; tests do not weaken img-src or imitate invalid images.
+        for i,format in enumerate(("png","jpeg","webp","gif","bmp")):
+            if i==1:page.evaluate("()=>{window.createImageBitmap=()=>Promise.reject(Error('forced fallback'))}")
+            if format in ("gif","bmp"):
+                out=io.BytesIO();Image.new("RGB",(32,32),(80,210,194)).save(out,format=format.upper());image=base64.b64encode(out.getvalue()).decode()
+            else:image=page.evaluate("""format=>{const c=document.createElement('canvas');c.width=c.height=32;const ctx=c.getContext('2d');ctx.fillStyle='#59dbce';ctx.fillRect(0,0,32,32);return c.toDataURL('image/'+format).split(',')[1]}""",format)
+            before=len(avatar_writes)
+            with page.expect_file_chooser() as file_pick:
+                page.get_by_role("button",name="Adicionar foto" if i==0 else "Alterar foto").click()
+            file_pick.value.set_files({"name":"foto."+format,"mimeType":("application/octet-stream" if i==2 else "image/"+format),"buffer":base64.b64decode(image)})
+            expect(page.get_by_role("button",name="Alterar foto")).to_be_enabled()
+            expect(page.locator(".account-profile-avatar")).to_be_visible()
+            assert len(avatar_writes)==before+1
+        # Corrupt JPEG signature is detected by actual decoders, never sent.
+        before=len(avatar_writes)
         with page.expect_file_chooser() as file_pick:
-            page.get_by_role("button",name="Adicionar foto").click()
-        file_pick.value.set_files({"name":"foto.png","mimeType":"image/png","buffer":base64.b64decode(png)})
-        expect(page.get_by_role("button",name="Alterar foto")).to_be_visible()
+            page.get_by_role("button",name="Alterar foto").click()
+        file_pick.value.set_files({"name":"invalida.jpg","mimeType":"image/jpeg","buffer":b"\xff\xd8\xff"+b"bad-image-body"})
+        expect(page.locator(".form-error")).to_contain_text("Não foi possível abrir")
+        assert len(avatar_writes)==before
         expect(page.locator(".account-profile-avatar")).to_be_visible()
         if os.getenv("QA_SCREENSHOT_DIR"):page.screenshot(path=str(Path(os.environ["QA_SCREENSHOT_DIR"])/f"perfil-{w}.png"),animations="disabled")
         page.get_by_role("button",name="Remover foto").click()

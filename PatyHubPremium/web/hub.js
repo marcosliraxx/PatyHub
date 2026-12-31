@@ -84,6 +84,7 @@ window.PatyHubWorkspace=(()=>{
   forms.forEach((f,i)=>{for(const [name,value] of draft.values[i]||[]){const n=f.elements[name];if(!n)continue;if(n.type==="checkbox")n.checked=value;else n.value=value}if(draft.dirty[i])f.dataset.dirty="true"});
   return true
  }
+ function closeFactEditor(){const editor=local(".workbench-editor");if(!editor)return;editor.replaceChildren();editor.hidden=true;editor.closest(".workbench-layout").classList.add("list-only");editRecord=null;drafts.delete(key);}
  function showEditor(r={}){
   if(!root?.isConnected)return;
   editRecord=r?.id?r:null;
@@ -93,18 +94,14 @@ window.PatyHubWorkspace=(()=>{
   const title=key==="facts"?(r.id?"Editar memória":"Adicionar memória"):key==="goals"?"Nova meta":key==="watches"?"Nova página":key==="research"?"Pesquisar e analisar":key==="spaces"?"Novo espaço":key==="files"?(r.id?"Editar e gerar nova versão":"Gerar artefato"):key==="inbox"?"Enviar à fila":"";
   if(title)el(editor,"h2",title);
   if(key==="facts"){
-   const f=form(editor,"fact",r.id?"Salvar edição":"Adicionar memória",field("Fato",'<textarea name="text" maxlength="500" placeholder="O que a Paty deve lembrar?" required></textarea>')+'<label class="workbench-check"><input name="enabled" type="checkbox"> Usar nas próximas conversas</label><label class="workbench-check"><input name="pinned" type="checkbox"> Fixar no topo</label>',{id:r.id},()=>{drafts.delete(key);showEditor()});
+   const f=form(editor,"fact",r.id?"Salvar":"Adicionar",field("Memória",'<textarea name="text" maxlength="500" placeholder="O que a Paty deve lembrar?" required></textarea>')+'<label class="workbench-check"><input name="enabled" type="checkbox"> Usar nas próximas conversas (pode enviar a provedores autorizados)</label><label class="workbench-check"><input name="pinned" type="checkbox"> Fixar no topo</label>',{id:r.id},()=>closeFactEditor());
    f.elements.text.value=r.text||"";f.elements.enabled.checked=!!r.enabled;f.elements.pinned.checked=!!r.pinned;
-   if(r.id)btn(f,"Cancelar edição",()=>{drafts.delete(key);showEditor()});
+   btn(f,"Cancelar",()=>closeFactEditor());
    if(r.id)f.dataset.dirty="true";
-   el(editor,"h3","Buscar memórias");
-   const search=el(editor,"form",null,"workbench-form workbench-search");search.innerHTML=field("Buscar",'<input name="text" placeholder="Ex.: preferências de trabalho" required>')+'<button type="submit" class="secondary compact">Buscar</button>';
-   btn(search,"Todas",()=>{search.reset();searchMatches=null;showList(true)});
-   search.onsubmit=async e=>{e.preventDefault();const stamp=epoch;try{const result=await request({op:"search",text:search.elements.text.value});if(current(stamp)&&key==="facts"){searchMatches=Array.isArray(result.matches)?result.matches:[];showList(true)}}catch(err){say(err.message,true)}};
   }
   if(key==="goals"){
    form(editor,"goal","Agendar meta",field("Objetivo recorrente",'<textarea required maxlength="4000" name="text" placeholder="Ex.: acompanhar notícias de um tema"></textarea>')+field("Intervalo (minutos)",'<input required type="number" min="5" max="525600" value="1440" name="minutes">')+field("Alerta se o resultado contiver (opcional)",'<input name="term" placeholder="Palavra ou frase" maxlength="100">'),{},()=>{drafts.delete(key);showEditor()});
-   const a=el(editor,"div",null,"buttonset");btn(a,"Configurar autonomia",()=>window.patyAutonomy?.open(),"secondary","activity");
+   const a=el(editor,"div",null,"buttonset");btn(a,"Permissões",()=>ctx.navigate("settings"),"secondary","activity");
    el(editor,"p","Excluir uma meta não cancela tarefas que ela já colocou na fila.","small muted");
   }
   if(key==="watches"){
@@ -209,7 +206,7 @@ window.PatyHubWorkspace=(()=>{
    }
    el(a,"h3",r.title||r.text||"Registro","linewrap");
    const controls=el(a,"div",null,"buttonset");
-   if(key==="facts"){el(info,"span",r.enabled?"Em uso no chat":"Somente local",r.enabled?"badge good":"badge");if(r.pinned)el(info,"span","Fixada","badge active");if(r.source)el(a,"p",r.source,"small muted");btn(controls,"Editar",()=>edit(r),"secondary","edit")}
+   if(key==="facts"){el(info,"span",r.enabled?"Em uso no chat":"Somente local",r.enabled?"badge good":"badge");if(r.pinned)el(info,"span","Fixada","badge active");if(r.source)info.title=String(r.source);btn(controls,"Editar",()=>edit(r),"secondary","edit")}
    if(key==="watches"){el(info,"span",r.status||"Monitorando","badge");el(a,"p","A cada "+(r.interval/60)+" min","small muted")}
    if(key==="goals"){el(info,"span",r.status||(r.enabled?"Ativa":"Suspensa"),r.enabled?"badge active":"badge");el(a,"p",r.enabled&&r.due?"Próxima verificação prevista: "+date(r.due*1000):"Suspensa ou sem previsão","small muted");if(r.alert)el(a,"strong",r.alert,"linewrap")}
    if(key==="drafts"){
@@ -241,7 +238,6 @@ window.PatyHubWorkspace=(()=>{
   const target=local(".workbench-metrics");if(!target)return;
   const values=[["Metas ativas",rowsFor("goals").filter(r=>r.enabled).length,"activity"],["Alertas de metas",rowsFor("goals").filter(r=>r.alert).length,"alert"],["Ações pendentes",state?.pending??0,"shield"]];
   target.replaceChildren();for(const [title,value,icon] of values){const item=el(target,"div",null,"workbench-metric");const art=el(item,"span",null,"avatar");art.innerHTML=ctx.icon(icon);const copy=el(item,"div");el(copy,"strong",state?value:"—");el(copy,"small",title,"muted")}
-  const blind=local(".workbench-blind");if(blind){blind.textContent=state?.blind?"Visão pausada · Retomar":"Pausar visão do operador";blind.className=state?.blind?"dangerbutton compact workbench-blind":"secondary compact workbench-blind";blind.disabled=!state}
  }
  async function refresh(force=false){
   if(!root?.isConnected)return;
@@ -256,14 +252,23 @@ window.PatyHubWorkspace=(()=>{
   if(root?.isConnected&&key===page&&root.parentNode===target)return;
   deactivate();key=page;ctx=context;epoch++;signature="";searchMatches=null;listPending=false;editRecord=null;
   target.replaceChildren();root=el(target,"section",null,"workbench-page");root.dataset.workspacePage=key;
-  const title=el(root,"div",null,"section-heading"), copy=el(title,"div");
-  el(copy,"span",sections[key].group,"eyebrow");el(copy,"h1",sections[key].title);el(copy,"p",sections[key].description,"muted");
-  const tools=el(title,"div",null,"buttonset");btn(tools,"Atualizar",()=>refresh(true),"secondary","refresh");
-  const blind=btn(tools,"Pausar visão do operador",()=>act({op:"privacy",blind:!state?.blind}),"secondary","shield");blind.classList.add("workbench-blind");
-  el(root,"div",null,"notice warn workbench-error").hidden=true;el(root,"div",null,"workbench-metrics");
+  if(key==="facts"){
+   const toolbar=el(root,"div",null,"memory-toolbar");
+   const search=el(toolbar,"form",null,"memory-search");search.innerHTML='<input type="search" name="text" placeholder="Buscar memórias" aria-label="Buscar memórias"><button type="submit" class="secondary compact">Buscar</button>';
+   search.onsubmit=async e=>{e.preventDefault();const stamp=epoch;try{const text=search.elements.text.value.trim();if(!text){searchMatches=null;showList(true);return}const result=await request({op:"search",text});if(current(stamp)&&key==="facts"){searchMatches=Array.isArray(result.matches)?result.matches:[];showList(true)}}catch(err){say(err.message,true)}};
+   search.elements.text.addEventListener("input",()=>{if(!search.elements.text.value.trim()){searchMatches=null;showList(true)}});
+   btn(toolbar,"Adicionar",()=>edit({}),"primary","plus");
+  }else{
+   const title=el(root,"div",null,"section-heading page-intro"), copy=el(title,"div");
+   el(copy,"h1",sections[key].title,"sr-only");el(copy,"p",sections[key].description,"muted");
+   const tools=el(title,"div",null,"buttonset");btn(tools,"Atualizar",()=>refresh(true),"secondary","refresh");
+
+   el(root,"div",null,"workbench-metrics");
+  }
+  el(root,"div",null,"notice warn workbench-error").hidden=true;
   const layout=el(root,"div",null,"workbench-layout");
   el(layout,"div",null,"panel workbench-editor");el(layout,"div",null,"panel workbench-list");
-  if(!restoreDraft())showEditor();
+  if(!restoreDraft()){if(key==="facts")closeFactEditor();else showEditor();}
   refreshMetrics();showList(true);void refresh(false);
  }
  function deactivate(){if(root?.isConnected)rememberDraft();if(key==="storage")storageResult=null;root=null;key=null;epoch++;seq++}

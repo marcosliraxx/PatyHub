@@ -34,5 +34,9 @@ try{
  $_POST=['csrf'=>'fixture'];$_SERVER['HTTP_ORIGIN']='https://example.invalid';
  rejects(fn()=>avatar_check_post(true),'browser foreign origin refused');
  $_SERVER['HTTP_ORIGIN']=PORTAL_ORIGIN;avatar_check_post(true);check(true,'browser own-origin session CSRF accepted');
+ $fmt=avatar_supported_types();check(!in_array('image/svg+xml',$fmt,true),'active SVG never accepted');
+ foreach([IMAGETYPE_GIF=>'imagegif',IMAGETYPE_BMP=>'imagebmp',IMAGETYPE_WEBP=>'imagewebp'] as $type=>$writer){
+  if(!isset($fmt[$type])||!function_exists($writer))continue;$src=tempnam($testRoot,'raster-');$im=imagecreatetruecolor(3,3);$writer($im,$src);imagedestroy($im);avatar_store_source(1,$src);unlink($src);$info=getimagesize(avatar_path(1));check($info[0]===256&&$info[2]===IMAGETYPE_JPEG,'raster normalized '.$fmt[$type]);
+ }
  echo "Native avatar integration passed. No live DB/Windows/customer media tested.\n";
 }finally{foreach(glob($testRoot.'/avatars/*')?:[] as $file)unlink($file);@rmdir($testRoot.'/avatars');@rmdir($testRoot);}

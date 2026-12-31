@@ -40,12 +40,14 @@
     if(ready)action='';
     else if(repair)action='<button type="button" class="primary compact" data-resource-start="'+h(r.id)+'" data-resource-mode="repair"'+disabled+' title="Repete o teste local. Não baixa nem remove arquivos.">Reparar</button>';
     else if(r.can_install===true&&r.state!=="needs_attention"&&r.state!=="verification_failed"){
-      const label=["needs_configuration","offline"].includes(r.state)?"Ativar IA local (pode baixar "+size(r.approx_mb)+")":"Baixar · "+size(r.approx_mb);
+      const label=["needs_configuration","offline"].includes(r.state)?"Ativar · "+size(r.approx_mb):"Baixar · "+size(r.approx_mb);
       action='<button type="button" class="primary compact" data-resource-start="'+h(r.id)+'" data-resource-mode="prepare"'+disabled+'>'+h(label)+'</button>';
-    }else if(r.state==="needs_attention")action='<small>Há arquivos parciais ou inválidos. Nenhum arquivo será removido automaticamente.</small>';
+    }
     const tipID="resource-info-"+r.id;
-    const info=extra+(repair?" Reparo: repete o teste local sem baixar nem remover arquivos.":r.id==="ollama"&&!ready?" A instalação oficial será baixada somente se necessária; o tamanho estimado refere-se ao modelo.":"");
-    return '<article class="resource-card"><div class="resource-card-head"><span class="resource-icon">'+h(icons[r.id]||"MÓDULO")+'</span><span class="resource-state '+(ready?'good':repair||r.state==="needs_attention"?'warn':'')+'">'+h(states[r.state]||r.state||"Verificando")+'</span></div><div class="resource-card-name"><h2>'+h(r.id==="faster-whisper"?"Microfone local":r.title)+'</h2><span class="resource-info"><button type="button" class="resource-info-button" aria-label="Sobre '+h(r.title)+'" aria-describedby="'+h(tipID)+'">i</button><span class="resource-tip" role="tooltip" id="'+h(tipID)+'">'+h(info)+'</span></span></div>'+(!ready&&Number.isFinite(r.min_disk_bytes)?'<div class="resource-meta">Espaço livre necessário: '+h(gib(r.min_disk_bytes))+'</div>':'')+(action?'<div class="resource-actions">'+action+'</div>':'')+'</article>';
+    const info=extra+(r.state==="needs_attention"?" Há arquivos parciais ou inválidos. Nenhum arquivo será removido automaticamente.":"")+(!ready&&Number.isFinite(r.min_disk_bytes)?" Espaço livre necessário: "+gib(r.min_disk_bytes)+".":"")+(repair?" Reparo: repete o teste local sem baixar nem remover arquivos.":r.id==="ollama"&&!ready?" A instalação oficial será baixada somente se necessária; o tamanho estimado refere-se ao modelo.":"");
+    const installed=typeof r.installed==="boolean"?r.installed?"Instalado":r.state==="verification_failed"||r.state==="needs_attention"?"Verificação pendente":"Não instalado":ready?"Instalação verificada":"Instalação não confirmada";
+    const model=r.id==="ollama"&&r.selected_model?String(r.selected_model):"";
+    return '<article class="resource-card"><div class="resource-identity"><span class="resource-icon" aria-hidden="true">'+h(icons[r.id]||"MÓDULO")+'</span><div class="resource-name"><div class="resource-card-name"><h2>'+h(r.id==="faster-whisper"?"Microfone local":r.title)+'</h2><span class="resource-info"><button type="button" class="resource-info-button" aria-label="Sobre '+h(r.title)+'" aria-describedby="'+h(tipID)+'">i</button><span class="resource-tip" role="tooltip" id="'+h(tipID)+'">'+h(info)+'</span></span></div><small class="resource-meta">'+h(model?installed+" · "+model:installed)+'</small></div></div><span class="resource-state '+(ready?'good':repair||r.state==="needs_attention"?'warn':'')+'">'+h(states[r.state]||r.state||"Verificando")+'</span><div class="resource-actions">'+(action||'<span class="resource-no-action" aria-label="Nenhuma ação necessária">—</span>')+'</div></article>';
   }
   function paintFooter(){
     const footer=document.getElementById("patyResourceProgress");if(!footer)return;
@@ -79,7 +81,7 @@
       if(focused){for(const el of grid.querySelectorAll("[data-resource-start]"))if(el.dataset.resourceStart===focused&&!el.disabled){el.focus({preventScroll:true});break;}}
     }
     const summary=root.querySelector(".resource-check-result");if(summary&&verifiedAt){const count=(latest.resources||[]).filter(r=>r.state==="ready").length,total=(latest.resources||[]).length;
-      summary.textContent="Verificado às "+verifiedAt+" · "+count+"/"+total+" recursos prontos. Nenhum download foi iniciado pela verificação.";
+      summary.textContent=count+"/"+total+" prontos · "+verifiedAt;summary.title="Nenhum download foi iniciado pela verificação.";
     }
   }
   async function checkResources(manual=false){
@@ -147,7 +149,7 @@
   function mount(el,ctx){
     monitor(ctx);if(root===el&&el.querySelector(".resources-page"))return;
     deactivate();root=el;bodySignature="";
-    el.innerHTML='<div class="resources-page"><header class="resource-header"><div><h1>Recursos locais</h1><p>Instale somente o que precisar.</p></div><button type="button" data-resource-refresh class="secondary compact">Verificar</button></header><p class="resource-check-hint">Verificar consulta os recursos instalados, sem baixar nada.</p><p class="resource-check-result" role="status"></p><section class="resource-hardware" aria-label="Compatibilidade do computador"><p>Consultando o computador…</p></section><p class="resource-error resource-error-slot" role="alert"></p><div class="resource-job"></div><section class="resource-grid" aria-label="Recursos instaláveis"><p>Consultando recursos…</p></section></div>';
+    el.innerHTML='<div class="resources-page"><header class="resource-header"><h1 class="sr-only">Recursos locais</h1><div class="resource-check-result" role="status"></div><button type="button" data-resource-refresh class="secondary compact" title="Verifica os recursos instalados, sem iniciar downloads.">Verificar</button></header><p class="resource-error resource-error-slot" role="alert"></p><div class="resource-job"></div><section class="resource-grid" aria-label="Recursos instaláveis"><p>Consultando recursos…</p></section><details class="resource-diagnostics"><summary>Diagnóstico do computador</summary><section class="resource-hardware" aria-label="Compatibilidade do computador"><p>Consultando o computador…</p></section></details></div>';
     el.addEventListener("click",click);draw();checkResources();
   }
   async function click(e){

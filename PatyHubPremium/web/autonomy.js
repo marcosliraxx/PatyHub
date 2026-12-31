@@ -1,7 +1,7 @@
 /* Durable local work queue. All controls use the existing loopback API token. */
 (() => {
   "use strict";
-  let screen, content, configPane, jobsPane, notice, timer, busy=false, currentConfig, host=null, generation=0, polling=false, objectiveInput;
+  let screen, content, jobsPane, notice, timer, busy=false, host=null, generation=0, polling=false, objectiveInput;
   let pendingRequest=null, pendingWorkflow=null, queuePane, templatePane, templateList, templateEditor, runList, filters, metrics, activeTab="queue", latestJobs=[], deletingTemplate=null, cancellingRun=null, lastJobsKey="", lastMetricsKey="", lastWorkflowsKey="";
   const terminal=new Set(["success","failed","cancelled","blocked","review","interrupted"]);
   const label={queued:"Na fila",dispatching:"Preparando",running:"Em execução",paused:"Pausada",
@@ -10,7 +10,6 @@
   function el(tag,text,cls){const x=document.createElement(tag);if(text!=null)x.textContent=text;if(cls)x.className=cls;return x;}
   function btn(text,action,cls="secondary compact"){const x=el("button",text,cls);x.type="button";x.addEventListener("click",()=>act(action));return x;}
   function put(parent,...items){parent.append(...items);return parent;}
-  function check(text,selected=false){const x=el("label",null,"workflow-check");const input=el("input");input.type="checkbox";input.checked=selected;put(x,input,el("span",text));return {box:x,input};}
   function field(title,input){return put(el("label",null,"field"),el("span",title,"small muted"),input);}
   function report(text,error=false){notice.textContent=text||"";notice.className=text?(error?"notice warn":"notice"):"";notice.hidden=!text;}
   async function call(path,data){return data===undefined?api(path):api(path,"POST",data);}
@@ -22,22 +21,20 @@
       const sheet=el("link");sheet.rel="stylesheet";sheet.href="/workflows.css";document.head.append(sheet);
     }
     screen=el("section",null,"workbench-page autonomy-page");screen.id="patyAutonomyPage";screen.setAttribute("aria-labelledby","patyAutonomyTitle");
-    const head=el("div",null,"section-heading"), title=el("div");
-    const h1=el("h1","Fila de trabalho");h1.id="patyAutonomyTitle";
-    put(title,el("span","TRABALHO AUTÔNOMO","eyebrow"),h1,el("p","Gerencie tarefas, procedimentos e resultados da tua empresa digital.","muted"));
-    put(head,title);
+    const h1=el("h1","Fila","sr-only");h1.id="patyAutonomyTitle";
     content=el("div",null,"workflow-content");notice=el("div");notice.hidden=true;notice.setAttribute("role","status");
-    configPane=el("section",null,"workflow-config");jobsPane=el("section",null,"workflow-job-list");
+    jobsPane=el("section",null,"workflow-job-list");
     queuePane=el("section",null,"workflow-page");templatePane=el("section",null,"workflow-page");
     templateList=el("div",null,"workflow-template-list");templateEditor=el("div",null,"workflow-editor");runList=el("div",null,"workflow-run-list");
     metrics=el("div",null,"workflow-metrics");
-    const nav=el("div",null,"tabs workflow-tabs"); nav.setAttribute("role","tablist");nav.setAttribute("aria-label","Seções da fila de trabalho");
-    const tabs=[["queue","Fila de trabalho",queuePane],["templates","Modelos e fluxos",templatePane],["settings","Permissões",configPane]];
-    for(const [key,title,pane] of tabs){
-      const tab=el("button",title,"tab workflow-tab");tab.type="button";tab.dataset.workflowTab=key;tab.setAttribute("role","tab");
+    const nav=el("div",null,"tabs workflow-tabs page-tabs"); nav.setAttribute("role","tablist");nav.setAttribute("aria-label","Seções da fila de trabalho");
+    const tabs=[["queue","Fila",queuePane,"activity"],["templates","Modelos",templatePane,"layers"]];
+    for(const [key,title,pane,icon] of tabs){
+      const tab=el("button",title,"tab workflow-tab");
+      if(typeof tabFace==="function")tab.innerHTML=tabFace(icon,title);tab.type="button";tab.dataset.workflowTab=key;tab.setAttribute("role","tab");
       tab.id="workflow-tab-"+key;pane.id="workflow-panel-"+key;
       tab.setAttribute("aria-controls",pane.id);pane.setAttribute("aria-labelledby",tab.id);
-      tab.addEventListener("click",()=>{switchTab(key);if(key==="templates")act(getWorkflows);if(key==="settings")act(getConfig);});
+      tab.addEventListener("click",()=>{switchTab(key);if(key==="templates")act(getWorkflows);});
       nav.append(tab);pane.setAttribute("role","tabpanel");
     }
     const form=el("form");
@@ -75,66 +72,16 @@
     put(templatePane,put(el("div",null,"workflow-template-head"),el("h3","Modelos reutilizáveis"),btn("Novo modelo",async()=>editTemplate(null),"primary compact")),
       el("p","Crie procedimentos de até seis etapas. A próxima só começa após sucesso confirmado da anterior; cada missão de arquivos usa sua própria pasta isolada.","small muted"),templateEditor,templateList,
       el("h3","Execuções de fluxos"),runList);
-    put(content,notice,nav,queuePane,templatePane,configPane);
-    put(screen,head,content);switchTab("queue");
+    put(content,notice,queuePane,templatePane);
+    put(screen,h1,nav,content);switchTab("queue");
   }
   function switchTab(key){
     activeTab=key;
-    const panes={queue:queuePane,templates:templatePane,settings:configPane};
+    const panes={queue:queuePane,templates:templatePane};
     for(const [name,pane] of Object.entries(panes))pane.hidden=name!==key;
     for(const tab of screen.querySelectorAll("[data-workflow-tab]")){
       const selected=tab.dataset.workflowTab===key;tab.setAttribute("aria-selected",String(selected));tab.classList.toggle("active",selected);
     }
-  }
-  async function getConfig(){
-    if(!mounted())return;
-    const epoch=generation;const value=await call("/api/autonomy/configuration");if(!mounted()||generation!==epoch)return;
-    currentConfig=value;renderConfig(currentConfig);
-  }
-  function renderConfig(c){
-    const p=c.policy||{},ws=c.workstation||{},providers=Array.isArray(c.providers)?c.providers:[];
-    configPane.replaceChildren(el("p",p.enabled?"Autorização autônoma ativa.":"Autorização autônoma desativada.","small muted"));
-    const list=el("ul");providers.forEach(v=>list.append(el("li",(v.name||"Conta")+" · "+v.model+
-      " ("+(v.model_cost==="free"?"gratuito":v.model_cost==="paid"?"pode consumir créditos":"custo desconhecido")+") · "+(v.standing?"autorizado":"pendente"))));
-    configPane.append(list);
-    if(providers.some(v=>!v.standing)){
-      configPane.append(btn("Autorizar sempre estas contas para texto",async()=>{
-        if(!window.confirm("Autorizar estas contas exatas para conversas e missões de texto, inclusive em modo autônomo? As APIs podem consumir créditos; nenhuma ação no computador será liberada."))return;
-        await call("/api/consent/providers",{enabled:true,approved_providers:c.route_confirmation});
-        report("Contas autorizadas.");await getConfig();await refresh();
-      }));
-    }
-    const computer=c.computer||{},pc=check("Incluir operação no computador (respeita a autorização atual)",!!p.allow_computer);
-    pc.input.disabled=!computer.standing_approval;
-    configPane.append(pc.box);
-    if(computer.standing_approval){
-      const scope=computer.scope||{};
-      configPane.append(el("p","Pastas: "+(scope.roots||[]).join(" · ")+". Aplicativos: "+(scope.allow_apps?"sim":"não")+". Navegador: "+(scope.allow_browser?"sim":"não")+".","small muted"));
-    }else configPane.append(el("p","Para incluir operações visíveis, configure primeiro o Modo Computador em Permissões.","small muted"));
-    put(configPane,btn(p.enabled?"Atualizar autorização":"Ativar modo autônomo",async()=>{
-      if(!window.confirm("Habilitar trabalho em segundo plano usando somente estas contas e pastas de missão novas; inclui o escopo de computador apenas se marcado. Os trabalhos anteriormente registrados serão bloqueados se a autorização mudar. Continuar?"))return;
-      await call("/api/autonomy/configure",{approve:true,enabled:true,allow_computer:pc.input.checked,
-        approved_providers:c.route_confirmation,computer_revision:c.computer_revision});
-      report("Autorização salva. Envie as tarefas sem repetir a confirmação.");await getConfig();await refresh();
-    },"primary compact"));
-    if(p.enabled){
-      configPane.append(btn("Revogar e parar",async()=>{
-        if(!window.confirm("Revogar a autonomia e pedir a parada do trabalho ativo? Os efeitos já realizados permanecem."))return;
-        await call("/api/autonomy/configure",{approve:true,enabled:false});report("Autonomia revogada.");await getConfig();await refresh();
-      },"dangerbutton compact"));
-    }
-    configPane.append(el("hr"),el("h3","Enquanto estiver fora"),el("p","A Central precisa estar rodando; desligar o computador para toda execução. O Windows bloqueado ainda permite missões de arquivos, mas não cliques/digitação.","small muted"));
-    const awake=check("Manter Windows acordado enquanto há tarefas na fila",!!ws.keep_awake);
-    const startup=check("Iniciar PatyHub ao entrar no Windows, em segundo plano",!!ws.start_at_login);
-    awake.input.disabled=!ws.windows;
-    startup.input.disabled=!ws.startup_available;
-    configPane.append(awake.box,startup.box,el("p",ws.startup_message||"O computador precisa estar ligado e com o usuário do Windows conectado.","small muted"),el("p","Não altera o plano de energia nem desbloqueia o computador; atua apenas durante a execução da Central.","small muted"),
-      btn("Salvar preferências do Windows",async()=>{
-        const prefs={approve:true,keep_awake:awake.input.checked};
-        if(!startup.input.disabled)prefs.start_at_login=startup.input.checked;
-        await call("/api/autonomy/workstation",prefs);
-        report("Preferências salvas.");await getConfig();await refresh();
-      }));
   }
   function jobItem(j,expanded){
     const item=el("article",null,"workflow-job");
@@ -193,7 +140,7 @@
     metrics.replaceChildren(...stats.map(([title,value,sub])=>put(el("article",null,"workflow-metric"),
       el("span",title,"small muted"), el("strong",String(value)),el("small",sub,"muted"))));
     metrics.append(put(el("div",null,"workflow-policy"),el("div",p.enabled?(p.paused?"Fila pausada · novos trabalhos aguardam":p.can_dispatch?"Fila ativa · desktop "+(p.desktop_available?"disponível":"bloqueado"):"Bloqueio · "+(p.reason||"verifique as autorizações")):"Autonomia desativada. Configure Permissões.","small muted"),
-      p.enabled?btn(p.paused?"Liberar fila":"Pausar novos trabalhos",async()=>{await call("/api/autonomy/pause_queue",{paused:!p.paused});await refresh();}):btn("Configurar",async()=>switchTab("settings"))));
+      p.enabled?btn(p.paused?"Liberar fila":"Pausar novos trabalhos",async()=>{await call("/api/autonomy/pause_queue",{paused:!p.paused});await refresh();}):btn("Permissões",async()=>navigate("settings"))));
     }
     const jobsKey=JSON.stringify(jobs);
     if(jobsKey!==lastJobsKey){lastJobsKey=jobsKey;renderJobs();}
@@ -287,7 +234,6 @@
     try{
       await refresh();
       if(activeTab==="templates"&&!templateEditor.children.length)await getWorkflows();
-      if(initial&&activeTab==="settings")await getConfig();
     }catch(e){report(e.message||"Falha na comunicação com a Central.",true);}
     finally{polling=false;}
   }

@@ -1,3 +1,12 @@
+PATYHUB 4.0.27
+
+- Importação de fotos sem conflito com a política de segurança; conversão de imagens raster compatíveis para JPEG privado, mensagens em português e validação de tamanho.
+- Versão exibida vem do aplicativo em execução; título e rodapé ocupam a largura completa, com divisórias e sidebar entre as duas barras.
+- Navegação compacta e abas de ícone acima do rótulo, uma palavra, rolagem horizontal em telas estreitas. Sem títulos duplicados no conteúdo.
+- Configurações com permissões centralizadas, escopo de autorização preservado. Portal, Windows e Conversas deixam de ser abas redundantes. Busca por título ou conteúdo nas conversas autorizadas da sidebar.
+- Recursos e Provedores organizados em linhas compactas com estado e ações reais. Memória mais simples e separada de Instruções.
+- Interface do portal alinhada às áreas disponíveis; sem simular recursos exclusivos do Windows. Testes locais aprovados; validação física após atualizar.
+
 PATYHUB 4.0.26
 
 - Barra de título da janela ocupa toda a largura; marca PatyHub à esquerda, atalhos do Windows à direita. Sidebar identifica o computador pelo apelido.

@@ -15,6 +15,7 @@ if(!$drawerView&&$panel==='overview')$drawerView='overview';
 if(!$drawerView&&in_array($panel,['settings','account','fila','agentes','recursos','memoria','trabalho','conhecimento','controle'],true))$drawerView=$panel;
 $contentView=$drawerView;$contentOpen=$contentView!=='';
 $drawerTitle=['settings'=>'Configurações','account'=>'Conta','overview'=>'Painel','devices'=>'Computadores','billing'=>'Plano','profile'=>'Perfil','support'=>'Atendimento','fila'=>'Fila','agentes'=>'Agentes','recursos'=>'Recursos','memoria'=>'Memória','trabalho'=>'Trabalho','conhecimento'=>'Conhecimento','controle'=>'Controle'][$drawerView]??'';
+$pageLabel=$drawerTitle?:($mode==='mission'?'Tarefas':'Paty');
 $chatSuffix='';if(!empty($selectedDevice['allow_history'])&&$mode!=='mission'){
     $requested=$_GET['chat']??'';$request=$_GET['request']??'';
     if(is_string($requested)&&($requested==='new'||preg_match('/^[a-f0-9]{32}$/D',$requested)))$chatSuffix='&chat='.rawurlencode($requested);
@@ -32,6 +33,7 @@ $refreshUrl=portal_view_url($contextView,$selectedDeviceId,$mode,$visiblePanel).
   <div class="neural-top-left">
   <a class="neural-brand" href="<?=e(portal_view_url('operation',$selectedDeviceId))?>" title="Central PatyHub"><img src="<?=e(brand_logo_url())?>" width="30" height="30" alt=""><span><b><?=e(brand_name())?></b></span></a>
     <button type="button" class="neural-iconbutton neural-mobile-menu" data-sidebar-toggle aria-controls="neural-sidebar" aria-expanded="true" aria-label="Recolher navegação" title="Recolher navegação"><?=portal_icon('arrow')?></button>
+    <span class="neural-page-label" aria-current="page"><?=e($pageLabel)?></span>
   </div>
   <div class="neural-head-actions">
     <a class="neural-iconbutton" href="<?=e($settings)?>" title="Configurações" aria-label="Configurações"><?=portal_icon('settings')?></a>

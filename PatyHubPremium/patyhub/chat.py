@@ -242,6 +242,16 @@ class ChatService:
         return self.profile()
     def list(self):
         return [{k:c[k] for k in ("id","title","updated_at")} for c in reversed(self.store.all("chat"))]
+    def search(self,query):
+        """Only return matching local conversation IDs; never send text elsewhere."""
+        import unicodedata
+        if not isinstance(query,str) or not 1<=len(query.strip())<=120:
+            raise ChatError("Informe uma busca de até 120 caracteres.")
+        def normalize(value):
+            return "".join(c for c in unicodedata.normalize("NFKD",str(value)).casefold() if not unicodedata.combining(c))
+        q=normalize(query.strip())
+        return [c["id"] for c in reversed(self.store.all("chat"))
+                if q in normalize(c.get("title","")) or any(q in normalize(m.get("text","")) for m in c.get("messages",[]) if isinstance(m,dict))]
     def create(self,title=""):
         title=_text(title or "",120) or "Nova conversa"
         return self.store.create("chat",{"title":title,"messages":[],"status":"idle","error":""})["id"]

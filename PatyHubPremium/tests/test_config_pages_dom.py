@@ -74,32 +74,17 @@ const select=s=>document.querySelector(s);
  await click(select("#breadcrumb"));assert(select("#accountMenu").hidden);
  await click(select("#assistantSettings"));
  assert(select("#accountMenu").hidden);assert(select("#content .settings-tabs"));assert(select("#drawerBackdrop").hidden);assert(select("#assistantDrawer").hidden);
- vm.runInContext('navigate("remote-open")',context);await delay();await delay();
- assert.equal(select("#patyConfigPage h1").textContent,"Portal");
- assert(!select("#patyHostedCode"));assert(!select("#patyHostedSetup"));assert(!select("#modal").hasAttribute("open"));
- assert(select("#patyCopyMobile"));
- hosted={mode:"account",enabled:true,connected:true,licensed:true,remote_update_supported:true,account_verified:true,device_name:"Mesa",account:{name:"Cliente Teste",email:"teste@example.org",avatar:"data:image/jpeg;base64,/9j/2Q=="}};
- const verify=[...select("#patyHostedBody").querySelectorAll("button")].find(x=>x.textContent==="Conferir conexão");
- assert(verify);await click(verify);
- assert(calls.some(([p,b])=>p==="/api/hosted-mobile/settings"&&b?.action==="refresh"));
- assert(!calls.some(([p,b])=>p==="/api/hosted-mobile/settings"&&b?.action==="enable"));
- assert(select("#patyHostedBody").textContent.includes("teste@example.org"));
- const byText=text=>[...select("#patyHostedBody").querySelectorAll("button")].find(x=>x.textContent===text);
- assert(!byText("Permitir atualização pelo portal"),"Portal is status-only");
- vm.runInContext('navigate("security-open")',context);await delay();await delay();
- await click(byText("Permitir atualização pelo portal"));
- assert(calls.some(([p,b])=>p==="/api/hosted-mobile/settings"&&b?.action==="remote_update"&&b.enabled===true&&b.confirmed===true));
- assert(select("#patyHostedBody").textContent.includes("Aguardando confirmação do portal."));
- await click(byText("Sincronizar configurações com o portal"));
- assert(calls.some(([p,b])=>p==="/api/hosted-mobile/settings"&&b?.action==="remote_settings"&&b.enabled===true&&b.confirmed===true));
- hosted.portal_permissions={confirmed:true,update:true,settings:true,config_state:"confirmed"};
- // Invoke the actual page polling callback alongside other 3s intervals.
+ hosted={mode:"account",enabled:true,connected:true,licensed:true,remote_update_supported:true,account_verified:true,device_name:"Mesa",remote_update_saved:true,remote_settings_saved:true,sync_history:true,account:{name:"Cliente Teste",email:"teste@example.org",avatar:"data:image/jpeg;base64,/9j/2Q=="}};
+ vm.runInContext('navigate("settings")',context);await delay();await delay();
+ assert(select("#portalPermissionMount"));assert(!select("#patyCopyMobile"));
+ const grant=label=>select('#patyHostedBody [role="switch"][aria-label="'+label+'"]');
+ assert.equal(grant("Atualizações").getAttribute("aria-checked"),"true");
+ await click(grant("Atualizações"));
+ assert(calls.some(([p,b])=>p==="/api/hosted-mobile/settings"&&b?.action==="remote_update"&&b.enabled===false&&b.confirmed===true));
+ assert.equal(grant("Atualizações").getAttribute("aria-checked"),"false");
+ hosted.remote_update_saved=true;hosted.remote_update=false;hosted.portal_permissions={confirmed:false,update:null,settings:null,config_state:"unavailable"};
  for(const [fn,ms] of intervals.filter(([,ms])=>ms===3000)){await fn();await delay()}
- assert(select("#patyHostedBody").textContent.includes("Portal confirmou a disponibilidade."));
- assert(select("#patyHostedBody").textContent.includes("Configurações sincronizadas."));
- hosted.remote_update=false;hosted.portal_permissions={confirmed:false,update:null,settings:null,config_state:"unavailable"};
- for(const [fn,ms] of intervals.filter(([,ms])=>ms===3000)){await fn();await delay()}
- assert(byText("Desativar atualização remota"),"local saved grant remains revocable even if current portal availability is false");
+ assert.equal(grant("Atualizações").getAttribute("aria-checked"),"true","saved grant remains revocable while offline");
 
  assert.equal(select("#accountAvatar").getAttribute("src"),"data:image/jpeg;base64,/9j/2Q==");
  assert(!select("#accountAvatar").hidden);assert(select("#accountInitials").hidden);

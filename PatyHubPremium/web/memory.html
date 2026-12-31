@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="paty-version" content="4.0.25">
+  <meta name="paty-version" content="__PATY_VERSION__">
   <meta name="paty-token" content="__PATY_TOKEN__">
   <meta name="color-scheme" content="light">
   <title>PatyHub Premium · Empresa Digital</title>
@@ -64,7 +64,7 @@
       <header class="topbar">
         <div class="topbar-left">
           <button class="iconbutton mobile-toggle" id="menuToggle" aria-label="Recolher menu" title="Recolher menu" aria-controls="sidebar" aria-expanded="true"></button>
-          <div class="crumb"><span>PatyHub</span><span class="crumb-sep">/</span><strong id="breadcrumb">Painel</strong></div>
+          <div class="crumb"><strong id="breadcrumb">Paty</strong></div>
           <div id="patyWindowDrag" class="pywebview-drag-region" aria-hidden="true"></div>
         </div>
         <div class="topbar-actions">
@@ -87,8 +87,9 @@
         <header class="drawer-head"><div><small>PATY</small><strong id="patyOverlayTitle"></strong></div><button type="button" id="patyOverlayClose" class="iconbutton" title="Fechar painel" aria-label="Fechar painel">×</button></header>
         <div id="patyOverlayBody" tabindex="-1"></div>
       </section>
-      <footer class="footer"><span>v4.0.25</span><span id="patyResourceProgress" hidden></span><span id="remoteGrant" class="remote-grant" role="img" aria-label="Acesso remoto indisponível" title="Acesso remoto indisponível"></span><span id="patyClock" class="neural-clock" aria-label="Horário de Belém"></span><span class="footer-end" hidden><span class="connection-dot pending" id="health" role="status" title="Conectando à Central local"><span class="pulse" aria-hidden="true"></span><span id="connection" class="sr-only">Conectando à Central local</span></span></span></footer>
+
     </div>
+    <footer class="footer"><span id="installedVersion">v__PATY_VERSION__</span><span id="patyResourceProgress" hidden></span><span id="remoteGrant" class="remote-grant" role="img" aria-label="Acesso remoto indisponível" title="Acesso remoto indisponível"></span><span id="patyClock" class="neural-clock" aria-label="Horário de Belém"></span><span class="footer-end" hidden><span class="connection-dot pending" id="health" role="status" title="Conectando à Central local"><span class="pulse" aria-hidden="true"></span><span id="connection" class="sr-only">Conectando à Central local</span></span></span></footer>
   </div>
   <audio id="realtimeAudio" autoplay playsinline hidden></audio>
   <div class="toast-stack" id="toastStack" role="status" aria-live="polite"></div>

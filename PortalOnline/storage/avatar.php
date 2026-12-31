@@ -16,11 +16,21 @@ function avatar_path(int $id,bool $create=false): string {
 function avatar_exists(int $id): bool {
     $p=avatar_path($id);return is_file($p)&&!is_link($p);
 }
+// The decoder—not a filename or caller-provided MIME—determines accepted
+// raster formats. Never permit SVG or any active document.
+function avatar_supported_types():array {
+    $types=[IMAGETYPE_JPEG=>'image/jpeg',IMAGETYPE_PNG=>'image/png'];
+    foreach(['GIF'=>'image/gif','WEBP'=>'image/webp','BMP'=>'image/bmp','AVIF'=>'image/avif'] as $format=>$mime){
+        if(defined('IMG_'.$format)&&defined('IMAGETYPE_'.$format)&&function_exists('imagetypes')&&(imagetypes()&constant('IMG_'.$format)))$types[constant('IMAGETYPE_'.$format)]=$mime;
+    }
+    return $types;
+}
+function avatar_accept():string {return implode(',',avatar_supported_types());}
 function avatar_transform(string $source,string $destination): void {
     if(!function_exists('imagecreatefromstring')||!function_exists('imagejpeg'))throw new DomainException('A hospedagem não tem suporte a imagens.');
     $size=filesize($source);if($size===false||$size<1||$size>AVATAR_MAX)throw new DomainException('Escolha uma foto de até 3 MB.');
     $info=@getimagesize($source);
-    if(!is_array($info)||!in_array($info[2]??0,[IMAGETYPE_JPEG,IMAGETYPE_PNG,IMAGETYPE_WEBP],true))throw new DomainException('Use uma foto JPG, PNG ou WebP.');
+    if(!is_array($info)||!isset(avatar_supported_types()[$info[2]??0]))throw new DomainException('Escolha uma imagem raster compatível (JPG, PNG, GIF, WebP, BMP ou AVIF, conforme suporte da hospedagem).');
     [$w,$h]=$info;
     if($w<1||$h<1||$w>6000||$h>6000||$w*$h>12000000)throw new DomainException('A foto excede as dimensões permitidas.');
     $bytes=file_get_contents($source);$im=$bytes===false?false:@imagecreatefromstring($bytes);

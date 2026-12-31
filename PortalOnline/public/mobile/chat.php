@@ -30,6 +30,9 @@ try{
     $viewRequest=$historyOn&&$chatRequest!==''&&$activeChat===''?$chatRequest:'';
     $before=isset($_GET['before'])&&is_string($_GET['before'])?filter_var($_GET['before'],FILTER_VALIDATE_INT,['options'=>['min_range'=>0,'max_range'=>100000]]):false;
     $canonical=mobile_chat_url($selectedDeviceId,$viewChat,$viewRequest,$before===false?null:$before);
+    $chatSearch=$historyOn?conversation_search_term($_GET['chat_search']??null):'';
+    $sidebarCatalog=$chatSearch!==''?conversation_search($u,$selectedDevice,$chatSearch):$chatCatalog;
+    if($chatSearch!=='')$canonical.='&chat_search='.rawurlencode($chatSearch);
     if($method==='POST'){
         if(!in_array($_POST['action']??null,['device_submit','device_update','device_update_cancel'],true)||(($_POST['action']??null)==='device_submit'&&($_POST['kind']??null)!=='chat')||($_POST['device']??null)!==(string)$selectedDeviceId)mobile_deny(405,'Ação indisponível.');
         // The production process rechecks CSRF/account/ownership/authorization

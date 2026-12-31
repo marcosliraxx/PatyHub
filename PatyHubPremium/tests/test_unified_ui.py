@@ -23,7 +23,7 @@ class UnifiedUITest(unittest.TestCase):
         self.assertLess(index.index('/hub.js'), index.index('/app.js'))
         self.assertIn('id="content"', index)
         from patyhub import __version__
-        self.assertIn("v"+__version__, index)
+        self.assertIn("v__PATY_VERSION__", index)
         app = (WEB / "app.js").read_text(encoding="utf-8")
         workbench = (WEB / "hub.js").read_text(encoding="utf-8")
         for route in ("facts","goals","watches","research","spaces","files","inbox","drafts","audit"):
@@ -58,7 +58,17 @@ class UnifiedUITest(unittest.TestCase):
                 self.assertEqual(home, req("/memory.html?text=compartilhado"))
                 self.assertIn(server.token, home)
                 self.assertNotIn("__PATY_TOKEN__", home)
+                from patyhub import __version__
+                self.assertNotIn("__PATY_VERSION__",home)
+                self.assertIn('name="paty-version" content="'+__version__+'"',home)
+                self.assertIn('id="installedVersion">v'+__version__+'</span>',home)
                 self.assertIn("PatyHubWorkspace", req("/hub.js"))
+                cid=json.loads(req("/api/chat/create",{"title":"Histórico QA"},token=True))["id"]
+                engine.store.modify("chat",cid,lambda d:d["messages"].append({"text":"Conexão específica"}))
+                self.assertEqual(json.loads(req("/api/chat/search",{"query":"conexao especifica"},token=True))["ids"],[cid])
+                self.assertEqual(json.loads(req("/api/chat/search",{"query":"historico"},token=True))["ids"],[cid])
+                self.assertEqual(json.loads(req("/api/chat/search",{"query":"inexistente"},token=True))["ids"],[])
+                with self.assertRaises(HTTPError):req("/api/chat/search",{"query":"x"},token=False)
                 with self.assertRaises(HTTPError):
                     req("/api/v3")
                 state = json.loads(req("/api/v3",token=True))

@@ -32,3 +32,14 @@ function device_identity_markup(array $d):string{
  $mark=device_identity($d);
  return '<span class="device-identity device-hue-'.e($mark['hue']).'" aria-hidden="true">'.portal_icon($mark['icon']).'</span>';
 }
+
+// Literal substring lookup, parameterized and scoped to the current paired
+// device and generation. It returns only authorized titles, never snippets.
+function conversation_search_term(mixed $raw):string {
+ if(!is_string($raw)||strlen($raw)>480||!preg_match('//u',$raw))return '';
+ $term=trim($raw);return strlen($term)>=2?$term:'';
+}
+function conversation_search(array $u,?array $device,string $term):array {
+ if($term===''||!$device||($u['role']??'')!=='client'||!entitlement($u)||empty($device['allow_history']))return [];
+ return q("SELECT c.chat_id,c.title,c.updated_at,c.status,c.total FROM ph_device_chats c JOIN ph_devices d ON d.id=c.device_id AND d.generation=c.generation WHERE d.user_id=? AND d.id=? AND d.revoked=0 AND d.allow_history=1 AND (LOCATE(?,c.title)>0 OR EXISTS (SELECT 1 FROM ph_device_chat_messages m WHERE m.device_id=c.device_id AND m.generation=c.generation AND m.chat_id=c.chat_id AND LOCATE(?,m.text)>0)) ORDER BY c.updated_at DESC,c.chat_id DESC LIMIT 100",[(int)$u['id'],(int)$device['id'],$term,$term])->fetchAll();
+}

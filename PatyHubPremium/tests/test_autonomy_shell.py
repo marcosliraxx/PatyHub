@@ -82,7 +82,7 @@ const settle=()=>new Promise(resolve=>setTimeout(resolve,5));
  assert.equal(head.children.length,1);assert(requests.includes('/api/autonomy'));
  c.render(true);c.render();assert.equal(target.children[0],screen);assert.equal(ids.size,1);
  c.window.patyAutonomy.focusTask();assert.equal(focused.tagName,'TEXTAREA');
- const tabs=screen.querySelectorAll('[data-workflow-tab]');assert.equal(tabs.length,3);
+ const tabs=screen.querySelectorAll('[data-workflow-tab]');assert.equal(tabs.length,2);
  tabs.find(x=>x.dataset.workflowTab==='templates').listeners.click();await settle();
  assert(requests.includes('/api/autonomy/workflows'));
  assert.equal(tabs.find(x=>x.dataset.workflowTab==='templates').attributes['aria-selected'],'true');

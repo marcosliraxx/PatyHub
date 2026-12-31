@@ -9,6 +9,7 @@ import json
 from pathlib import Path
 import secrets
 from urllib.parse import urlsplit
+from . import __version__
 from .engine import EngineError
 from .store import StoreError
 from .providers import ProviderError
@@ -383,7 +384,7 @@ class Handler(BaseHTTPRequestHandler):
                 if file in ("index.html","memory.html"):
                     if "__PATY_TOKEN__" not in text:
                         raise RuntimeError("Missing token marker")
-                    text=text.replace("__PATY_TOKEN__",self.server.token)
+                    text=text.replace("__PATY_TOKEN__",self.server.token).replace("__PATY_VERSION__",__version__)
                 body=text.encode("utf-8")
                 self._headers(200,len(body),ctype)
                 self.wfile.write(body);return
@@ -540,6 +541,9 @@ class Handler(BaseHTTPRequestHandler):
                 value.update(e.operator.detail(d["id"]))
             elif path=="/api/operator/cancel":
                 value.update(e.operator.cancel(d["id"]))
+            elif path=="/api/chat/search":
+                if set(d)!={"query"}:raise EngineError("Busca inválida.")
+                self._json(200,{"ids":self.server.engine.chat.search(d["query"])});return
             elif path=="/api/chat/create":
                 value["id"]=e.chat.create(d.get("title",""))
             elif path=="/api/chat/delete":
