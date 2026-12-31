@@ -503,10 +503,12 @@ class AutonomyService:
                 m = self.store.get("mission",j["mission_id"])
                 answer = next((str(e.get("text","")) for e in reversed(m.get("events",[])) if e.get("kind")=="answer"),"")
                 events = [{"time":e.get("time"),"text":str(e.get("text",""))[:500]} for e in m.get("events",[])[-8:]]
-                counts = {s:sum(a.get("status")==s for a in m.get("actions",[])) for s in ("concluida","pendente","bloqueada","incerta")}
+                round_ids=m.get("round_action_ids")
+                records=[a for a in m.get("actions",[]) if round_ids is None or a["id"] in round_ids]
+                counts = {s:sum(a.get("status")==s for a in records) for s in ("concluida","pendente","bloqueada","incerta","recusada")}
                 runs = m.get("runs",[])
                 progress = f"{m['status']} · {sum(r.get('status')=='concluido' for r in runs)}/{len(runs)} agentes · {counts['concluida']} ações concluídas · {counts['pendente']} pendentes"
-                return {"status":m["status"],"progress":progress,"events":events,"result":answer[:12000],"counts":counts}
+                return {"status":m["status"],"progress":progress,"events":events,"result":answer[:12000],"counts":counts,"delivery_incomplete":m.get("delivery_incomplete") is True}
             if j.get("operator_id"):
                 o = self.store.get("operator",j["operator_id"])
                 return {"status":o["status"],"progress":o["status"],"events":[{"time":e.get("time"),"text":str(e.get("text",""))[:500]} for e in o.get("events",[])[-8:]],
@@ -628,7 +630,9 @@ class AutonomyService:
                 self._change(j["id"],fallback,"Execução anterior sem confirmação final; confira os efeitos antes de repetir.",error="Nenhuma repetição automática foi iniciada.")
             return
         counts=evidence.get("counts",{})
-        if state in {"aguardando_acoes","partial"} or any(counts.get(x,0) for x in ("pendente","bloqueada","incerta")):
+        if evidence.get("delivery_incomplete") and state not in {"cancelada","cancelled","interrompida","timeout"}:
+            status,error="review","Entrega parcial: confira o arquivo realmente produzido, o destino solicitado e a revisão pendente. Nenhuma ação externa foi presumida."
+        elif state in {"aguardando_acoes","partial"} or any(counts.get(x,0) for x in ("pendente","bloqueada","incerta","recusada")):
             status="review"
             error=("A pesquisa trouxe resultados parciais; confira os links e as limitações."
                    if state=="partial" and evidence.get("result_source")=="local_search" else

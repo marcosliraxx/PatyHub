@@ -200,6 +200,7 @@ class OperatorService:
                     factory=getattr(self,"computer_factory",ComputerSession)
                 else:factory=self.factory
                 with factory(r["scope"],cancel=cancel) as session:
+                    if computer and hasattr(session,"authorization_gate"):session.authorization_gate=computer_gate
                     generation=gate.generation; observation=gate.run(cancel,session.observe);history=[]
                     if remote:remote.publish_operator_preview(id,session)
                     self._event(id,"Área aberta e observação recebida da interface.")
@@ -216,17 +217,12 @@ class OperatorService:
                         from .local_commands import parse_command,run_command
                         command=parse_command(r["objective"])
                         if command is not None:
-                            if basic and command.get("kind")=="app":
-                                from .computer_mode import _available_apps
-                                app={"calculadora":"calculator","bloco de notas":"notepad","paint":"paint"}.get(command["value"])
-                                row=_available_apps().get(app)
-                                if not row:raise OperatorError("Aplicativo confiável indisponível neste Windows.")
-                                computer_gate()
-                                if cancel.is_set():raise OperatorError("Comando cancelado.")
-                                session._launch(row)
-                                result="Aplicativo aberto: "+command["value"]+"."
-                            else:result=run_command(command,r["scope"],cancel,computer_gate,lambda text:self._event(id,text))
-                            if not cancel.is_set():self._finish(id,"success",result=result,result_source="local_command")
+                            receipts=[]
+                            result=run_command(command,r["scope"],cancel,computer_gate,lambda text:self._event(id,text),session=session,receipts=receipts)
+                            if not cancel.is_set():
+                                # Default browser launches only report dispatch, not loaded page confirmation.
+                                status="partial" if any(not receipt.get("confirmed") for receipt in receipts) else "success"
+                                self._finish(id,status,result=result,result_source="local_command")
                             return
                     if local_only:
                         raise OperatorError("Comando local não confirmado. Nenhuma IA será chamada.")

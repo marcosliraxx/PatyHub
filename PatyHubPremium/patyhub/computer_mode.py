@@ -280,7 +280,7 @@ def _candidates() -> dict:
         ("excel", "Microsoft Excel", "EXCEL.EXE"),
         ("powerpoint", "Microsoft PowerPoint", "POWERPNT.EXE"),
     ]:
-        result[app] = (name, [p / "Microsoft Office" / "root" / ("Office" + ver) / exe for p in programs for ver in ("16","15")])
+        result[app] = (name, [base / ("Office" + ver) / exe for p in programs for base in (p/"Microsoft Office"/"root",p/"Microsoft Office") for ver in ("16","15","14")])
     return result
 
 
@@ -322,9 +322,6 @@ class _ComputerDesktop(_WindowsDesktop):
     def __init__(self, apps):
         super().__init__()
         self.apps = apps
-        self.system,self.programs=_trusted_dirs()
-        if not self.system:
-            raise OperatorError("Não foi possível verificar as pastas do sistema operacional.")
 
     def identity(self, hwnd):
         if not self.api.IsWindow(hwnd) or not self.api.IsWindowVisible(hwnd) or self.api.IsIconic(hwnd):
@@ -514,12 +511,20 @@ class ComputerSession:
         self._folder_view = None
         self._open_count = 0
         self._browse_count = 0
+        self.authorization_gate = None
+        self.desktop_probe = None
+
+    def _require_interactive_desktop(self):
+        if self.desktop_probe is not None and not self.desktop_probe():
+            raise OperatorError("Área de trabalho do Windows bloqueada ou indisponível. Nenhuma nova ação visual será enviada.")
 
     def _gate(self):
         if self.cancel.is_set() or self._closed:
             raise OperatorError("Operação interrompida.")
         if time.monotonic() >= self.deadline:
             raise OperatorError("Prazo máximo do Modo Computador atingido.")
+        if self.authorization_gate is not None:self.authorization_gate()
+        if self.cancel.is_set():raise OperatorError("Operação interrompida.")
 
     def __enter__(self):
         self._gate()
@@ -533,6 +538,8 @@ class ComputerSession:
             if self.scope["allow_apps"] or self.scope["roots"]:
                 self._apps = _available_apps()
                 self._desktop = _ComputerDesktop(self._apps)
+                from .autonomy import interactive_desktop
+                self.desktop_probe=interactive_desktop
             self._entered = True
             return self
         except Exception as exc:
@@ -597,6 +604,7 @@ class ComputerSession:
     def _check_active_once(self):
         self._gate()
         if self._active_scope:
+            self._require_interactive_desktop()
             if self._active_scope.get("app")=="calculator" and isinstance(self._active,_SelectedWindow):
                 self._active.backend._gate(True)
             else:
@@ -621,7 +629,7 @@ class ComputerSession:
         self._active = self._active_scope = self._active_kind = None
 
     def _focus(self, scope, expected_origin=None):
-        self._gate()
+        self._gate();self._require_interactive_desktop()
         self._desktop.check(scope)
         self._release_active()
         baseline=self._desktop.activate(scope,self._gate,allow_targeted=scope["app"]=="calculator",expected_origin=expected_origin)
@@ -655,7 +663,7 @@ class ComputerSession:
         return True
 
     def _launch(self, row):
-        self._gate()
+        self._gate();self._require_interactive_desktop()
         if self._open_count >= MAX_APP_OPENS:
             raise OperatorError("Limite de aplicativos abertos atingido.")
         self._open_count += 1
@@ -669,19 +677,23 @@ class ComputerSession:
         fg=int(self._desktop.api.GetForegroundWindow() or 0)
         origin=(fg,self._desktop.pid(fg) if fg else 0)
         self._release_active()
-        self._gate()
+        self._gate();self._require_interactive_desktop()
         subprocess.Popen([row["path"]],shell=False)
         until = min(self.deadline,time.monotonic()+15)
         while time.monotonic()<until:
-            self._gate()
-            for hwnd in self._desktop.handles():
-                if hwnd in prior:
-                    continue
+            self._gate();self._require_interactive_desktop()
+            fg=int(self._desktop.api.GetForegroundWindow() or 0)
+            # A broker may re-use a previously open window. It is eligible only
+            # if it is actually foreground now, with the exact trusted identity.
+            # Existing background windows are never taken over.
+            candidates=[fg] if fg and fg in prior else []
+            candidates.extend(hwnd for hwnd in self._desktop.handles() if hwnd not in prior)
+            for hwnd in candidates:
+                self._gate()
                 item = self._desktop.identity(hwnd)
                 if item and item["app"]==row["kind"]:
-                    # A Calculadora cria uma janela provisória que troca de
-                    # hospedeiro ao abrir: só usa a janela que ficar estável.
-                    if not self._stable(hwnd, item):
+                    if not self._stable(hwnd,item):continue
+                    if hwnd in prior and int(self._desktop.api.GetForegroundWindow() or 0)!=hwnd:
                         continue
                     try:
                         self._focus(item,expected_origin=origin)
@@ -692,9 +704,88 @@ class ComputerSession:
                         continue
                     return
             time.sleep(.15)
-        # A broker may reuse an existing window. Don't claim it was controlled.
-        raise OperatorError("Aplicativo iniciado; não foi possível confirmar uma nova janela compatível. " + self._window_report(prior))
+        raise OperatorError("Aplicativo iniciado; não foi possível confirmar uma janela compatível. " + self._window_report(prior))
 
+    def open_confirmed_app(self,kind,authorization_gate=lambda:None):
+        """Open a known program without reading its UI/document or clicking anything.
+
+        Opening may reuse an existing broker-owned window. Only claim a
+        verified visible window; a launch request alone is not completion.
+        """
+        def check():
+            authorization_gate()
+            self._gate();self._require_interactive_desktop()
+        check()
+        if not self._entered or not self.scope["allow_apps"] or self._desktop is None:
+            raise OperatorError("Aplicativos não autorizados ou sessão Windows indisponível.")
+        if kind not in {"calculator","notepad","paint","word","excel","powerpoint"}:
+            raise OperatorError("Aplicativo não reconhecido no escopo autorizado.")
+        row=_available_apps().get(kind)
+        if not row or row.get("kind")!=kind:
+            raise OperatorError("Aplicativo confiável indisponível neste Windows.")
+        def visible(hwnd):
+            if not hwnd:return None
+            item=self._desktop.identity(int(hwnd))
+            return item if item and item.get("app")==kind else None
+        foreground=int(self._desktop.api.GetForegroundWindow() or 0)
+        existing=visible(foreground)
+        if existing:
+            check()
+            if visible(foreground)==existing and self._desktop.api.GetForegroundWindow()==foreground:
+                return "Aplicativo já aberto e confirmado: "+row["name"]+"."
+        if self._open_count>=MAX_APP_OPENS:raise OperatorError("Limite de aplicativos abertos atingido.")
+        prior={hwnd:self._desktop.identity(hwnd) for hwnd in self._desktop.handles()}
+        self._release_active()
+        check()
+        if _available_apps().get(kind)!=row:raise OperatorError("O aplicativo mudou antes de abrir.")
+        self._open_count+=1
+        try:subprocess.Popen([row["path"]],shell=False)
+        except OSError:raise OperatorError("O Windows não iniciou o aplicativo confiável.") from None
+        deadline=min(self.deadline,time.monotonic()+15)
+        while time.monotonic()<deadline:
+            check()
+            fg=int(self._desktop.api.GetForegroundWindow() or 0)
+            # Reused broker window is acceptable only if requested app is
+            # actually foreground; never activate an unrelated old document.
+            candidates=[fg] if fg else []
+            candidates.extend(hwnd for hwnd in self._desktop.handles() if hwnd not in prior and hwnd!=fg)
+            for hwnd in candidates:
+                check()
+                item=visible(hwnd)
+                if item and self._stable(hwnd,item,.7):
+                    check()
+                    if visible(hwnd)!=item:continue
+                    reused=prior.get(hwnd)==item
+                    if reused and int(self._desktop.api.GetForegroundWindow() or 0)!=hwnd:continue
+                    # No UIA or focus manipulation, even for an existing document.
+                    return ("Janela existente confirmada: " if reused else "Aplicativo aberto e confirmado: ")+row["name"]+"."
+            time.sleep(.15)
+        raise OperatorError("Solicitação enviada ao Windows, mas nenhuma janela compatível foi confirmada. Não repeti a abertura.")
+
+    def open_confirmed_folder(self,value,authorization_gate=lambda:None):
+        authorization_gate();self._gate();self._require_interactive_desktop()
+        if not self._entered or not self.scope["allow_apps"] or self._desktop is None:
+            raise OperatorError("Explorador não autorizado ou indisponível.")
+        p=_folder(self.scope,value)
+        row=_available_apps().get("explorer")
+        if not row:raise OperatorError("Explorador Windows compatível indisponível.")
+        self._release_active()
+        authorization_gate();self._gate();self._require_interactive_desktop()
+        p=_folder(self.scope,str(p))
+        if _available_apps().get("explorer")!=row:raise OperatorError("O Explorador mudou antes da abertura.")
+        try:subprocess.Popen([row["path"],str(p)],shell=False)
+        except OSError:raise OperatorError("O Windows não iniciou o Explorador.") from None
+        until=min(self.deadline,time.monotonic()+8)
+        while time.monotonic()<until:
+            authorization_gate();self._gate();self._require_interactive_desktop()
+            found=self._explorer_handle(p)
+            if found:
+                authorization_gate();self._gate();self._require_interactive_desktop()
+                p=_folder(self.scope,str(p))
+                if self._explorer_handle(p)==found:
+                    return "Pasta aberta e confirmada no Explorador: "+str(p)+"."
+            time.sleep(.2)
+        raise OperatorError("A abertura foi solicitada, mas o Explorador não confirmou a pasta.")
     def _window_report(self, prior):
         try:
             name = lambda pid: self._desktop._image(pid).rsplit("\\", 1)[-1] or "?"
@@ -764,22 +855,26 @@ class ComputerSession:
             raise OperatorError("Aplicativos não autorizados nas Regras do Piloto.")
         if self._desktop is None:
             raise OperatorError("Explorador local indisponível.")
+        self._require_interactive_desktop()
         p = _folder(self.scope,value)
         self._folder_view = _scan_folder(self.scope,str(p))
         row = _available_apps().get("explorer")
         if not row:
             raise OperatorError("Explorador Windows compatível indisponível.")
+        fg=int(self._desktop.api.GetForegroundWindow() or 0)
+        origin=(fg,self._desktop.pid(fg) if fg else 0)
         self._release_active()
-        self._gate()
+        self._gate();self._require_interactive_desktop()
         # Fixed executable and a previously validated absolute folder only.
         p = _folder(self.scope,str(p))
+        if _available_apps().get("explorer")!=row:raise OperatorError("O Explorador mudou antes da abertura.")
         subprocess.Popen([row["path"],str(p)],shell=False)
         until = min(self.deadline,time.monotonic()+8)
         while time.monotonic() < until:
-            self._gate()
+            self._gate();self._require_interactive_desktop()
             found = self._explorer_handle(p)
             if found:
-                self._focus(found)
+                self._focus(found,expected_origin=origin)
                 p = _folder(self.scope,str(p))
                 if self._explorer_handle(p)!=found:
                     raise OperatorError("A pasta aberta mudou antes da confirmação.")

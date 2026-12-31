@@ -797,6 +797,8 @@ class Engine:
                 doc["objective"]=objective
                 doc["context"]=[]
                 doc["runs"]=[]
+                doc["round_action_ids"]=[]
+                doc["delivery_incomplete"]=False
             self.store.modify("mission",id,set_start)
             self.store.event(id,"user",objective)
             self.store.event(id,"audit","Envio autorizado para: "+", ".join(x[0]["name"]+" ("+x[0]["url"]+")" for x in sources.values())+". Chamada pode gerar custo.")
@@ -885,8 +887,11 @@ class Engine:
                     # Serialize local inference across missions and specialists:
                     # multiple small models otherwise contend for the same RAM/CPU.
                     self.store.event(c.mission_id,"audit","IA local: aguardando a vez do modelo "+candidate[0]["model"]+".")
+                    wait_until=time.monotonic()+120
                     while not self._local_mission_lock.acquire(timeout=.25):
                         route_gate()
+                        if time.monotonic()>=wait_until:
+                            raise ProviderError("O modelo local continua ocupado. Aguarde a outra tarefa terminar e tente novamente.",kind="timeout")
                     try:
                         route_gate()
                         budget={"plan":150,"report":180,"synthesis":240}[stage]
@@ -895,7 +900,18 @@ class Engine:
                         def native(config,key,sys,usr,cancel):
                             return mission_chat(config["model"],[{"role":"system","content":sys},{"role":"user","content":usr}],
                                                 cancel,deadline,stage=stage,gate=route_gate)
-                        result=self.provider_health.observe(native,candidate[0],candidate[0],candidate[1],system,prompt,c.cancel)
+                        try:
+                            result=self.provider_health.observe(native,candidate[0],candidate[0],candidate[1],system,prompt,c.cancel)
+                        except ProviderError as exc:
+                            # One transient retry of inference only, same exact
+                            # local model, original time budget, no replay of
+                            # actions and never send a partial JSON to tools.
+                            route_gate()
+                            if exc.kind not in {"transport","timeout"} or deadline-time.monotonic()<25:raise
+                            self.store.event(c.mission_id,"audit","IA local: tentando novamente a mesma etapa após falha temporária; nenhum arquivo foi alterado por essa chamada.")
+                            if c.cancel.wait(.5):raise Cancelled()
+                            route_gate()
+                            result=self.provider_health.observe(native,candidate[0],candidate[0],candidate[1],system,prompt,c.cancel)
                     finally:self._local_mission_lock.release()
                 else:
                     result=self.provider_health.observe(self.caller,candidate[0],candidate[0],candidate[1],system,prompt,c.cancel)
@@ -961,14 +977,121 @@ class Engine:
         except Exception:
             self._run_up(id,job["id"],status="falhou",report="Erro local do especialista.")
             return "Erro local do especialista."
+    def _record_round_actions(self,id,actions):
+        def update(m):
+            m["actions"].extend(actions)
+            m.setdefault("round_action_ids",[]).extend(a["id"] for a in actions)
+        self.store.modify("mission",id,update)
+
+    def _round_status(self,m):
+        # Old failed/uncertain actions remain visible, but do not count as a new
+        # round's output. Never silently retry their effects.
+        ids=m.get("round_action_ids")
+        records=[a for a in m["actions"] if ids is None or a["id"] in ids]
+        if any(a["status"] in {"pendente","executando"} for a in records):return "aguardando_acoes"
+        if m.get("delivery_incomplete") or any(a["status"] in {"bloqueada","incerta","recusada"} for a in records):return "falhou"
+        objective=m.get("objective","")
+        if re.search(r"(?i)\b(?:cri[ae]r?|ger[ae]r?|mont[ae]r?|faça|desenvolv[ae]r?)\b",objective) and re.search(r"(?i)\b(?:arquivo[s]?|planilha[s]?|sistema|aplica[cç][aã]o|documento[s]?|projeto[s]?)\b",objective):
+            if not any(a["tipo"]=="criar" and a["status"]=="concluida" for a in records):return "falhou"
+        return "concluida"
+
+    def _artifact_task(self,id,c,objective,coord):
+        """Recognize supported deliverables, not arbitrary commands or model-created tools."""
+        from .spreadsheets import parse_spreadsheet
+        from .documents import parse_document
+        sheet=parse_spreadsheet(objective)
+        doc=parse_document(objective) if not sheet else None
+        if not sheet and not doc:return None
+        # Reject requests combining an artifact with external effects. The
+        # generic coordinator may propose those individually for review.
+        if re.search(r"(?i)\b(?:publique|envie|compartilhe|sobrescreva|exclua|apague|depois|em seguida)\b",objective):return None
+        self._phase(id,c,"executando")
+        self.store.event(id,"plan","Tarefa reconhecida: criação de arquivo Office local. A Central usa um gerador real, sem abrir o computador nem executar macros.")
+        m=self.store.get("mission",id)
+        root=Path(m["workspace"])
+        target=(sheet or doc).get("root","Desktop")
+        # A requested external destination is fulfilled only if the owner
+        # already selected that very path as the mission workspace.
+        target_explicit=bool(re.search(r"(?i)\b(?:na|no|em)\s+(?:(?:minha|meus|minhas|pasta)\s+)?(?:[aá]rea de trabalho|desktop|documentos|downloads)\b",objective))
+        if target_explicit:
+            # A basename alone cannot prove this is the user's actual Desktop.
+            # Redirected/unknown known folders stay conservatively incomplete.
+            try:matches=(Path.home()/target).resolve()==root.resolve()
+            except OSError:matches=False
+            if not matches:
+                self.store.modify("mission",id,lambda d:d.update(delivery_incomplete=True))
+                self.store.event(id,"audit","O destino solicitado está fora da pasta de trabalho autorizada. O arquivo será preparado somente no workspace; a entrega nesse outro local continua pendente.")
+        if sheet:
+            spec={"kind":"finance_xlsx",**{k:sheet[k] for k in ("year","profile") if k in sheet}}
+            name="Controle Financeiro.xlsx"
+            description="Planilha financeira real (.xlsx), sem VBA. Lançamentos, resumo e fórmulas de saldo."
+        else:
+            topic=doc["topic"]
+            sections=[]
+            # The existing Word generator produces a real package and a
+            # reviewable draft. Never claim research or citations checked.
+            academic="tcc" in doc["kind"] or "trabalho" in doc["kind"]
+            headings=["Introdução","Desenvolvimento","Conclusão"]
+            if doc["kind"] in {"lista"}:headings=["Conteúdo"]
+            if academic:
+                from .documents import _LONG
+                headings=list(_LONG)
+                self.store.modify("mission",id,lambda d:d.update(delivery_incomplete=True))
+                self.store.event(id,"audit","Trabalho acadêmico será gerado como rascunho; referências e capa dependem da revisão do autor.")
+            for index,heading in enumerate(headings,1):
+                c.gate()
+                self.store.event(id,"audit",f"Documento: escrevendo seção {index}/{len(headings)} — {heading}.")
+                system="Redija em português do Brasil um rascunho de documento. Sem referências fictícias, sem prometer ações. Produza só a seção solicitada."
+                text=self._call(coord,system,f"Tema: {topic}\nSeção: {heading}\nEscreva de 120 a 250 palavras.",c,stage="report")
+                if not text or not text.strip():raise ProviderError("Não foi possível concluir todas as seções do documento.")
+                sections.append([heading,text.strip()[:16000]])
+            if academic:sections.append(["Referências","Pendente: inclua somente fontes reais e verificadas."])
+            spec={"kind":"docx","title":topic,"sections":sections,"academic":academic}
+            safe_name=re.sub(r"[^\w -]","",topic)[:60].strip() or "Documento"
+            name=safe_name+".docx"
+            description="Documento Word real (.docx), rascunho para revisão.\n"+"\n\n".join(h+"\n"+t for h,t in sections)
+        # Fixed new paths, no overwrites. Selecting the next free name is
+        # pre-effect; atomic no-replace still guards against any race.
+        base=Path(name)
+        for i in range(1,101):
+            filename=name if i==1 else f"{base.stem} ({i}){base.suffix}"
+            try:
+                if not action_tools.resolve_workspace_path(str(root),filename).exists():break
+            except action_tools.ActionError:continue
+        else:raise EngineError("Nenhum nome seguro disponível para a entrega.")
+        action={"id":uid(),"tipo":"criar","caminho":filename,"status":"pendente","resultado":"","expected_hash":"",
+                "created_at":now(),"conteudo":description[:64000],"artifact_spec":spec}
+        self._record_round_actions(id,[action])
+        self._phase(id,c,"aplicando")
+        self._run_action(id,action["id"],False,None,automatic=True)
+        c.gate()
+        current=self.store.get("mission",id)
+        result=next(a for a in current["actions"] if a["id"]==action["id"])
+        if result["status"]=="concluida":
+            message="Arquivo real criado e verificado: "+str(root/filename)+"."
+            if doc:message+=" Documento em rascunho; revise seu conteúdo e referências."
+            if current.get("delivery_incomplete"):
+                message+=" Entrega parcial: o arquivo foi preparado na pasta da missão; a entrega integral ainda depende de revisão ou do destino autorizado."
+                self.store.event(id,"error","Entrega parcial: "+message)
+            self.store.event(id,"answer",message)
+        elif result["status"]=="pendente":
+            self.store.event(id,"answer","Arquivo preparado para geração. Revise e autorize a ação de criação; nenhum arquivo foi gravado.")
+            if current.get("delivery_incomplete"):
+                self.store.event(id,"error","A entrega integral exige revisão ou autorização de um destino compatível. A proposta grava somente na pasta da missão.")
+        else:self.store.event(id,"error","O arquivo não foi confirmado. Consulte a ação registrada antes de tentar novamente.")
+        return self._round_status(current)
+
     def _run(self,id,c,prompt,agents,coord,sources,coordinator_id):
         final="falhou"
         try:
             initial=self.store.get("mission",id)
             objective=initial.get("objective","")
-            prior_actions={a["id"] for a in initial.get("actions",[])}
             if re.search(r"(?i)\b(?:excel|planilha)\b",objective) and re.search(r"(?i)\b(?:vba|xlsm|macro[s]?)\b",objective) and re.search(r"(?i)\b(?:cri[ae]r?|ger[ae]r?|mont[ae]r?|faça|desenvolv[ae]r?)\b",objective):
-                self.store.event(id,"error","Esta tarefa exige um arquivo Excel com VBA. A Central ainda não cria nem valida arquivos XLSM ou executa macros. Nenhum arquivo foi criado. Para uma planilha financeira real sem macros, use o Operador com o pedido: Crie uma planilha de controle financeiro na área de trabalho (requer pasta autorizada).")
+                self.store.event(id,"error","Esta tarefa exige um arquivo Excel com VBA. A Central ainda não cria nem valida arquivos XLSM ou executa macros. Nenhum arquivo foi criado. Para gerar uma planilha financeira real sem macros, use Tarefas com: Crie uma planilha de controle financeiro. A entrega será na pasta autorizada da tarefa; para a área de trabalho, selecione essa pasta antes de executar.")
+                return
+            artifact_status=self._artifact_task(id,c,objective,coord)
+            if artifact_status is not None:
+                final=artifact_status
                 return
             roster=[{"id":a["id"],"nome":a["name"],"papel":a["role"]} for a in agents]
             from .core_harness.orchestrator import PLANNER
@@ -1064,7 +1187,7 @@ class Engine:
                     except EngineError:
                         self.store.event(id,"system","Proposta inválida/fora da lista permitida descartada.")
                 if newly:
-                    self.store.modify("mission",id,lambda m:m["actions"].extend(newly))
+                    self._record_round_actions(id,newly)
                     self._phase(id,c,"aplicando")
                     for proposal in newly:
                         c.gate()
@@ -1075,15 +1198,8 @@ class Engine:
                             if proposal["tipo"] in {"listar","ler","criar","pasta","validar"}:
                                 self._run_action(id,proposal["id"],approved=False,expected_hash=None,automatic=True)
             c.gate()
-            records=self.store.get("mission",id)["actions"]
-            pending=any(a["status"]=="pendente" for a in records)
-            if any(a["status"] in {"bloqueada","incerta"} for a in records):
-                self.store.event(id,"error","Há ações bloqueadas ou de resultado incerto; revise antes de repetir.")
-                final="aguardando_acoes" if pending else "falhou"
-            elif re.search(r"(?i)\b(?:cri[ae]r?|ger[ae]r?|mont[ae]r?|faça|desenvolv[ae]r?)\b",objective) and re.search(r"(?i)\b(?:arquivo[s]?|planilha[s]?|sistema|aplica[cç][aã]o|documento[s]?|projeto[s]?)\b",objective) and not any(a["id"] not in prior_actions and a["tipo"]=="criar" and a["status"]=="concluida" for a in records):
-                self.store.event(id,"error","Nenhum novo arquivo foi confirmado nesta rodada. O relatório da IA não comprova a criação pedida.")
-                final="aguardando_acoes" if pending else "falhou"
-            else:final="aguardando_acoes" if pending else "concluida"
+            final=self._round_status(self.store.get("mission",id))
+            if final=="falhou":self.store.event(id,"error","A entrega solicitada não foi confirmada. Verifique os arquivos e ações reais desta rodada.")
         except Cancelled:
             final="cancelada"
         except ProviderError as e:
@@ -1139,7 +1255,10 @@ class Engine:
         with self.lock:
             self._need_idle(id)
             action=self._new_action(raw)
-            self.store.modify("mission",id,lambda m:m["actions"].append(action))
+            def add(m):
+                m["actions"].append(action)
+                if "round_action_ids" in m:m["round_action_ids"].append(action["id"])
+            self.store.modify("mission",id,add)
             self.store.event(id,"audit","Proposta manual: "+action["tipo"]+" "+action["caminho"])
             return action["id"]
     def preview(self,id,aid):
@@ -1216,13 +1335,22 @@ class Engine:
             msg=safe_text(result.get("mensagem"),5000)
             content=result.get("conteudo")
             display=msg+("\n\n"+str(content)[:MAX_CONTEXT] if content is not None else "")
-            self._set_action(id,aid,status="concluida",resultado=display,expected_hash=expected_hash)
+            evidence={}
+            if a["tipo"] in {"criar","editar"} and result.get("validated") is True:
+                evidence={"path":a["caminho"],"bytes":result["bytes"],"sha256":result["sha256"],"format":result["format"],"validated":True}
+            self._set_action(id,aid,status="concluida",resultado=display,expected_hash=expected_hash,**({"evidence":evidence} if evidence else {}))
             if a["tipo"] in {"criar","editar"}:
                 def changed(doc):
                     if a["caminho"] not in doc["changed"]:
                         doc["changed"].append(a["caminho"])
                 self.store.modify("mission",id,changed)
             self.store.event(id,"audit",("Automática (escopo da missão)" if automatic else "Autorizada individualmente")+": "+a["tipo"]+" "+a["caminho"]+" — "+msg)
+            if not automatic and evidence:
+                report="Arquivo real gravado e verificado: "+str(Path(m["workspace"])/a["caminho"])+"."
+                if m.get("delivery_incomplete"):
+                    report+=" Entrega parcial: revisão ou destino autorizado ainda pendente."
+                    self.store.event(id,"error",report)
+                self.store.event(id,"answer",report)
             return result
         except Cancelled:
             if not effect_started:
@@ -1246,8 +1374,8 @@ class Engine:
                 self.action_busy.discard(id)
                 if not automatic:
                     m=self.store.get("mission",id)
-                    if m["status"]=="aguardando_acoes" and not any(x["status"]=="pendente" for x in m["actions"]):
-                        self.store.modify("mission",id,lambda x:x.update(status="concluida"))
+                    if m["status"]=="aguardando_acoes":
+                        self.store.modify("mission",id,lambda x:x.update(status=self._round_status(x)))
     def execute(self,id,aid,approved,expected_hash):
         return self._run_action(id,aid,approved,expected_hash,False)
     def reject(self,id,aid):
@@ -1258,8 +1386,8 @@ class Engine:
                 raise EngineError("Ação não pendente.")
             self._set_action(id,aid,status="recusada")
             self.store.event(id,"audit","Proposta recusada: "+a["tipo"]+" "+a["caminho"])
-            if m["status"]=="aguardando_acoes" and not any(x["status"]=="pendente" for x in self.store.get("mission",id)["actions"]):
-                self.store.modify("mission",id,lambda x:x.update(status="concluida"))
+            if m["status"]=="aguardando_acoes":
+                self.store.modify("mission",id,lambda x:x.update(status=self._round_status(x)))
     def add_context(self,id,aid,approved):
         if approved is not True:
             raise EngineError("Autorize explicitamente o envio desse resultado para a próxima chamada.")

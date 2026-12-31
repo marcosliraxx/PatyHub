@@ -715,6 +715,9 @@ class _Notepad:
     def _init_api(self):
         import ctypes
         from ctypes import wintypes as w
+        from .computer_mode import _trusted_dirs
+        self.system,self.programs=_trusted_dirs()
+        if self.system is None:raise OperatorError("Não foi possível verificar as pastas reais do Windows.")
         self.ct, self.w = ctypes, w
         self.api = ctypes.WinDLL("user32", use_last_error=True)
         self.callback_type = ctypes.WINFUNCTYPE(w.BOOL, w.HWND, w.LPARAM)
@@ -952,6 +955,9 @@ class _WindowsDesktop:
             raise OperatorError("Controle de janelas selecionadas disponível somente no Windows.")
         import ctypes
         from ctypes import wintypes as w
+        from .computer_mode import _trusted_dirs
+        self.system,self.programs=_trusted_dirs()
+        if self.system is None:raise OperatorError("Não foi possível verificar as pastas reais do Windows.")
         self.ct, self.w = ctypes, w
         self.api = ctypes.WinDLL("user32", use_last_error=True)
         self.kernel = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -1000,11 +1006,11 @@ class _WindowsDesktop:
     def hosted_calculator_pids(self,hwnd):
         """No Windows 11 a janela é do ApplicationFrameHost e a Calculadora é filha."""
         host=self._image(self.pid(hwnd))
-        root=os.environ.get("SystemRoot",r"C:\Windows")
+        root=str(self.system)
         import ntpath
-        if ntpath.normcase(host) != ntpath.normcase(ntpath.join(root,"System32","ApplicationFrameHost.exe")):
+        if ntpath.normcase(ntpath.normpath(host)) != ntpath.normcase(ntpath.join(root,"System32","ApplicationFrameHost.exe")):
             return set()
-        programs=os.environ.get("ProgramW6432",os.environ.get("ProgramFiles",r"C:\Program Files"))
+        programs=[str(p) for p in self.programs]
         children=[]
         @self.callback
         def collect(child,_):
@@ -1013,7 +1019,7 @@ class _WindowsDesktop:
         self.api.EnumChildWindows.argtypes=[self.w.HWND,self.callback,self.w.LPARAM]
         self.api.EnumChildWindows(hwnd,collect,0)
         return {pid for pid in {self.pid(c) for c in children}
-                if pid and _classify_windows_image(self._image(pid),root,programs)=="calculator"}
+                if pid and any(_classify_windows_image(self._image(pid),root,program)=="calculator" for program in programs)}
 
     def _image(self,pid):
         h=self.kernel.OpenProcess(0x1000,False,pid)
@@ -1049,8 +1055,8 @@ class _WindowsDesktop:
             image=self.ct.create_unicode_buffer(size.value)
             if not self.kernel.QueryFullProcessImageNameW(h,0,image,self.ct.byref(size)):
                 return None
-            app=_classify_windows_image(image.value,
-              os.environ.get("SystemRoot",r"C:\Windows"),os.environ.get("ProgramW6432",os.environ.get("ProgramFiles",r"C:\Program Files")))
+            app=next((found for program in self.programs if (found:=_classify_windows_image(image.value,str(self.system),str(program)))),None)
+            if not app:app=_classify_windows_image(image.value,str(self.system),str(self.system/"__unavailable_programfiles__"))
             if not app and self.hosted_calculator_pids(hwnd):
                 app="calculator"
             if not app:

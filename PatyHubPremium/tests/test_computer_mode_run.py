@@ -97,7 +97,7 @@ class ComputerModeTest(unittest.TestCase):
   with (desktop/"Controle Financeiro.xlsx").open("rb") as f:
    book=load_workbook(f)
    self.assertEqual(book["Resumo"]["B4"].value,"=B2-B3")
-   self.assertEqual(book["Lançamentos"].max_row,101)
+   self.assertEqual(book["Lançamentos"].max_row,501)
    book.close()
  def test_exact_visible_search_routes_before_native_session_or_ai(self):
   from unittest.mock import patch,MagicMock

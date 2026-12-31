@@ -121,6 +121,7 @@ class ComputerSessionTests(unittest.TestCase):
         session._desktop=Mock() if apps else None
         if apps:
             session._desktop.handles.return_value=[20]
+            session._desktop.api.GetForegroundWindow.return_value=0
             session._desktop.identity.return_value={"mode":"window","handle":20,"pid":7,"app":"calculator","process_created":"123"}
             session._apps={"calculator":{"name":"Calculadora","path":r"C:\Windows\System32\calc.exe","kind":"calculator"}}
         return session
@@ -188,7 +189,7 @@ class ComputerSessionTests(unittest.TestCase):
             with patch("patyhub.computer_mode._available_apps",return_value=approved), patch("patyhub.computer_mode.subprocess.Popen") as run:
                 result=s.act({"action":"open_folder","path":root})
                 run.assert_called_once_with([approved["explorer"]["path"],str(pathlib.Path(root).resolve())],shell=False)
-                s._focus.assert_called_once_with(scope)
+                s._focus.assert_called_once_with(scope,expected_origin=(0,0))
                 self.assertIn("confirmada",result["observation"]["folder"]["note"])
         s.close()
 

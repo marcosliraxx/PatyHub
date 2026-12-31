@@ -13,10 +13,13 @@ from .operator_tools import OperatorError
 
 _END = r"\s*[.!?]?\s*\Z"
 _VERB = r"(?i)\A\s*(?:abra|abre|abrir|acesse|entre)\s+"
-_APPS = {"bloco de notas": "notepad.exe", "paint": "mspaint.exe", "calculadora": "calc.exe"}
+_APPS = {"bloco de notas":"notepad","notepad":"notepad","paint":"paint","calculadora":"calculator",
+         "calculator":"calculator","word":"word","microsoft word":"word","excel":"excel","microsoft excel":"excel",
+         "powerpoint":"powerpoint","microsoft powerpoint":"powerpoint"}
+_APP_CANONICAL = {"notepad":"bloco de notas","calculator":"calculadora","word":"word","excel":"excel","powerpoint":"powerpoint","paint":"paint"}
 _FOLDERS = {"downloads": "Downloads", "documentos": "Documents", "área de trabalho": "Desktop",
             "area de trabalho": "Desktop", "desktop": "Desktop"}
-_APP = re.compile(_VERB + r"(?:o\s+|a\s+)?(bloco de notas|paint|calculadora)" + _END)
+_APP = re.compile(_VERB + r"(?:o\s+|a\s+)?(" + "|".join(map(re.escape,sorted(_APPS,key=len,reverse=True))) + r")(?:\s+do\s+windows)?" + _END)
 _FOLDER = re.compile(_VERB + r"(?:a\s+)?(?:pasta\s+)?(?:de\s+|do\s+|da\s+|meus\s+|minha\s+)?"
                      r"(downloads|documentos|área de trabalho|area de trabalho|desktop)" + _END)
 _SITE = re.compile(_VERB + r"(?:n?o\s+)?(?:site\s+)?(?:https://)?((?:[a-z0-9-]+\.)+[a-z]{2,})/?" + _END)
@@ -66,7 +69,7 @@ def parse_command(objective):
         m = pattern.match(objective)
         if m:
             value = m.group(1).strip()
-            return {"kind": kind, "value": value if kind == "mkdir" else value.lower()}
+            return {"kind": kind, "value": value if kind == "mkdir" else _APP_CANONICAL[_APPS[value.lower()]] if kind=="app" else value.lower()}
     return None
 
 
@@ -223,7 +226,7 @@ def _find(term, scope, cancel, gate):
     return "\n".join(found) or "Nenhum arquivo encontrado nas pastas autorizadas."
 
 
-def run_command(parsed, scope, cancel, gate, event=lambda text: None):
+def run_command(parsed, scope, cancel, gate, event=lambda text: None, session=None, receipts=None):
     gate()
     if cancel.is_set():
         raise OperatorError("Comando cancelado.")
@@ -231,7 +234,7 @@ def run_command(parsed, scope, cancel, gate, event=lambda text: None):
     if kind == "chain":
         results = []
         for number, step in enumerate(parsed["steps"], 1):
-            results.append(run_command(step, scope, cancel, gate, event))
+            results.append(run_command(step, scope, cancel, gate, event, session=session, receipts=receipts))
             event(f"Passo {number}/{len(parsed['steps'])}: {results[-1]}")
         return "\n".join(results)
     if kind == "save":
@@ -245,7 +248,7 @@ def run_command(parsed, scope, cancel, gate, event=lambda text: None):
         steps = parse_command(_load("rotinas.json").get(value, ""))
         if not steps or steps["kind"] in {"run", "save"}:
             raise OperatorError(f"Rotina “{value}” não encontrada.")
-        return run_command(steps, scope, cancel, gate, event)
+        return run_command(steps, scope, cancel, gate, event, session=session, receipts=receipts)
     if kind == "status":
         d = shutil.disk_usage(Path.home())
         return f"Disco do perfil: {d.free / 1e9:.1f} GB livres de {d.total / 1e9:.1f} GB."
@@ -282,29 +285,40 @@ def run_command(parsed, scope, cancel, gate, event=lambda text: None):
     if kind == "known":
         kind, value = "site", _KNOWN[value]
     if kind == "youtube":
+        gate()
+        if cancel.is_set():raise OperatorError("Comando cancelado.")
         if not scope.get("allow_browser") or not webbrowser.open("https://www.youtube.com/results?" + urllib.parse.urlencode({"search_query": value}), new=2):
             raise OperatorError("Navegação não autorizada ou navegador indisponível.")
+        if receipts is not None:receipts.append({"kind":"browser","confirmed":False})
         return f"Pedi ao navegador a busca no YouTube por “{value}”."
     if kind == "site":
         if not scope.get("allow_browser"):
             raise OperatorError("Navegação não autorizada em Permissões.")
         from .operator_tools import _url
         url=_url("https://"+value)
+        gate()
+        if cancel.is_set():raise OperatorError("Comando cancelado.")
         if not webbrowser.open(url, new=2):
             raise OperatorError("O Windows não abriu o navegador padrão.")
+        if receipts is not None:receipts.append({"kind":"browser","confirmed":False})
         return f"Pedi ao seu navegador para abrir https://{value}."
-    if os.name != "nt":
-        raise OperatorError("Comando disponível somente no Windows.")
-    if kind == "app":
+    if kind in {"app","folder"}:
         if not scope.get("allow_apps"):
             raise OperatorError("Aplicativos não autorizados em Permissões.")
-        os.startfile(_APPS[value])
-        return f"Pedi ao Windows para abrir: {value}."
-    if kind == "folder":
-        if not scope.get("allow_apps"):raise OperatorError("Aplicativos não autorizados nas Regras.")
-        folder = _root(scope, _FOLDERS[value])
-        os.startfile(str(folder))
-        return f"Pasta aberta: {folder}"
+        def execute(active):
+            if kind=="app":
+                app=_APPS.get(value)
+                if not app:raise OperatorError("Aplicativo não reconhecido no escopo autorizado.")
+                return active.open_confirmed_app(app,gate)
+            folder=_root(scope,_FOLDERS[value])
+            return active.open_confirmed_folder(str(folder),gate)
+        if session is not None:return execute(session)
+        if os.name != "nt":raise OperatorError("Comando disponível somente no Windows.")
+        from .computer_mode import ComputerSession
+        with ComputerSession(scope,cancel=cancel) as active:
+            active.authorization_gate=gate
+            return execute(active)
+    if os.name != "nt":raise OperatorError("Comando disponível somente no Windows.")
     target = _root(scope, "Desktop") / value
     from .computer_mode import permitted_path
     if not permitted_path(scope,target):raise OperatorError("O destino está excluído pelas Regras ou é protegido.")

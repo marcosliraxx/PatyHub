@@ -1,3 +1,10 @@
+PATYHUB 4.0.30
+
+- Tarefas criam planilhas XLSX e documentos DOCX reais no workspace autorizado. Planilhas financeiras incluem seis abas, 500 linhas, orçamento, fórmulas e gráficos. Word gera rascunhos revisáveis; VBA/XLSM permanece não suportado.
+- Evidências de criação incluem caminho, formato, tamanho e SHA-256 dos bytes reabertos. Falhas, recusas e destinos externos não atendidos não são marcados como conclusão.
+- Recuperação de inferência local limitada a uma nova tentativa da mesma rota, sem repetir efeitos nem transferir solicitações para IA externa.
+- Abertura de aplicativos e pastas Windows confirma identidade e janela real, sem alegar êxito por simples disparo. Validação física no Windows e cálculo no Excel real ainda necessários.
+
 PATYHUB 4.0.29
 
 - A engrenagem no cabeçalho abre menu único com Configurações, Trabalho, Conhecimento e Controle. Sidebar simplificado, sem esses atalhos duplicados. Navegação, foco, teclado e seleção do computador preservados.

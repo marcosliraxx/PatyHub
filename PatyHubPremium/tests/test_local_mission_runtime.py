@@ -59,6 +59,18 @@ class NativeMissionTests(unittest.TestCase):
         self.assertFalse(self.cloud_calls)
         self.assertFalse(m["runs"])
         self.assertIn("Tempo limite",str(m["events"]))
+    def test_transient_local_inference_retries_same_model_once(self):
+        seen=[]
+        def flaky(path,*,data=None,timeout=1):
+            seen.append(data["model"])
+            if len(seen)==1:raise TimeoutError()
+            return self.response(path,data=data,timeout=timeout)
+        with patch.object(setup,"installed_models",return_value=[{"id":"qwen3.5:2b","size":1000000}]),patch.object(setup,"_open",side_effect=flaky):
+            m=self.wait(self.begin("Crie um arquivo texto"))
+        self.assertEqual(m["status"],"concluida",m["events"])
+        self.assertEqual(seen,["qwen3.5:2b"]*4)
+        self.assertFalse(self.cloud_calls)
+        self.assertEqual(len(m["changed"]),1)
     def test_cancel_discards_native_result(self):
         self.release.clear()
         with patch.object(setup,"installed_models",return_value=[{"id":"qwen3.5:2b","size":1000000}]),patch.object(setup,"_open",side_effect=self.response):
