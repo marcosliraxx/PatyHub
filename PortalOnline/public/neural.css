@@ -48,9 +48,7 @@ body.client-neural{--neural-bg:#07131c;--neural-panel:#0a202b;--neural-line:#235
 .neural-message p:last-child{margin:0}
 .neural-message small,.neural-message .neural-muted{font-size:.73rem;color:#a7ccce}
 .neural-message .job-state{color:#8ae4d5;font-weight:650}
-.neural-return{margin-top:9px}.neural-return summary{color:#81e1d3;font-size:.77rem;cursor:pointer;font-weight:600}
-.neural-return-body{padding:7px 0 0;max-height:290px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;color:#d8eee9}
-.neural-cancel{display:block;margin:9px 0 0;padding:0}
+.task-receipt-actions{display:flex;gap:6px;align-items:flex-start;margin:7px 0 0;min-width:0}.task-receipt-actions .task-receipt-details{min-width:0;flex:0 0 auto}.task-receipt-actions .task-receipt-details[open]{flex:1 1 0}.task-receipt-actions .task-receipt-cancel{margin:0;padding:0;flex:none}.task-action-icon{display:grid;place-items:center;width:34px;height:34px;flex:none;border:1px solid #36717a;border-radius:7px;background:#0c2933;color:#acdedd;cursor:pointer;list-style:none;padding:0}.task-action-icon svg{width:18px;height:18px}.task-action-icon::-webkit-details-marker{display:none}.task-action-icon:hover,.task-action-icon:focus-visible{background:#16434a;color:#eafffa;border-color:#65b9ac}.task-cancel-icon{color:#ffb8b0;border-color:#80575a;background:#342a32}.task-receipt-body{margin-top:6px;max-height:290px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;padding:9px;background:#0c2530;color:#e0f4ed;border:1px solid #315b65;border-radius:7px}.task-receipt-body .task-receipt-error{color:#ffb5ad}
 .neural-small-button,.neural-secondary-link{display:inline-flex;align-items:center;justify-content:center;gap:6px;cursor:pointer;background:#0c2933;color:#acdedd;border:1px solid #36717a;border-radius:8px;padding:8px 10px;line-height:1.2;font:650 .75rem "Segoe UI",Arial,sans-serif;white-space:normal;text-align:center}
 .neural-small-button:hover,.neural-secondary-link:hover{background:#16434a;color:#eafffa;border-color:#65b9ac}
 .neural-secondary-link svg{width:17px;height:17px;flex:none}

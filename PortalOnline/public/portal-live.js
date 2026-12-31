@@ -26,8 +26,15 @@
     const scroll = timeline ? panel.scrollTop : 0;
     const nearEnd = timeline && panel.scrollHeight - panel.clientHeight - scroll < 48;
     const node = document.importNode(replacement, true);
+    const opened = timeline ? new Set([...panel.querySelectorAll("[data-job] .task-receipt-details[open]")].map(d=>d.closest("[data-job]").dataset.job)) : new Set();
+    const active = timeline && panel.contains(document.activeElement)?document.activeElement:null;
+    const activeId=active?.closest("[data-job]")?.dataset.job;
+    const focusSelector=active?.matches(".task-action-icon")?(active.matches("summary")?"summary.task-action-icon":"button.task-action-icon"):null;
+    for(const d of node.querySelectorAll("[data-job] .task-receipt-details"))if(opened.has(d.closest("[data-job]").dataset.job))d.open=true;
+    if(panel.outerHTML===node.outerHTML)return;
     panel.replaceWith(node);
     if (timeline) node.scrollTop = nearEnd ? node.scrollHeight : scroll;
+    if(activeId&&focusSelector){const row=[...node.querySelectorAll("[data-job]")].find(el=>el.dataset.job===activeId);row?.querySelector(focusSelector)?.focus({preventScroll:true});}
   }
   function nextPanel(next, name) { return next.querySelector('[data-live-panel="' + name + '"]'); }
   function currentPanel(name) { return document.querySelector('[data-live-panel="' + name + '"]'); }
@@ -97,6 +104,9 @@
           // target and receipt have not changed. Preserve focus/open menu.
           if(panel.dataset.livePanel==="update"&&oldUpdate&&newUpdate)continue;
         }
+        // Keep task receipt disclosure and focus, but never freeze its actual
+        // delivery status simply because the result is expanded.
+        if(panel.dataset.livePanel==="history"&&panel.querySelector(".task-receipt-actions")&&(!panel.contains(document.activeElement)||document.activeElement.matches(".task-action-icon"))){replacePanel(panel,replacement);continue;}
         if (panel.contains(document.activeElement) || panel.querySelector("details[open]") || panel.dataset.dirty === "1") {
           if (panel.dataset.livePanel === "composer") {
             const button = panel.querySelector('button[type="submit"]');

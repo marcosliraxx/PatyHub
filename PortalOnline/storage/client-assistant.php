@@ -89,9 +89,7 @@ $sidebarCatalog=$chatSearch!==''?conversation_search($u,$selectedDevice,$chatSea
     <div class="neural-message paty-message"><?php if(!empty($j['job_status'])):?><p class="job-state"><?=e($j['job_status'])?></p><?php endif?>
       <?php if(!empty($j['progress'])):?><p><?=e($j['progress'])?></p><?php endif?>
       <?php if(!empty($j['message'])):?><p><?=e($j['message'])?></p><?php endif?>
-      <?php if($j['kind']==='chat'&&!empty($j['result'])&&empty($j['error'])):?><p class="neural-chat-result"><?=e($j['result'])?></p><?php elseif(!empty($j['result'])||!empty($j['error'])):?><details class="neural-return"><summary><?=$j['error']?'Detalhes do erro':'Detalhes do resultado'?></summary><div class="neural-return-body"><?=e($j['error']?:$j['result'])?></div></details>
-      <?php elseif(empty($j['job_status'])&&empty($j['progress'])&&empty($j['message'])):?><p class="neural-muted">Nenhum retorno detalhado recebido.</p><?php endif?>
-      <?php if($delivery==='pending'):?><form method="post" class="neural-cancel"><?=csrf()?><input type="hidden" name="action" value="device_cancel"><input type="hidden" name="device" value="<?=e($j['device_id'])?>"><input type="hidden" name="job" value="<?=e($j['id'])?>"><button class="neural-small-button" type="submit">Cancelar envio</button></form><?php endif?>
+      <?php if($j['kind']==='chat'&&!empty($j['result'])&&empty($j['error'])):?><p class="neural-chat-result"><?=e($j['result'])?></p><?php $actionJob=$j;$actionJob['result']='';task_receipt_actions($actionJob,(int)$j['device_id']);elseif(!empty($j['result'])||!empty($j['error'])||$delivery==='pending'):task_receipt_actions($j,(int)$j['device_id']);elseif(empty($j['job_status'])&&empty($j['progress'])&&empty($j['message'])):?><p class="neural-muted">Nenhum retorno detalhado recebido.</p><?php endif?>
     </div>
   </article><?php endforeach;endif?>
 </section>

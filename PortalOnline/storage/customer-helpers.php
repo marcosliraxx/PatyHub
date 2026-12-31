@@ -43,3 +43,24 @@ function conversation_search(array $u,?array $device,string $term):array {
  if($term===''||!$device||($u['role']??'')!=='client'||!entitlement($u)||empty($device['allow_history']))return [];
  return q("SELECT c.chat_id,c.title,c.updated_at,c.status,c.total FROM ph_device_chats c JOIN ph_devices d ON d.id=c.device_id AND d.generation=c.generation WHERE d.user_id=? AND d.id=? AND d.revoked=0 AND d.allow_history=1 AND (LOCATE(?,c.title)>0 OR EXISTS (SELECT 1 FROM ph_device_chat_messages m WHERE m.device_id=c.device_id AND m.generation=c.generation AND m.chat_id=c.chat_id AND LOCATE(?,m.text)>0)) ORDER BY c.updated_at DESC,c.chat_id DESC LIMIT 100",[(int)$u['id'],(int)$device['id'],$term,$term])->fetchAll();
 }
+
+// Exact remote receipts only: no links to files or execution controls that
+// the portal cannot actually authorize. Pending delivery can be cancelled;
+// once accepted, execution belongs to the paired Central.
+function task_receipt_actions(array $job,int $deviceId,bool $mobile=false):void{
+ $result=(string)($job['result']??'');$error=(string)($job['error']??'');$pending=($job['delivery']??'')==='pending';
+ if($result===''&&$error===''&&!$pending)return;
+ $icon=static fn(string $name):string=>$mobile?mobile_icon($name):portal_icon($name);
+ echo '<div class="task-receipt-actions">';
+ if($result!==''||$error!==''){
+  $label=$error!==''?'Detalhes do erro':'Detalhes do resultado';
+  echo '<details class="task-receipt-details"><summary class="task-action-icon" title="'.e($label).'" aria-label="'.e($label).'">'.$icon('tasks').'</summary><div class="task-receipt-body">';
+  if($result!=='')echo '<p>'.e($result).'</p>';
+  if($error!=='')echo '<p class="task-receipt-error">'.e($error).'</p>';
+  echo '</div></details>';
+ }
+ if($pending){
+  echo '<form method="post" class="task-receipt-cancel">'.csrf().'<input type="hidden" name="action" value="device_cancel"><input type="hidden" name="device" value="'.e($deviceId).'"><input type="hidden" name="job" value="'.e($job['id']).'"><button type="submit" class="task-action-icon task-cancel-icon" title="Cancelar envio" aria-label="Cancelar envio">'.$icon('close').'</button></form>';
+ }
+ echo '</div>';
+}

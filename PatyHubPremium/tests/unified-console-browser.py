@@ -53,6 +53,7 @@ def route(req):
                 account_fixture.pop("avatar",None)
             value.update(mode="account",enabled=True,connected=True,licensed=True,account_verified=True,device_name="Computador QA",account=account_fixture,**portal_flags,portal_permissions={"confirmed":True,"chat":True,"history":True,"update":True,"settings":True},remote_update_supported=True,plan_details={"name":"Profissional","description":"Plano de teste","price_cents":10000,"active":True})
         elif path=="/api/missions/qa-task":value.update(mission_fixture)
+        elif path=="/api/mission/prepare":value.update(providers=[{"id":1,"name":"Ollama local","model":"llama3.2:1b","url":"http://localhost:11434/v1","adapter":"openai","connection_status":"tested","consent_token":"qa-token"}],standing_approval=False)
         elif path=="/api/autonomy":value.update(policy={"enabled":True},jobs=[],counts={},scheduled=0)
         elif path=="/api/autonomy/workflows":value.update(templates=[],runs=[])
         elif path=="/api/autonomy/configuration":value.update(policy={"enabled":True},providers=[],workstation={},computer={})
@@ -71,6 +72,7 @@ with sync_playwright() as pw:
     browser=pw.chromium.launch(**opts)
     for w,h in ((1440,900),(390,844)):
         account_fixture["name"]="Cliente QA";account_fixture.pop("avatar",None)
+        mission_fixture.update(status="rascunho",events=[],runs=[])
         portal_flags.update(sync_history=True,remote_update_saved=True,remote_settings_saved=True)
         page=browser.new_page(viewport={"width":w,"height":h})
         errors=[]
@@ -208,6 +210,46 @@ with sync_playwright() as pw:
         page.get_by_role("button",name="Abrir",exact=True).click()
         expect(page.locator("#missionTabMount")).to_be_visible()
         expect(page.locator(".page-tabs button .icon")).to_have_count(5)
+        toolbar=page.get_by_role("toolbar",name="Ações da tarefa")
+        def check_actions(labels):
+            expect(toolbar.locator("button")).to_have_count(len(labels))
+            boxes=[]
+            for label in labels:
+                b=toolbar.get_by_role("button",name=label,exact=True)
+                expect(b).to_have_attribute("title",label)
+                assert b.inner_text().strip()==""
+                boxes.append(b.bounding_box())
+            assert max(b["y"] for b in boxes)-min(b["y"] for b in boxes)<2
+            assert all(b["width"]<=42 and b["height"]<=42 for b in boxes)
+        check_actions(("Executar","Abrir pasta","Baixar evidências","Configurações"))
+        toolbar.get_by_role("button",name="Executar",exact=True).click()
+        modal=page.locator("#modal")
+        expect(modal).to_be_visible()
+        expect(modal).to_contain_text("Pronto para começar?")
+        for sel in (".quick-info",".notice.warn",".wizard-advanced","#closeModal","textarea"):
+            target=modal.locator(sel).first
+            expect(target).to_be_visible()
+            colors=target.evaluate("(e)=>{const c=getComputedStyle(e);return [c.backgroundColor,c.color]}")
+            assert colors[0] not in ("rgb(255, 255, 255)","rgb(244, 246, 248)","rgb(255, 242, 216)"),colors
+            assert colors[1] not in ("rgb(36, 61, 80)","rgb(21, 54, 79)","rgb(139, 85, 21)"),colors
+        expect(modal.get_by_role("button",name="Autorizar e iniciar")).to_be_visible()
+        if os.getenv("QA_SCREENSHOT_DIR"):page.screenshot(path=str(Path(os.environ["QA_SCREENSHOT_DIR"])/f"modal-tarefa-{w}.png"),animations="disabled")
+        modal.get_by_role("button",name="Fechar").click()
+        expect(modal).not_to_be_visible()
+        mission_fixture["status"]="executando"
+        page.evaluate("refresh(true)")
+        check_actions(("Abrir pasta","Baixar evidências","Pausar","Cancelar","Configurações"))
+        toolbar.get_by_role("button",name="Cancelar",exact=True).click()
+        expect(modal).to_contain_text("A execução será interrompida")
+        modal.get_by_role("button",name="Fechar").click()
+        mission_fixture["status"]="pausada";page.evaluate("refresh(true)")
+        check_actions(("Abrir pasta","Baixar evidências","Retomar","Cancelar","Configurações"))
+        mission_fixture.update(status="falhou",events=[{"kind":"error","text":"Provedor excedeu o tempo limite."}])
+        page.evaluate("refresh(true)")
+        expect(page.locator(".failure-summary")).to_contain_text("antes de iniciar a equipe")
+        expect(page.locator(".failure-summary")).to_contain_text("Provedor excedeu o tempo limite.")
+        check_actions(("Executar","Abrir pasta","Baixar evidências","Configurações"))
+        if os.getenv("QA_SCREENSHOT_DIR"):page.screenshot(path=str(Path(os.environ["QA_SCREENSHOT_DIR"])/f"tarefa-falha-{w}.png"),animations="disabled")
         page.get_by_role("tab",name="Contexto").click()
         expect(page.locator(".page-tabs [aria-selected=true]")).to_contain_text("Contexto")
         page.keyboard.press("Escape")

@@ -40,6 +40,7 @@ function q(string $sql,array $p=[]):object{
     if(!str_contains($sql,'WHERE d.user_id=? AND d.id=? AND d.revoked=0'))throw new RuntimeException('Histórico sem isolamento.');
     if(str_contains($sql,'COUNT(*)'))$rows=[['total'=>1,'waiting'=>1,'accepted'=>0]];
     else $rows=[['id'=>str_repeat('d',32),'kind'=>$case==='chat'?'chat':'mission','objective'=>'QA objetivo permitido','delivery'=>'pending','created'=>time(),'message'=>'','job_status'=>'','progress'=>'','result'=>$case==='chat'?'Resposta de teste':'','error'=>'','device_id'=>$p[1],'device'=>'PC próprio & A']];
+    if($case==='mission'&&!str_contains($sql,'COUNT(*)'))$rows[]=['id'=>str_repeat('e',32),'kind'=>'mission','objective'=>'Tarefa concluída QA','delivery'=>'accepted','created'=>time()-1,'message'=>'','job_status'=>'completed','progress'=>'','result'=>'Evidência <script>QA</script>','error'=>'','device_id'=>$p[1],'device'=>'PC próprio & A'];
   }else throw new RuntimeException('Consulta inesperada '.$sql);
   return new class($rows) {function __construct(private array $rows){}function fetch():mixed{return $this->rows[0]??false;}function fetchAll():array{return $this->rows;}function fetchColumn():mixed{return $this->rows[0][0]??false;}};
 }

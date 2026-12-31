@@ -195,6 +195,18 @@ with sync_playwright() as pw:
         if width<=820: page.locator("[data-sidebar-toggle]").click()
         page.locator(".neural-sidebar").get_by_role("link",name="Tarefas",exact=True).click()
         page.wait_for_url("**mode=mission")
+        pending=page.locator('[data-job="'+("d"*32)+'"]')
+        cancel=pending.get_by_role("button",name="Cancelar envio")
+        expect(cancel).to_be_visible();expect(cancel.locator("svg")).to_have_count(1);expect(cancel).to_have_text("")
+        completed=page.locator('[data-job="'+("e"*32)+'"]')
+        expect(completed.get_by_role("button",name="Cancelar envio")).to_have_count(0)
+        detail=completed.locator("summary.task-action-icon")
+        expect(detail).to_have_attribute("aria-label","Detalhes do resultado");expect(detail).to_have_text("")
+        detail.click();body=completed.locator(".task-receipt-body");expect(body).to_be_visible();expect(body).to_have_text("Evidência <script>QA</script>")
+        assert body.evaluate("(e)=>getComputedStyle(e).backgroundColor")=="rgb(12, 37, 48)"
+        assert body.evaluate("(e)=>getComputedStyle(e).color")=="rgb(224, 244, 237)"
+        detail.click()
+
         expect(page.locator('select[name="kind"] option[value="mission"]')).to_have_count(1)
         expect(page.locator('input[name="device"][value="101"]').first).to_have_count(1)
         page.locator("#neural-objective").fill("Rascunho não pode sumir")

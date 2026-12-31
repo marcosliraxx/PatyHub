@@ -167,7 +167,18 @@ def native_chat(model,messages,cancel,deadline,*,test=False,gate=lambda:None,voi
             parts.append("\n")
             if callable(on_partial):on_partial("\n")
 
-def _native_chat_segment(model, messages, cancel, deadline, *, test=False, gate=lambda:None, voice=False, on_partial=None):
+def mission_chat(model, messages, cancel, deadline, *, stage, gate=lambda:None):
+    """Mission turns use one bounded response, never concatenate partial JSON."""
+    from .providers import ProviderError
+    if stage not in {"plan","report","synthesis"}:
+        raise ProviderError("Etapa local inválida.",kind="configuration")
+    text,reason=_native_chat_segment(model,messages,cancel,deadline,gate=gate,mission_stage=stage)
+    if reason=="length":
+        raise ProviderError("A IA local não concluiu esta etapa dentro do limite. Divida o pedido em tarefas menores; nenhuma saída incompleta será executada.",kind="tokens")
+    return text.strip()
+
+
+def _native_chat_segment(model, messages, cancel, deadline, *, test=False, gate=lambda:None, voice=False, on_partial=None, mission_stage=None):
     """Bounded native Ollama conversation, only on the fixed IPv4 loopback.
     
     No compatibility proxy, token, external fallback, model pull, arbitrary
@@ -216,6 +227,12 @@ def _native_chat_segment(model, messages, cancel, deadline, *, test=False, gate=
     temperature=0.2 if test else 0.35 if technical or special else 0.63
     body={"model":model,"messages":messages,"stream":True,"keep_alive":LOCAL_KEEP_ALIVE,
           "options":{"num_ctx":ctx,"num_predict":tokens,"temperature":temperature,"top_p":0.9 if temperature>0.5 else 0.85,"repeat_penalty":1.08}}
+    if mission_stage:
+        # Conservative stage budgets keep small CPU models responsive. No
+        # continuation of a structured action list that may be incomplete.
+        body["options"]["num_predict"]={"plan":384,"report":900,"synthesis":2048}[mission_stage]
+        body["options"]["temperature"]=0.2
+        if mission_stage in {"plan","synthesis"}:body["format"]="json"
     if model in {PREFERRED_MODEL,QUALITY_MODEL}:
         # Only the exact known thinking-capable model receives this field.
         body["think"]=False

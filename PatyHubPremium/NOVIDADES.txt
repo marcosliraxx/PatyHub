@@ -1,3 +1,10 @@
+PATYHUB 4.0.28
+
+- Tarefas: ações por ícones compactos com rótulos acessíveis. Diálogo de início e estado de falha com contraste legível. Portal mostra recibos reais e cancelamento somente quando disponível.
+- Execução com Ollama usa a API local nativa, etapas com limites próprios e especialistas locais em sequência, evitando disputa de recursos. Sem troca automática para provedor externo.
+- A tarefa de criação exige evidência de arquivo real; respostas da IA não contam como execução. Ações de texto não criam falsos arquivos binários. Excel XLSM/VBA ainda não é suportado; o operador oferece planilha XLSX sem macros em pasta autorizada.
+- Testes e interfaces locais aprovados; performance e execução do modelo no Windows físico ainda precisam de validação.
+
 PATYHUB 4.0.27
 
 - Importação de fotos sem conflito com a política de segurança; conversão de imagens raster compatíveis para JPEG privado, mensagens em português e validação de tamanho.

@@ -32,7 +32,7 @@ const icons={
   sparkle:'<path d="m12 2 2.7 7.3L22 12l-7.3 2.7L12 22l-2.7-7.3L2 12l7.3-2.7L12 2Z"/>'
 };
 function ico(name){return '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">'+(icons[name]||icons.info)+'</svg>'}
-const VERSION = document.querySelector("meta[name=paty-version]")?.content||"4.0.27";
+const VERSION = document.querySelector("meta[name=paty-version]")?.content||"4.0.28";
 const TOKEN = $('meta[name="paty-token"]').content;
 let data={providers:[],catalogue:[],agents:[],missions:[],settings:{},platform:{},chats:[],assistant_profile:{}}, mission=null, page=window.PatyHubWorkspace.initial||"chat", missionId=null, missionTab="runs";
 const chatFollow=new Set(),deletedChats=new Set();
@@ -59,6 +59,7 @@ const titleOf = s => statusMap[s]?.[0] || String(s||"Desconhecido").replace(/_/g
 function badge(s){const p=statusMap[s]||[titleOf(s),""];return '<span class="badge '+p[1]+'">'+esc(p[0])+'</span>'}
 function button(label,icon,action,cl="secondary",extra="",disabled=false){return '<button type="button" class="'+cl+'" data-action="'+esc(action)+'" '+extra+(disabled?" disabled":"")+'>'+ico(icon)+esc(label)+'</button>'}
 function ib(label,icon,action,extra=""){return '<button type="button" class="iconbutton" title="'+esc(label)+'" aria-label="'+esc(label)+'" data-action="'+esc(action)+'" '+extra+'>'+ico(icon)+'</button>'}
+function missionIcon(label,icon,action,extra=""){return '<button type="button" class="iconbutton mission-action" title="'+esc(label)+'" aria-label="'+esc(label)+'" data-action="'+esc(action)+'" '+extra+'>'+ico(icon)+'</button>'}
 function idAttr(id){return 'data-id="'+esc(id)+'"'}
 function empty(icon,title,description,buttons=""){return '<div class="empty">'+ico(icon)+'<h3>'+esc(title)+'</h3><p>'+esc(description)+'</p>'+(buttons?'<div class="buttonset">'+buttons+'</div>':"")+'</div>'}
 function note(txt,warn=false){return '<div class="notice'+(warn?" warn":"")+'">'+ico(warn?"alert":"info")+'<span>'+esc(txt)+'</span></div>'}
@@ -253,7 +254,7 @@ function revokeModelFallback(id){
    modelFallbackConfig=await timedPost("/api/operator/model-fallback",{provider_id:p?.id??id,enabled:false},10000);toast("Alternativas revogadas.");
  },"Revogar");
 }
-const standingToggle=()=>toggle("Autorizar sempre estes provedores","standing_approval",false,"Dispensa novas confirmações para estas contas e modelos; você pode revogar em Provedores ou Permissões. Mudanças de destino, modelo ou credencial exigem nova autorização.");
+const standingToggle=()=>toggle("Autorizar sempre estes provedores","standing_approval",false,"Dispensa novas confirmações para estas contas e modelos; você pode revogar em Configurações > Permissões. Mudanças de destino, modelo ou credencial exigem nova autorização.");
 async function saveProviderGrants(providers,enabled){
  const routes=providers.map(p=>({...exactProviders([p])[0],...(enabled?{consent_token:p.consent_token}:{})}));
  if(enabled&&routes.some(r=>!r.consent_token))throw Error("A autorização da conta mudou. Atualize as informações e tente novamente.");
@@ -299,16 +300,16 @@ function detailPage(){
   if(!mission)return '<div class="loading"><span class="spinner"></span> Carregando tarefa...</div>';
   const m=mission, runs=safeData(m.runs), actions=safeData(m.actions), p=m.permissions||{};
   const controls=[];
-  if(["rascunho","falhou","concluida","cancelada","interrompida","aguardando_acoes"].includes(m.status))controls.push(button("Executar","play","mission-start","primary"));
-  controls.push(button("Abrir pasta","folder","mission-folder"),button("Baixar evidências","download","mission-evidence"));
-  if(["planejando","executando","sintetizando","aplicando"].includes(m.status))controls.push(button("Pausar","pause","mission-pause"));
-  if(["pausada"].includes(m.status))controls.push(button("Retomar","play","mission-resume","primary"));
-  if(activeStatuses.has(m.status)||["pausada","aguardando_acoes"].includes(m.status))controls.push(button("Cancelar","stop","mission-cancel","dangerbutton"));
-  controls.push(button("Configurações","settings","mission-settings"));
+  if(["rascunho","falhou","concluida","cancelada","interrompida","aguardando_acoes"].includes(m.status))controls.push(missionIcon("Executar","play","mission-start"));
+  controls.push(missionIcon("Abrir pasta","folder","mission-folder"),missionIcon("Baixar evidências","download","mission-evidence"));
+  if(["planejando","executando","sintetizando","aplicando"].includes(m.status))controls.push(missionIcon("Pausar","pause","mission-pause"));
+  if(["pausada"].includes(m.status))controls.push(missionIcon("Retomar","play","mission-resume"));
+  if(activeStatuses.has(m.status)||["pausada","aguardando_acoes"].includes(m.status))controls.push(missionIcon("Cancelar","stop","mission-cancel"));
+  controls.push(missionIcon("Configurações","settings","mission-settings"));
   const lastError=[...safeData(m.events)].reverse().find(e=>e.kind==="error");
-  const failed=m.status==="falhou"?'<section class="failure-summary" role="alert"><div class="avatar">'+ico("alert")+'</div><div><strong>A tarefa falhou'+(!runs.length?' antes de iniciar a equipe':'')+'.</strong><p>'+esc(lastError?.text||"Nenhum erro detalhado foi registrado. Consulte a atividade.")+'</p><small>Confira a conexão e o modelo do provedor ou tente executar novamente. Para ver cliques e digitação, escolha a operação visível.</small></div><div class="buttonset">'+button("Ver atividade","activity","tab","secondary compact",'data-tab="events"')+button("Tentar novamente","refresh","mission-start","secondary compact")+'</div></section>':"";
+  const failed=m.status==="falhou"?'<section class="failure-summary" role="alert"><div class="avatar">'+ico("alert")+'</div><div><strong>A tarefa falhou'+(!runs.length?' antes de iniciar a equipe':'')+'.</strong><p>'+esc(lastError?.text||"Nenhum erro detalhado foi registrado. Consulte a atividade.")+'</p><small>Confira a conexão e o modelo do provedor ou tente executar novamente. Para ver cliques e digitação, escolha a operação visível.</small></div></section>':"";
 
-  return tabs(m)+'<div id="missionTabMount"><div class="mission-header"><div class="mission-title"><span class="eyebrow">TAREFA · '+esc(fmt(m.created_at))+'</span><h1>'+esc(m.title)+'</h1><p class="subtitle muted">'+badge(m.status)+' &nbsp; '+esc(providerName(m.provider_id))+(safeData(m.fallback_provider_ids).length?' &nbsp; · &nbsp; <span class="badge good">'+safeData(m.fallback_provider_ids).length+' alternativa(s)</span>':"")+' &nbsp; · &nbsp; <span class="mono">'+esc(m.workspace||"Nenhuma pasta")+'</span></p></div><div class="mission-controls">'+controls.join("")+'</div></div>'+failed+note("Tarefas coordenam agentes e propostas de arquivos. Para operações visíveis, descreva o pedido diretamente em Conversar.")+'<div class="mission-overview">'+panel("Objetivo","Instrução que você definiu",m.objective?'<div class="mission-summary">'+esc(m.objective)+'</div>':'<p class="muted">Nenhum objetivo definido. Clique em Executar para iniciar a tarefa.</p>',ib("Editar dados da tarefa","edit","mission-settings"))+panel("Produção","Contagem real dos registros",'<div class="mini-grid"><div class="mini-stat"><strong>'+runs.filter(r=>r.status==="concluido").length+'/'+runs.length+'</strong><span>Agentes concluídos</span></div><div class="mini-stat"><strong>'+actions.filter(a=>a.status==="pendente").length+'</strong><span>Ações pendentes</span></div><div class="mini-stat"><strong>'+safeData(m.changed).length+'</strong><span>Arquivos alterados</span></div><div class="mini-stat"><strong>'+[p.auto_read,p.auto_create].filter(Boolean).length+'/2</strong><span>Permissões ativas</span></div></div>')+'</div>'+missionTabBody(m)+'</div>';
+  return tabs(m)+'<div id="missionTabMount"><div class="mission-header"><div class="mission-title"><span class="eyebrow">TAREFA · '+esc(fmt(m.created_at))+'</span><h1>'+esc(m.title)+'</h1><p class="subtitle muted">'+badge(m.status)+' &nbsp; '+esc(providerName(m.provider_id))+(safeData(m.fallback_provider_ids).length?' &nbsp; · &nbsp; <span class="badge good">'+safeData(m.fallback_provider_ids).length+' alternativa(s)</span>':"")+' &nbsp; · &nbsp; <span class="mono">'+esc(m.workspace||"Nenhuma pasta")+'</span></p></div><div class="mission-controls" role="toolbar" aria-label="Ações da tarefa">'+controls.join("")+'</div></div>'+failed+note("Tarefas coordenam agentes e propostas de arquivos. Para operações visíveis, descreva o pedido diretamente em Conversar.")+'<div class="mission-overview">'+panel("Objetivo","Instrução que você definiu",m.objective?'<div class="mission-summary">'+esc(m.objective)+'</div>':'<p class="muted">Nenhum objetivo definido. Clique em Executar para iniciar a tarefa.</p>',ib("Editar dados da tarefa","edit","mission-settings"))+panel("Produção","Contagem real dos registros",'<div class="mini-grid"><div class="mini-stat"><strong>'+runs.filter(r=>r.status==="concluido").length+'/'+runs.length+'</strong><span>Agentes concluídos</span></div><div class="mini-stat"><strong>'+actions.filter(a=>a.status==="pendente").length+'</strong><span>Ações pendentes</span></div><div class="mini-stat"><strong>'+safeData(m.changed).length+'</strong><span>Arquivos alterados</span></div><div class="mini-stat"><strong>'+[p.auto_read,p.auto_create].filter(Boolean).length+'/2</strong><span>Permissões ativas</span></div></div>')+'</div>'+missionTabBody(m)+'</div>';
 }
 function runBody(m){
  const runs=safeData(m.runs);
