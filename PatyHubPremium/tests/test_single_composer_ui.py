@@ -57,13 +57,13 @@ let p={brainMode:'local',window:{PatyResources:{status:async id=>{assert.equal(i
 vm.createContext(p);vm.runInContext(route,p);
 (async()=>{
  await p.submitChat();
- assert.deepEqual(calls,['/api/command/check',['Abra a calculadora',false,true]]);
+ assert.deepEqual(calls,['/api/command/check',['Abra a calculadora',false,true,false]]);
  calls=[];decision={route:'chat',local:true};draft='Como abrir a calculadora?';
  await p.submitChat();
  assert.deepEqual(calls,['/api/command/check','resource status','chat path']);
  calls=[];p.pilotMode=true;decision={route:'chat'};draft='Abra meu editor';
  await p.submitChat();
- assert.deepEqual(calls,['/api/command/check',['Abra meu editor',false,true]]);
+ assert.deepEqual(calls,['/api/command/check','resource status','chat path']);
  calls=[];decision={route:'chat',conversation_only:true};draft='Como abrir o editor?';
  await p.submitChat();
  assert.deepEqual(calls,['/api/command/check','resource status','chat path']);

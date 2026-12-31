@@ -82,6 +82,18 @@ function settings_cache_meta(array $u,array $d):?array{
  if(!entitlement($u)||empty($d['allow_settings'])||!empty($d['revoked']))return null;
  $r=q('SELECT s.revision,s.updated,s.instruction_revision,s.instruction_total,s.instruction_received FROM ph_device_settings s JOIN ph_devices d ON d.id=s.device_id AND d.generation=s.generation WHERE d.user_id=? AND d.id=? AND d.revoked=0 AND d.allow_settings=1',[(int)$u['id'],(int)$d['id']])->fetch();return $r?:null;
 }
+// A single scoped read path serves the dedicated settings API/page and
+// central console. State polling never loads complete instruction text.
+function settings_page_url(int $id):string{return '/device-settings.php?device='.$id;}
+function settings_page_read(array $u,array $d,bool $stateOnly=false):array{
+ if(!entitlement($u)||!empty($d['revoked']))throw new DomainException('Computador indisponível.');
+ $cache=$stateOnly?settings_cache_meta($u,$d):settings_cache($u,$d);
+ $values=!$stateOnly&&$cache?json_decode($cache['values_json'],true,32,JSON_THROW_ON_ERROR):[];
+ $full=settings_meta_full($cache)&&($stateOnly||hash_equals($cache['instruction_revision'],hash('sha256',(string)$cache['instruction_text'])));
+ $job=q("SELECT j.id,j.delivery,j.job_status,j.progress,j.result,j.error,j.message,p.section FROM ph_device_jobs j JOIN ph_devices d ON d.id=j.device_id AND d.generation=j.generation LEFT JOIN ph_device_settings_payloads p ON p.job_id=j.id WHERE d.user_id=? AND d.id=? AND d.revoked=0 AND d.allow_settings=1 AND j.kind='settings' ORDER BY (j.delivery IN ('pending','sent','accepted') AND (j.delivery<>'accepted' OR j.job_status NOT IN ('completed','success','up_to_date','failed','error','cancelled','interrupted','interrompida','rejected','applied','conflict','timeout','partial'))) DESC,j.created DESC,j.id DESC LIMIT 1",[(int)$u['id'],(int)$d['id']])->fetch();
+ $busy=$job&&!settings_terminal($job);$ready=$cache&&acc_online($d)&&empty($d['paused'])&&!$busy;
+ return ['cache'=>$cache,'values'=>$values,'full'=>(bool)$full,'job'=>$job,'busy'=>(bool)$busy,'ready'=>(bool)$ready];
+}
 function settings_meta_full(?array $cache):bool{
  return $cache&&settings_hash($cache['instruction_revision']??null)&&(int)$cache['instruction_received']===(int)$cache['instruction_total']&&((int)$cache['instruction_total']!==0||hash_equals($cache['instruction_revision'],hash('sha256','')));
 }

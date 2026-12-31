@@ -28,12 +28,21 @@ class ComputerConsent:
             except OperatorError:continue
             if p not in roots:roots.append(p)
         return roots
+    def basic_enabled(self):
+        r=self.record()
+        return bool(r.get("basic_enabled",not r.get("revision") or r.get("enabled")) and not self.rules()["block_apps"])
+    def basic_scope(self):
+        return {"mode":"computer","roots":[],"allow_apps":True,"allow_browser":False}
+    def basic_revision(self):
+        return (self.record().get("revision",""), self.rules()["revision"])
+    def allowed_basic(self,scope):
+        return self.basic_enabled() and scope==self.basic_scope()
     def current(self):
         with self.engine.lock:
             r=self.record();ready=self.engine.consent.decorate(self.engine._ready_auto_providers())
             return {"enabled":r["enabled"],"scope":r.get("scope"),"base_scope":r.get("base_scope",r.get("scope")),
                     "rules":self.rules(),"providers":ready,"default_roots":self.defaults(),
-                    "local_approval":self.allowed_local(r.get("scope")),
+                    "local_approval":self.allowed_local(r.get("scope")),"basic_enabled":self.basic_enabled(),
                     "standing_approval":self.allowed(r.get("scope"),ready)}
     def allowed_local(self,scope):
         r=self.record()
@@ -81,6 +90,11 @@ class ComputerConsent:
         with self.engine.lock:
             r=self.record()
             enabled=data.get("enabled")
+            if set(data)=={"basic_enabled"}:
+                if type(data["basic_enabled"]) is not bool:raise ChatError("Informe se deseja liberar comandos básicos.")
+                self._save_record({**r,"basic_enabled":data["basic_enabled"],"revision":uid()})
+                self._cancel()
+                return self.current()
             if not isinstance(enabled,bool):raise ChatError("Informe se deseja ativar o Modo Piloto.")
             rules=self.rules()
             if enabled:
@@ -106,7 +120,7 @@ class ComputerConsent:
                 result={"enabled":True,"base_scope":base,"scope":scope,"routes":{p["id"]:p["consent_token"] for p in ready},
                         "revision":uid(),"rules_revision":rules["revision"],"approved_at":now()}
             else:
-                result={"enabled":False,"scope":r.get("scope"),"base_scope":r.get("base_scope",r.get("scope")),"routes":{},
+                result={"enabled":False,"basic_enabled":False,"scope":r.get("scope"),"base_scope":r.get("base_scope",r.get("scope")),"routes":{},
                         "revision":uid(),"rules_revision":rules["revision"],"approved_at":now()}
             self._save_record(result);self._cancel()
             return self.current()

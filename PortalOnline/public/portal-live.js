@@ -1,7 +1,10 @@
 "use strict";
 (() => {
   const shell = document.querySelector(".client-shell");
-  if (!shell || !document.querySelector("[data-live-panel]")) return;
+  // The settings script itself polls metadata and revocation. Fetching the
+  // full settings page periodically would transfer the private instructions
+  // repeatedly and could overwrite an unsaved draft.
+  if (!shell || shell.dataset.liveSettings==="1" || !document.querySelector("[data-live-panel]")) return;
   let busy = false, stale = false, lastRefresh = 0;
   const label = document.querySelector("[data-live-status]");
   // Keep text and mode choices while polling. A refreshed permission state can
@@ -106,6 +109,13 @@
               !!nextKind && (nextKind.tagName === "SELECT" ?
                 [...nextKind.options].some(option => option.value === mode) : nextKind.value === mode);
             if (button) { button.disabled = !stillAllowed; unavailableDraft = !stillAllowed; }
+            // Controls are authorization-sensitive even while typing. Never
+            // leave a pilot or mic active after a fresh permission revocation.
+            for(const control of panel.querySelectorAll('[data-remote-kind],[data-portal-voice]')){
+              const selector=control.matches('[data-portal-voice]')?'[data-portal-voice]':'[data-remote-kind="'+control.dataset.remoteKind+'"]';
+              const nextControl=replacement.querySelector(selector);
+              control.disabled=!nextControl||nextControl.disabled;
+            }
           }
           continue;
         }

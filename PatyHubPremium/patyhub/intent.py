@@ -34,7 +34,9 @@ def command_route(text):
     if re.match(r"^(?:como|por que|porque|o que|qual|quais|devo|e se|me explique|explique|me ensine|ensine|sugira|planeje|me diga)\b",plain):
         return {"local":False,"route":"chat","conversation_only":True}
     known=any(f(normalized) is not None for f in (parse_command,parse_calculator_task,parse_search_task,parse_document,parse_spreadsheet))
-    if known:return {"local":True,"route":"computer","objective":normalized}
+    if known:
+        from .operator_run import basic_local_task
+        return {"local":True,"route":"computer","objective":normalized,"basic":basic_local_task(normalized)}
     action=re.match(r"^(?:abra|abre|abrir|acesse|acessa|entre|clique|digite|pesquise|pesquisa|pesquisar|busque|busca|procure|encontre|encontra|encontrar|ache|acha|achar|localize|localiza|localizar|organize|crie|cria|criar|gere|gerar|salve|salva|salvar|escreva|edite|altere|mova|copie|execute|executa|use|utilize|calcule|instale|desinstale|rode|faça|faca)\b",plain)
     concrete=re.search(r"\b(?:computador|windows|navegador|calculadora|bloco de notas|paint|pasta|pastas|arquivo|arquivos|documento word|docx|planilha|excel|pdf|pptx|powerpoint|desktop|area de trabalho|site|programa|aplicativo|google|youtube|internet|web|olx|mercado livre)\b",plain)
     if action and concrete:return {"local":False,"route":"computer","objective":normalized}

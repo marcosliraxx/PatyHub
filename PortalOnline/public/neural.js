@@ -34,7 +34,11 @@
   }
   shell.addEventListener("click",event=>{
     const control=event.target.closest?.("[data-remote-kind]");
-    if(control&&!control.disabled)chooseKind(control.dataset.remoteKind);
+    if(control&&!control.disabled){
+      const kind=shell.querySelector("#neural-kind"),fallback=control.dataset.defaultKind;
+      const next=control.hasAttribute("data-toggle-pilot")&&kind?.value===control.dataset.remoteKind?fallback:control.dataset.remoteKind;
+      chooseKind(next);
+    }
     const toggle=event.target.closest?.("[data-sidebar-toggle]");
     if(toggle){const open=shell.classList.toggle("sidebar-visible");toggle.setAttribute("aria-expanded",String(open))}
     const menu=event.target.closest?.(".neural-picker,.neural-profile");
@@ -110,7 +114,7 @@
   }
   function beginDictation(){
     const input=shell.querySelector("#neural-objective");
-    if(!Speech||!input||shell.querySelector(".neural-activity [data-portal-voice]")?.disabled||input.form?.querySelector('button[type="submit"]')?.disabled||!chooseKind("chat",false))return;
+    if(!Speech||!input||shell.querySelector(".neural-composer [data-portal-voice]")?.disabled||input.form?.querySelector('button[type="submit"]')?.disabled||!chooseKind("chat",false))return;
     stopRecognition();
     if(talk?.checked&&synth&&voices?.value){
       speechVoice=synth.getVoices().find(v=>v.localService&&v.voiceURI===voices.value)||null;
@@ -119,16 +123,19 @@
     }else stopSpeech();
     dialog?.close();
     const r=new Speech();recognition=r;recognitionInput=input;r.lang="pt-BR";r.continuous=false;r.interimResults=true;
-    const base=input.value,separator=base&&!/\s$/.test(base)?" ":"";
+    let base=input.value,typing=false;
+    const onTyping=()=>{if(!typing&&recognition===r)base=input.value};
+    input.addEventListener("input",onTyping);
     r.onstart=()=>{voiceButtons(true);notice("Ouvindo neste aparelho…")};
     r.onresult=e=>{
       if(recognition!==r||!recognitionInput?.isConnected)return;
       const transcript=Array.from(e.results).map(x=>x[0]?.transcript||"").join(" ");
-      input.value=(base+separator+transcript).slice(0,input.maxLength>0?input.maxLength:24000);
-      input.dispatchEvent(new Event("input",{bubbles:true}));
+      const separator=base&&!/\s$/.test(base)?" ":"";
+      typing=true;input.value=(base+separator+transcript).slice(0,input.maxLength>0?input.maxLength:24000);
+      input.dispatchEvent(new Event("input",{bubbles:true}));typing=false;
     };
     r.onerror=e=>notice(e.error==="not-allowed"?"Acesso ao microfone negado.":"Não foi possível reconhecer a fala.");
-    r.onend=()=>{if(recognition===r){recognition=null;recognitionInput=null;voiceButtons(false);input.focus();notice("Ditado encerrado. Revise a mensagem antes de enviar.")}};
+    r.onend=()=>{input.removeEventListener("input",onTyping);if(recognition===r){recognition=null;recognitionInput=null;voiceButtons(false);input.focus();notice("Ditado encerrado. Revise a mensagem antes de enviar.")}};
     try{r.start()}catch{stopRecognition();notice("Microfone indisponível.")}
   }
   shell.addEventListener("click",event=>{
@@ -174,27 +181,8 @@
   document.addEventListener("visibilitychange",()=>{if(document.hidden){stopRecognition();stopSpeech()}});
   window.addEventListener("pagehide",()=>{stopRecognition();stopSpeech();if(!submittingChat)try{sessionStorage.removeItem(voiceKey)}catch{}});
   document.addEventListener("portal:live-updated",()=>{
-    refreshControls();if(recognition&&!recognitionInput?.isConnected)stopRecognition();
+    refreshControls();if(recognition&&(!recognitionInput?.isConnected||shell.querySelector(".neural-composer [data-portal-voice]")?.disabled))stopRecognition();
     if(readAloud)speakLatest(true);
   });
   refreshControls();
-  const drawer = shell.querySelector(".neural-drawer");
-  if (drawer) {
-    const close = drawer.querySelector("[data-drawer-close]");
-    close?.focus({preventScroll:true});
-    document.addEventListener("keydown", event => {
-      if (event.key === "Escape" && close) {
-        event.preventDefault();
-        window.location.assign(close.href);
-        return;
-      }
-      if (event.key !== "Tab") return;
-      const focusable = [...drawer.querySelectorAll('a[href],button:not([disabled]),input:not([disabled]):not([type="hidden"]),textarea:not([disabled]),select:not([disabled]),summary')]
-        .filter(el => el.tabIndex >= 0 && el.getClientRects().length > 0);
-      if (!focusable.length) { event.preventDefault(); drawer.focus(); return; }
-      const first = focusable[0], last = focusable[focusable.length-1];
-      if (event.shiftKey && (document.activeElement === first || !drawer.contains(document.activeElement))) { event.preventDefault(); last.focus(); }
-      else if (!event.shiftKey && (document.activeElement === last || !drawer.contains(document.activeElement))) { event.preventDefault(); first.focus(); }
-    });
-  }
 })();

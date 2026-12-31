@@ -104,11 +104,15 @@ $deviceContext=['devices'=>[],'selected'=>null,'id'=>0];
 if($clientShell)try{$deviceContext=portal_devices_context($u,$_GET['device']??null);}catch(Throwable){$error='Não foi possível consultar os computadores agora.';}
 $selectedDevice=$deviceContext['selected'];$selectedDeviceId=$deviceContext['id'];
 $mode=$view==='operation'&&($_GET['mode']??null)==='mission'?'mission':'';
+// Browser-origin microphone only, scoped to the authenticated chat page and
+// explicit local remote-conversation grant. It never opens the Windows mic.
+if($clientShell&&$view==='operation'&&$mode===''&&($selectedDevice['allow_chat']??false)&&acc_online($selectedDevice)&&empty($selectedDevice['paused']))header('Permissions-Policy: camera=(), microphone=(self), geolocation=()');
 ?><!doctype html>
-<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title><?=e(brand_name())?> | Gestão e automação inteligente</title><meta name="description" content="<?=e(brand_name())?>: gestão de tarefas, automação do computador e trabalho inteligente em um só lugar."><link rel="stylesheet" href="/portal.css?v=4"><link rel="stylesheet" href="/admin-layout.css?v=4"><link rel="stylesheet" href="/customer-layout.css?v=6"><link rel="stylesheet" href="/sidebar.css?v=3"><link rel="icon" href="/?brand=ico&v=<?=e(brand_config()['version'])?>" type="image/x-icon"><link rel="apple-touch-icon" href="<?=e(brand_logo_url())?>"><link rel="manifest" href="/?manifest=1"><meta name="theme-color" content="<?=$clientShell?'#07131c':'#15364f'?>"><script src="/pwa.js?v=1" defer></script><?php if($clientShell):?><link rel="stylesheet" href="/neural.css?v=424"><?php endif?></head>
+<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title><?=e(brand_name())?> | Gestão e automação inteligente</title><meta name="description" content="<?=e(brand_name())?>: gestão de tarefas, automação do computador e trabalho inteligente em um só lugar."><link rel="stylesheet" href="/portal.css?v=4"><link rel="stylesheet" href="/admin-layout.css?v=4"><link rel="stylesheet" href="/customer-layout.css?v=6"><link rel="stylesheet" href="/sidebar.css?v=3"><link rel="icon" href="/?brand=ico&v=<?=e(brand_config()['version'])?>" type="image/x-icon"><link rel="apple-touch-icon" href="<?=e(brand_logo_url())?>"><link rel="manifest" href="/?manifest=1"><meta name="theme-color" content="<?=$clientShell?'#07131c':'#15364f'?>"><script src="/pwa.js?v=1" defer></script><?php if($clientShell):?><link rel="stylesheet" href="/neural.css?v=425"><?php endif?></head>
 <body class="<?=$clientShell?'internal client-app client-neural':($internal?'internal':'public-site')?>">
 <?php if($clientShell):?>
-<script src="/sidebar.js?v=4" defer></script><script src="/neural-orb.js?v=412" defer></script><script src="/neural-render.js?v=412" defer></script><script src="/neural.js?v=424" defer></script><script src="/portal-live.js?v=424" defer></script>
+<?php if(($_GET['panel']??null)==='settings'):?><script src="/device-settings.js?v=425" defer></script><?php endif?>
+<script src="/sidebar.js?v=4" defer></script><script src="/neural-orb.js?v=412" defer></script><script src="/neural-render.js?v=412" defer></script><script src="/neural.js?v=425" defer></script><script src="/portal-live.js?v=425" defer></script>
 <?php require dirname(__DIR__).'/storage/client-neural.php';?>
 </body></html><?php exit;endif?>
 <?php if($internal):?><script src="/sidebar.js?v=4" defer></script><?php endif?>

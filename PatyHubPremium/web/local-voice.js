@@ -65,8 +65,7 @@
       label(status,notice);status.hidden=!notice;
     }
     if(typeof syncLocalVoiceControl==="function")syncLocalVoiceControl();
-    const send=el("chatSend");if(send&&(startRequest||op||conversation))send.disabled=true;
-    const input=el("chatInput");if(input&&conversation)input.readOnly=true;
+    const send=el("chatSend");if(send&&(startRequest||op||conversation))send.disabled=!canSendTyped()||!chatDraft().trim();
   }
   function alive(session){
     return conversation===session&&!document.hidden&&!el("shell")?.hidden&&selected()===session.key&&(Date.now()<session.deadline||Boolean(op?.session===session&&["processing","synthesizing","speaking"].includes(op.state)));
@@ -343,19 +342,29 @@
       v.timer=setTimeout(()=>{if(op===v&&v.state==="recording"){if(session&&v.voiceMs<120)stopConversation("Nenhuma fala detectada.");else transcribe(v)}},MAX_SECONDS*1000);
     }catch(error){if(op===v){cleanup(v);finishOp(v,error.name==="NotAllowedError"?"O sistema não autorizou o microfone.":"Não foi possível abrir o microfone local.")}}
   }
-  async function sendTurn(v,text){
+  function canSendTyped(){return Boolean(conversation&&alive(conversation)&&!conversation.finishing&&!conversation.pendingText&&conversation.turns<MAX_TURNS)}
+  function nextTurn(s){if(!alive(s)||op)return;if(!s.pendingText){void beginRecord(s);return;}const text=s.pendingText;s.pendingText=null;const v={id:newId(),key:selected(),session:s,state:"processing",samples:[],total:0};op=v;void sendTurn(v,text,true);}
+  function sendTyped(value){
+    const s=conversation,text=String(value||"").trim();if(!canSendTyped()||!text)return false;
+    s.pendingText=text;
+    if(!op||["checking","recording"].includes(op.state)){
+      clearTimeout(s.nextTimer);if(op)cancelTurn(true);if(alive(s))nextTurn(s);
+    }else{setStatus("Mensagem digitada na fila. A Paty termina a resposta atual e continua por voz.");}
+    return true;
+  }
+  async function sendTurn(v,text,typed=false){
     const s=v.session;
     if(!alive(s)||op!==v){if(conversation===s)stopConversation();return}
     v.state="processing";s.state="processing";s.turns++;
     // Only the exact recognized text is passed to the text-only transport.
     // No command router, computer actions or audio leave the local service.
-    setChatDraft(text,false);setStatus("Microfone desligado. Preparando a resposta…");
+    setStatus("Microfone desligado. Preparando a resposta…");
     const queue=speechQueue(v);
     v.timer=setTimeout(()=>{if(conversation===s&&op===v)stopConversation("A conversa excedeu o tempo de espera. O texto recebido foi preservado.")},330000);
     try{
       const response=await window.PatyLocalVoiceTransport.send(text,{
         active:()=>alive(s)&&op===v,
-        signal:s.abort.signal,
+        signal:s.abort.signal,clearDraft:typed,
         onPartial:partial=>queue.push(partial),
         onChat:key=>{if(conversation===s){s.key=key;v.key=key}},
         onJob:(id,job_id)=>{
@@ -367,8 +376,8 @@
       s.job=null;clearTimeout(v.timer);await queue.finish(response);
       if(!alive(s)||op!==v)return;
       clearTimeout(v.timer);op=null;if(s.finishing||Date.now()>=s.deadline){stopConversation("Conversa concluída. Inicie outra quando quiser.");return;}s.state="checking";setStatus("Preparando o próximo turno de voz…");
-      s.nextTimer=setTimeout(()=>{if(alive(s))beginRecord(s)},300);
-    }catch(error){if(conversation===s){stopConversation(error.message||"Não foi possível concluir a conversa.");}}
+      s.nextTimer=setTimeout(()=>{if(alive(s))nextTurn(s)},300);
+    }catch(error){if(conversation===s){if(!typed&&!chatDraft().trim())setChatDraft(text,false);stopConversation(error.message||"Não foi possível concluir a conversa.");}}
   }
   function speechChunks(text,allowEmpty=false){
     text=chatNaturalText(String(text||" ")).replace(/!\[([^\]]*)\]\([^)]*\)/g,"$1").replace(/\[([^\]]+)\]\([^)]*\)/g,"$1").replace(/https?:\/\/[^\s)]+/gi,"").replace(/[\p{Extended_Pictographic}\uFE0F\u200D]/gu,"").replace(/^\s*[-#*>]+\s*/gm,"").replace(/[`*_#]/g,"").replace(/\s+/g," ").trim();
@@ -539,16 +548,16 @@
       else if(b.dataset.localVoice==="resource"){cancel(true);prepResources()}
       return;
     }
-    if((op||conversation)&&["chat-send","chat-dictate","chat-voice","realtime-toggle","chat-speak"].includes(b.dataset.action)){
+    if((op||conversation)&&["chat-dictate","chat-voice","realtime-toggle","chat-speak"].includes(b.dataset.action)){
       event.preventDefault();event.stopImmediatePropagation();setStatus("Encerre o turno local antes de usar outra ação de voz ou enviar.");
     }
   },true);
   document.addEventListener("keydown",event=>{
-    if((op||conversation)&&event.target.id==="chatInput"&&event.key==="Enter"&&!event.shiftKey){event.preventDefault();event.stopImmediatePropagation()}
+    if((op||conversation)&&!canSendTyped()&&event.target.id==="chatInput"&&event.key==="Enter"&&!event.shiftKey){event.preventDefault();event.stopImmediatePropagation()}
   },true);
   document.addEventListener("visibilitychange",()=>{if(document.hidden)cancel(true);else mount()});
   window.addEventListener("pagehide",()=>cancel(true));
-  window.PatyLocalVoice={mount,sync,record,cancel,prepareLocalAI:()=>voicePreflight("text"),speakLast,speakText,preview,startConversation,open:()=>{if(page!=="chat")navigate("chat");mount();return record()},stop:()=>cancel(true),busy:()=>Boolean(startRequest||op||conversation),state:()=>op?.state==="synthesizing"?"processing":op?.state||conversation?.state||(startRequest?"checking":null),makeWav};
+  window.PatyLocalVoice={mount,sync,record,cancel,canSendTyped,sendTyped,prepareLocalAI:()=>voicePreflight("text"),speakLast,speakText,preview,startConversation,open:()=>{if(page!=="chat")navigate("chat");mount();return record()},stop:()=>cancel(true),busy:()=>Boolean(startRequest||op||conversation),state:()=>op?.state==="synthesizing"?"processing":op?.state||conversation?.state||(startRequest?"checking":null),makeWav};
   const host=el("content");
   if(host&&window.MutationObserver){
     observer=new window.MutationObserver(()=>{

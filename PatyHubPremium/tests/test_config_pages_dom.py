@@ -54,10 +54,10 @@ const select=s=>document.querySelector(s);
  await delay();await delay();
  const groups=()=>[...document.querySelectorAll('.nav-section-toggle[aria-expanded="true"]')].map(el=>el.dataset.id);
  assert.deepEqual(groups(),["central"]);
- const quick=select("#quickMission");
- assert.equal(quick.textContent,"");assert.equal(quick.getAttribute("aria-label"),"Nova tarefa");assert.equal(quick.dataset.action,"mission-new");
+ const quick=select("#assistantSettings");
+ assert.equal(quick.textContent,"");assert.equal(quick.getAttribute("aria-label"),"Configurações");assert.equal(quick.dataset.page,"control");
  vm.runInContext('page="chat";renderNav()',context);
- assert.equal(quick.textContent,"");assert.equal(quick.getAttribute("aria-label"),"Nova conversa");assert.equal(quick.dataset.action,"chat-new");
+ assert.equal(quick.dataset.page,"control");
  vm.runInContext('page="overview";renderNav()',context);
  assert(!select(".topbar #health"));assert(select("footer #health"));assert.equal(select("#connection").textContent,"Central local conectada");
  vm.runInContext("setOnline(false)",context);assert(select("#health").classList.contains("offline"));assert.equal(select("#connection").textContent,"Central local sem conexão");
@@ -70,11 +70,10 @@ const select=s=>document.querySelector(s);
  assert(!select("#navigation").textContent.includes("Conta PatyHub"));
  assert(select("#accountMenu").hidden);
  await click(select("#accountChip"));assert(!select("#accountMenu").hidden);assert.equal(select("#accountChip").getAttribute("aria-expanded"),"true");
- assert.equal(select("#accountMenu").querySelectorAll("a").length,0);assert.equal(select("#accountMenu").querySelectorAll("#assistantSettings").length,1);assert(select("#nativeWindowMenu").hidden);assert(select("#assistantSettings"));
+ assert.equal(select("#accountMenu").querySelectorAll("a").length,2);assert.equal(select("#accountMenu").querySelectorAll("#assistantSettings").length,0);assert(select("#nativeWindowMenu").hidden);assert(select("#assistantSettings"));
  await click(select("#breadcrumb"));assert(select("#accountMenu").hidden);
- await click(select("#accountChip"));await click(select('#accountMenu [data-page="control"]'));
- assert(select("#accountMenu").hidden);assert.equal(select("#drawerTitle").textContent,"Configurações");assert(!select("#drawerBackdrop").hidden);
- await click(select("#drawerBackdrop"));assert(select("#assistantDrawer").hidden);
+ await click(select("#assistantSettings"));
+ assert(select("#accountMenu").hidden);assert(select("#content .settings-tabs"));assert(select("#drawerBackdrop").hidden);assert(select("#assistantDrawer").hidden);
  vm.runInContext('navigate("remote-open")',context);await delay();await delay();
  assert.equal(select("#patyConfigPage h1").textContent,"Celular e computadores");
  assert(!select("#patyHostedCode"));assert(!select("#patyHostedSetup"));assert(!select("#modal").hasAttribute("open"));
@@ -142,7 +141,7 @@ class ConfigPageDOMTests(unittest.TestCase):
         app=(ROOT/"web/app.js").read_text()
         config=(ROOT/"web/remote-settings.js").read_text()
         css=(ROOT/"web/style.css").read_text()
-        self.assertIn('config.mount(drawerTarget(),page)',app)
+        self.assertIn('config.mount(host.querySelector("#centralConfigMount"),page)',app)
         self.assertIn('data-action="security-open"',config)
         self.assertIn('const configPages=new Set(["remote-open","security-open","uninstall-open"])',config)
         self.assertNotIn("modalOpen(",config)

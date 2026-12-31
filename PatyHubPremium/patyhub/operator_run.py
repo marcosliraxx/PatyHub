@@ -28,6 +28,13 @@ def local_computer_task(objective):
     return any(f(objective) is not None for f in (parse_search_task,parse_calculator_task,parse_command))
 
 
+def basic_local_task(objective):
+    """No model, filesystem, browser, shell, or generic desktop operation."""
+    from .local_commands import parse_command
+    from .local_calculator import parse_calculator_task
+    parsed=parse_command(objective)
+    return bool(parse_calculator_task(objective) or (parsed and parsed.get("kind")=="app" and parsed.get("value") in {"calculadora","bloco de notas","paint"}))
+
 class OperatorService:
     def __init__(self,engine,session_factory=None):
         self.engine=engine;self.store=engine.store
@@ -59,7 +66,11 @@ class OperatorService:
         objective=_text(data.get("objective"),12000)
         if not objective:raise ChatError("Informe o objetivo do operador.")
         with self.engine.lock,self.lock:
-            scope=self._scope(data.get("scope"))
+            basic=isinstance(data.get("scope"),dict) and data["scope"].get("kind")=="basic"
+            if basic:
+                if not basic_local_task(objective) or not self.engine.computer_consent.basic_enabled():raise ChatError("Comando básico não autorizado.")
+                scope=self.engine.computer_consent.basic_scope()
+            else:scope=self._scope(data.get("scope"))
             if self.engine.closing or self.closed:raise ChatError("A Central está encerrando.")
             cid=data.get("chat_id");self.store.get("chat",cid)
             computer=scope.get("mode")=="computer"
@@ -67,14 +78,14 @@ class OperatorService:
             ready=[] if local_only else self.engine._ready_auto_providers()
             if not ready and not local_only:raise ChatError("Este pedido precisa de uma IA autorizada. Conecte e teste um provedor.")
             pairs=[self.engine._provider_snapshot(p["id"]) for p in ready]
-            r=self.store.create("operator",{"chat_id":cid,"objective":objective,"scope":scope,"status":"prepared","events":[],"result":"","error":""})
+            r=self.store.create("operator",{"chat_id":cid,"objective":objective,"scope":scope,"basic_only":basic,"status":"prepared","events":[],"result":"","error":""})
             key=self._key(r,pairs)
             t=time.monotonic();self.prepared={k:v for k,v in self.prepared.items() if v["expires"]>t}
             if len(self.prepared)>=128:self.prepared.pop(next(iter(self.prepared)))
             decorated=self.engine.consent.decorate(ready) if computer else ready
-            standing=computer and (self.engine.computer_consent.allowed_local(scope) if local_only else self.engine.computer_consent.allowed(scope,decorated))
+            standing=self.engine.computer_consent.allowed_basic(scope) if basic else computer and (self.engine.computer_consent.allowed_local(scope) if local_only else self.engine.computer_consent.allowed(scope,decorated))
             self.prepared[r["id"]]={"key":key,"ids":[p["id"] for p in ready],"expires":t+600,"local_only":local_only,
-                "computer_revision":self.engine.computer_consent.record().get("revision") if computer else None}
+                "basic_only":basic,"basic_revision":self.engine.computer_consent.basic_revision() if basic else None,"computer_revision":self.engine.computer_consent.record().get("revision") if computer else None}
             return {"id":r["id"],"providers":decorated,"consent_key":key,"scope":scope,"objective":objective,"standing_approval":standing,"local_only":local_only}
     def detail(self,id):return self.store.get("operator",id)
     def for_chat(self,id):
@@ -106,7 +117,11 @@ class OperatorService:
             local_only=p.get("local_only") is True
             if local_only and (not computer or pairs or not local_computer_task(r["objective"])):
                 raise ChatError("O comando local mudou. Prepare novamente.")
-            if computer:
+            basic=p.get("basic_only") is True
+            if basic:
+                if not local_only or pairs or not basic_local_task(r["objective"]) or p.get("basic_revision")!=self.engine.computer_consent.basic_revision() or not self.engine.computer_consent.allowed_basic(r["scope"]):
+                    raise ChatError("Comando básico ou autorização mudou.")
+            elif computer:
                 grant=self.engine.computer_consent.record()
                 allowed=self.engine.computer_consent.allowed_local(r["scope"]) if local_only else self.engine.computer_consent.allowed(r["scope"],self.engine.consent.decorate([provider for provider,_ in pairs]))
                 if grant.get("revision")!=p.get("computer_revision") or not allowed:
@@ -116,8 +131,8 @@ class OperatorService:
             self.prepared.pop(id,None);cancel=threading.Event()
             self.active[id]=cancel
             self.store.modify("operator",id,lambda d:d.update(status="running"))
-        max_seconds=300 if computer else MAX_SECONDS
-        max_steps=30 if computer else MAX_STEPS
+        max_seconds=60 if basic else 300 if computer else MAX_SECONDS
+        max_steps=MAX_STEPS if basic else 30 if computer else MAX_STEPS
         from .documents import parse_document,run_document
         document=parse_document(r["objective"]) if computer else None
         from .spreadsheets import parse_spreadsheet,run_spreadsheet
@@ -135,7 +150,9 @@ class OperatorService:
                 try:
                     latest=[self.engine._provider_snapshot(p["id"]) for p,_ in pairs]
                     valid=self.engine._route_signature(latest)==original_signature
-                    if computer:
+                    if basic:
+                        valid=valid and basic_local_task(r["objective"]) and p.get("basic_revision")==self.engine.computer_consent.basic_revision() and self.engine.computer_consent.allowed_basic(r["scope"])
+                    elif computer:
                         approved=self.engine.computer_consent.allowed_local(r["scope"]) if local_only else self.engine.computer_consent.allowed(r["scope"],self.engine.consent.decorate([p for p,_ in latest]))
                         valid=valid and self.engine.computer_consent.record().get("revision")==p_revision and approved
                 except Exception:valid=False
@@ -147,7 +164,7 @@ class OperatorService:
             self._finish(id,"timeout","Prazo de operação encerrado. A ação anterior pode ter sido concluída; confira a janela.")
         timer=threading.Timer(max_seconds,timeout);timer.daemon=True
         def work():
-            remote=getattr(self.engine,"remote_dashboard",None)
+            remote=None if basic else getattr(self.engine,"remote_dashboard",None)
             try:
                 computer_gate()
                 if spreadsheet:
@@ -199,7 +216,16 @@ class OperatorService:
                         from .local_commands import parse_command,run_command
                         command=parse_command(r["objective"])
                         if command is not None:
-                            result=run_command(command,r["scope"],cancel,computer_gate,lambda text:self._event(id,text))
+                            if basic and command.get("kind")=="app":
+                                from .computer_mode import _available_apps
+                                app={"calculadora":"calculator","bloco de notas":"notepad","paint":"paint"}.get(command["value"])
+                                row=_available_apps().get(app)
+                                if not row:raise OperatorError("Aplicativo confiável indisponível neste Windows.")
+                                computer_gate()
+                                if cancel.is_set():raise OperatorError("Comando cancelado.")
+                                session._launch(row)
+                                result="Aplicativo aberto: "+command["value"]+"."
+                            else:result=run_command(command,r["scope"],cancel,computer_gate,lambda text:self._event(id,text))
                             if not cancel.is_set():self._finish(id,"success",result=result,result_source="local_command")
                             return
                     if local_only:

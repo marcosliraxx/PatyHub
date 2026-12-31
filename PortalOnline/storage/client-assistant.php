@@ -14,10 +14,13 @@ $hasMission=(bool)($selectedDevice['allow_mission']??false);
 $hasComputer=(bool)($selectedDevice['allow_computer']??false);
 $connected=$selectedDevice&&acc_online($selectedDevice);
 $paused=$selectedDevice&&device_paused($selectedDevice);
-$ready=$entitled&&$connected&&!$paused&&($hasMission||($mode!=='mission'&&($hasComputer||$hasChat)));
-require __DIR__.'/client-history.php';
+$ready=$entitled&&$connected&&!$paused&&($mode==='mission'?($hasMission||$hasComputer):($hasChat||$hasComputer));
+$contentView=$contentView??'';
+if($contentView===''){
+    require __DIR__.'/client-history.php';
+}else{$historyOn=false;$activeChat='';$chatRequest='';$chatInvalid=false;$chatCatalog=[];}
 $jobs=[];
-if($entitled&&$selectedDeviceId>0&&!$historyOn){
+if($contentView===''&&$entitled&&$selectedDeviceId>0&&!$historyOn){
     $jobs=q('SELECT j.id,j.kind,j.objective,j.delivery,j.created,j.message,j.job_status,j.progress,j.result,j.error,d.id AS device_id,d.name AS device FROM ph_device_jobs j JOIN ph_devices d ON d.id=j.device_id AND d.generation=j.generation WHERE d.user_id=? AND d.id=? AND d.revoked=0 AND j.kind NOT IN (\'update\',\'settings\')'.($mode==='mission'?" AND j.kind IN ('mission','computer')":'').' ORDER BY j.created DESC,j.id DESC LIMIT 50',[$u['id'],$selectedDeviceId])->fetchAll();
 }
 $waiting=count(array_filter($jobs,fn($j)=>in_array($j['delivery'],['pending','sent'],true)));
@@ -34,35 +37,32 @@ if($historyOn&&$chatRequest!==''&&!$activeChat){$headline=$chatInvalid?'Conversa
 $homeUrl=portal_view_url('operation',$selectedDeviceId).($historyOn&&$activeChat?'&chat='.$activeChat:'');
 $missionUrl=portal_view_url('operation',$selectedDeviceId,'mission');
 $planLabel='Sem plano ativo';if(!empty($u['plan_id']))try{$planRow=q('SELECT name FROM ph_plans WHERE id=?',[$u['plan_id']])->fetch();$planLabel=$planRow?(string)$planRow['name']:'Plano ativo';}catch(Throwable){$planLabel='Plano ativo';}
-$selectedKind=$mode==='mission'?'mission':((($_GET['compose']??null)==='computer'&&$hasComputer)?'computer':($hasChat?'chat':($hasComputer?'computer':'mission')));
+$selectedKind=$mode==='mission'?((($_GET['compose']??null)==='computer'&&$hasComputer)||!$hasMission?'computer':'mission'):((($_GET['compose']??null)==='computer'&&$hasComputer)?'computer':($hasChat?'chat':'computer'));
 $sidebarHistory=!empty($selectedDevice['allow_history'])&&$entitled;
-if($mode==='mission'&&$sidebarHistory)$chatCatalog=q('SELECT c.chat_id,c.title,c.updated_at,c.status,c.total FROM ph_device_chats c JOIN ph_devices d ON d.id=c.device_id AND d.generation=c.generation WHERE d.user_id=? AND d.id=? AND d.revoked=0 AND d.allow_history=1 ORDER BY c.updated_at DESC,c.chat_id DESC',[$u['id'],$selectedDeviceId])->fetchAll();
+if(($mode==='mission'||$contentView!=='')&&$sidebarHistory)$chatCatalog=q('SELECT c.chat_id,c.title,c.updated_at,c.status,c.total FROM ph_device_chats c JOIN ph_devices d ON d.id=c.device_id AND d.generation=c.generation WHERE d.user_id=? AND d.id=? AND d.revoked=0 AND d.allow_history=1 ORDER BY c.updated_at DESC,c.chat_id DESC',[$u['id'],$selectedDeviceId])->fetchAll();
 ?>
-<div class="neural-board">
+<div class="neural-board <?=$contentView!==''?'neural-board-content':($mode==='mission'?'neural-board-tasks':'')?>">
 <aside class="neural-sidebar" id="neural-sidebar" aria-label="Navegação e conversas">
   <a class="neural-sidebar-link neural-new-chat" href="<?=e(portal_view_url('operation',$selectedDeviceId).(!empty($selectedDevice['allow_history'])?'&chat=new':''))?>"><?=portal_icon('plus')?><span>Nova conversa</span></a>
-  <a class="neural-sidebar-link <?=$mode!=='mission'?'active':''?>" href="<?=e($homeUrl)?>"><?=portal_icon('chat')?><span>Paty</span></a>
-  <a class="neural-sidebar-link <?=$mode==='mission'?'active':''?>" href="<?=e($missionUrl)?>"><?=portal_icon('tasks')?><span>Tarefas</span></a>
+  <a class="neural-sidebar-link <?=$contentView==='overview'?'active':''?>" href="<?=e(portal_view_url('operation',$selectedDeviceId,'','overview'))?>"><?=portal_icon('dashboard')?><span>Visão geral</span></a>
+  <a class="neural-sidebar-link <?=$contentView===''&&$mode!=='mission'?'active':''?>" href="<?=e($homeUrl)?>"><?=portal_icon('chat')?><span>Paty</span></a>
+  <a class="neural-sidebar-link <?=$contentView===''&&$mode==='mission'?'active':''?>" href="<?=e($missionUrl)?>"><?=portal_icon('tasks')?><span>Tarefas</span></a>
   <section class="neural-chat-index" data-live-panel="chat-index" data-history-enabled="<?=$sidebarHistory?'1':'0'?>" data-active-chat="<?=e($activeChat)?>" aria-label="Conversas recentes"><h2>Recentes</h2>
     <div class="neural-chat-index-list"><?php if($sidebarHistory&&$chatCatalog):foreach($chatCatalog as $c):?><a class="neural-chat-link <?=$activeChat===$c['chat_id']?'active':''?>" href="<?=e(portal_view_url('operation',$selectedDeviceId).'&chat='.$c['chat_id'])?>" <?=$activeChat===$c['chat_id']?'aria-current="page"':''?> title="<?=e($c['title']?:'Conversa sem título')?>"><?=e($c['title']?:'Conversa sem título')?></a><?php endforeach;elseif(!$selectedDevice):?><p class="neural-muted">Selecione um computador.</p><?php elseif(empty($selectedDevice['allow_history'])):?><p class="neural-muted">Ative a sincronização na Central.</p><?php else:?><p class="neural-muted">Suas conversas aparecem aqui.</p><?php endif?></div>
   </section>
   <details class="neural-profile"><summary aria-label="Menu do usuário"><?=avatar_markup($u,'sidebar-avatar')?><span><strong><?=e($u['name'])?></strong><small><?=e($planLabel)?></small></span><?=portal_icon('arrow')?></summary><div class="neural-profile-menu">
-    <a href="<?=e(portal_view_url('profile',$selectedDeviceId))?>"><?=portal_icon('profile')?>Perfil</a><a href="<?=e(portal_view_url('operation',$selectedDeviceId,$mode,'settings'))?>"><?=portal_icon('settings')?>Configurações</a><a href="<?=e(portal_view_url('billing',$selectedDeviceId))?>"><?=portal_icon('plans')?>Planos</a><a href="<?=e(portal_view_url('devices',$selectedDeviceId))?>"><?=portal_icon('computer')?>Computadores</a><a href="<?=e(portal_view_url('support',$selectedDeviceId))?>"><?=portal_icon('support')?>Atendimento</a><?=form('logout','','Sair')?>
+    <a href="<?=e(portal_view_url('operation',$selectedDeviceId,'','account'))?>"><?=portal_icon('profile')?>Minha conta</a><a href="<?=e(portal_view_url('profile',$selectedDeviceId))?>"><?=portal_icon('profile')?>Perfil</a><a href="<?=e(portal_view_url('billing',$selectedDeviceId))?>"><?=portal_icon('plans')?>Planos</a><?=form('logout','','Sair')?>
   </div></details>
 </aside>
+<?php if($contentView!==''):require __DIR__.'/client-content.php';echo '</div>';return;endif?>
 <section class="neural-chat" tabindex="0" data-live-panel="history" data-history-enabled="<?=$historyOn?'1':'0'?>" data-active-chat="<?=e($activeChat)?>" aria-label="<?=$mode==='mission'?'Histórico de tarefas':'Conversa'?>">
   <?php if($historyOn):?>
   <?php if($activeChatInfo):?><p class="neural-history-status"><?=e($chatCount)?> de <?=e($activeChatInfo['total'])?> mensagens sincronizadas<?php if($chatCount<(int)$activeChatInfo['total']):?> · Sincronização em andamento<?php endif?></p>
   <?php if($historyOlder):?><a class="neural-secondary-link" href="<?=e(portal_view_url('operation',$selectedDeviceId).'&chat='.$activeChat.'&before='.$chatMessages[0]['position'])?>">Mensagens anteriores</a><?php endif?>
   <?php foreach($chatMessages as $m):?><article class="neural-turn" data-chat-message="<?=e($m['id'])?>" data-chat-role="<?=e($m['role'])?>"><div class="neural-message-meta"><strong><?=$m['role']==='user'?'VOCÊ':'PATY'?></strong><?php $at=strtotime((string)$m['time'])?:0;?><time datetime="<?=e($m['time'])?>"><?=$at?e(customer_date($at)):''?></time></div><div class="neural-message <?=$m['role']==='user'?'user-message':'paty-message'?>"><p class="neural-chat-result"><?=e($m['text'])?></p><?php if($m['role']==='assistant'&&($m['provider']||$m['model'])):?><small><?=e(trim($m['provider'].' '.$m['model']))?></small><?php endif?></div></article><?php endforeach?>
-  <?php elseif($chatRequest!==''):?><p class="neural-history-status"><?=e($headline)?></p><?php elseif(!$chatInvalid):?><p class="neural-history-status">Escreva para iniciar uma conversa no computador.</p><?php endif?>
+  <?php elseif($chatRequest!==''):?><p class="neural-history-status"><?=e($headline)?></p><?php endif?>
   <?php endif?>
-  <?php if(!$jobs&&!$historyOn):?><div class="neural-chat-empty">
-    <span class="neural-empty-icon"><?=portal_icon('chat')?></span>
-    <h3><?=$selectedDevice?'Converse com a tua Central':'Tua Central, em qualquer lugar.'?></h3>
-    <p><?=$selectedDevice?'Converse por texto ou envie uma tarefa autorizada. A resposta e o andamento aparecerão aqui quando a Central os devolver.':'Vincule uma instalação em Computadores, depois escolha o aparelho que deve receber as tarefas.'?></p>
-    <?php if(!$selectedDevice):?><a class="neural-secondary-link" href="<?=e(portal_view_url('devices',$selectedDeviceId))?>"><?=portal_icon('computer')?>Computadores</a><?php endif?>
-  </div><?php else:foreach(array_reverse($jobs) as $j):
+  <?php if(!$jobs&&!$historyOn):?><?php if($mode==='mission'):?><div class="neural-chat-empty"><p>Nenhuma tarefa registrada neste computador.</p></div><?php endif?><?php else:foreach(array_reverse($jobs) as $j):
     $delivery=(string)($j['delivery']??'');$status=$labels[$delivery]??'Estado indisponível';?>
   <article class="neural-turn" data-job="<?=e($j['id'])?>">
     <div class="neural-message-meta"><strong>VOCÊ</strong><time datetime="<?=e(gmdate('c',(int)$j['created']))?>"><?=e(customer_date((int)$j['created']))?></time></div>
@@ -78,26 +78,24 @@ if($mode==='mission'&&$sidebarHistory)$chatCatalog=q('SELECT c.chat_id,c.title,c
   </article><?php endforeach;endif?>
 </section>
 
+<?php if($mode==='mission'):?>
+<section class="neural-task-heading" data-live-panel="presence" aria-label="Estado das tarefas"><h1>Tarefas</h1><?php if($waiting):?><span role="status"><?=e($waiting)?> aguardando</span><?php endif?></section>
+<?php else:?>
 <section class="neural-center" data-live-panel="presence" aria-label="Estado da assistente">
-  <span class="neural-eyebrow">PATY · ASSISTENTE DIGITAL</span>
   <div class="neural-orb-wrap" aria-hidden="true"><span class="neural-scan"></span><span class="neural-orb" data-state="<?=e($state)?>"><canvas class="presence-particles" aria-hidden="true"></canvas><span class="neural-orb-core"></span></span></div>
-  <div class="neural-current"><h1>Paty</h1><p class="neural-presence-status" aria-live="polite"><?=e($headline)?></p><p class="neural-presence-help"><?=e($subline)?></p></div>
+  <span class="sr-only" role="status"><?=e($headline)?></span>
 </section>
-<nav class="neural-activity" data-live-panel="connections" aria-label="Atividade e permissões">
-  <?php if($mode==='mission'&&$entitled&&$connected&&!$paused&&$hasChat):?><a class="neural-control" href="<?=e($homeUrl)?>"><?=portal_icon('chat')?><span>Texto</span></a><?php else:?><button class="neural-control <?=$hasChat&&$mode!=='mission'?'active':''?>" type="button" data-remote-kind="chat" <?=!($entitled&&$connected&&!$paused&&$hasChat&&$mode!=='mission')?'disabled':''?> title="<?=$hasChat?'Conversa por texto':'Texto não autorizado neste computador'?>"><?=portal_icon('chat')?><span>Texto</span></button><?php endif?>
-  <button class="neural-control" type="button" data-portal-voice <?=!($entitled&&$connected&&!$paused&&$hasChat&&$mode!=='mission')?'disabled':''?> title="Ditar e ouvir pelo navegador"><?=portal_icon('mic')?><span>Voz</span></button>
-  <button class="neural-control neural-unavailable" type="button" data-portal-vision aria-label="Visão · somente no computador" title="Visão requer uma sessão local autorizada"><?=portal_icon('eye')?><span>Visão</span></button>
-  <a class="neural-control <?=$mode==='mission'?'active':''?>" href="<?=e($missionUrl)?>" <?=$mode==='mission'?'aria-current="page"':''?> title="<?=$hasMission?'Enviar e acompanhar tarefas':'Tarefas não autorizadas no computador'?>"><?=portal_icon('tasks')?><span>Tarefas</span></a>
-  <?php if($mode==='mission'&&$entitled&&$connected&&!$paused&&$hasComputer):?><a class="neural-control" href="<?=e($homeUrl.'&compose=computer')?>"><?=portal_icon('terminal')?><span>Piloto</span></a><?php else:?><button class="neural-control" type="button" data-remote-kind="computer" <?=!($entitled&&$connected&&!$paused&&$mode!=='mission'&&$hasComputer)?'disabled':''?> title="<?=$hasComputer?'Selecionar modo piloto':'Piloto não autorizado neste computador'?>"><?=portal_icon('terminal')?><span>Piloto</span></button><?php endif?>
-</nav>
-
+<?php endif?>
 <section class="neural-composer" id="nova-tarefa" data-live-panel="composer" data-history-enabled="<?=$historyOn?'1':'0'?>" aria-label="<?=$mode==='mission'?'Nova tarefa':'Mensagem'?>">
   <?php if($ready):?>
   <form method="post" class="neural-command-form"><?=csrf()?><input type="hidden" name="action" value="device_submit"><input type="hidden" name="request_id" value="<?=e(bin2hex(random_bytes(16)))?>"><input type="hidden" name="device" value="<?=e($selectedDeviceId)?>">
     <?php if($historyOn):?><input type="hidden" name="chat_id" value="<?=e($activeChat)?>"><input type="hidden" name="sync_chat" value="1"><?php endif?><label for="neural-objective" class="sr-only">Mensagem para a assistente</label><textarea name="objective" id="neural-objective" rows="2" maxlength="<?= $historyOn?24000:12000 ?>" required placeholder="Fale comigo" autocomplete="off" enterkeyhint="send"></textarea>
-    <?php if($mode==='mission'):?><input type="hidden" name="kind" value="mission">
-    <?php else:?><select id="neural-kind" name="kind" class="neural-mode-select" hidden aria-label="Modo de trabalho"><?php if($hasChat):?><option value="chat" <?=$selectedKind==='chat'?'selected':''?>>Texto</option><?php endif?><?php if($hasMission):?><option value="mission" <?=$selectedKind==='mission'?'selected':''?>>Tarefa</option><?php endif?><?php if($hasComputer):?><option value="computer" <?=$selectedKind==='computer'?'selected':''?>>Piloto</option><?php endif?></select><?php endif?>
-    <div class="neural-compose-actions"><button class="neural-iconbutton neural-mic" type="button" data-portal-voice title="Ditar pelo microfone" aria-label="Ditar pelo microfone" <?=!($hasChat&&$mode!=='mission')?'disabled':''?>><?=portal_icon('mic')?></button><button class="neural-send" type="submit" title="Enviar" aria-label="Enviar"><?=portal_icon('send')?></button></div>
+    <select id="neural-kind" name="kind" class="neural-mode-select" hidden aria-label="Modo de trabalho"><?php if($mode==='mission'&&$hasMission):?><option value="mission" <?=$selectedKind==='mission'?'selected':''?>>Tarefa</option><?php elseif($mode!=='mission'&&$hasChat):?><option value="chat" <?=$selectedKind==='chat'?'selected':''?>>Texto</option><?php endif?><?php if($hasComputer):?><option value="computer" <?=$selectedKind==='computer'?'selected':''?>>Piloto</option><?php endif?></select>
+    <div class="neural-compose-actions">
+      <?php if($mode!=='mission'):?><button class="neural-iconbutton neural-mic" type="button" data-portal-voice title="Ditar pelo microfone" aria-label="Ditar pelo microfone" <?=!$hasChat?'disabled':''?>><?=portal_icon('mic')?></button><button class="neural-iconbutton neural-unavailable" type="button" data-portal-vision title="Visão disponível na Central local" aria-label="Visão · somente local"><?=portal_icon('eye')?></button><?php endif?>
+      <button class="neural-iconbutton neural-pilot <?=$selectedKind==='computer'?'active':''?>" type="button" data-remote-kind="computer" data-toggle-pilot data-default-kind="<?=$mode==='mission'?'mission':'chat'?>" title="<?=$hasComputer?'Piloto':'Piloto não autorizado neste computador'?>" aria-label="Piloto" aria-pressed="<?=$selectedKind==='computer'?'true':'false'?>" <?=$hasComputer?'':'disabled'?>><?=portal_icon('terminal')?></button>
+      <button class="neural-send" type="submit" title="Enviar" aria-label="Enviar"><?=portal_icon('send')?></button>
+    </div>
     <span class="sr-only">Enter envia · Shift+Enter quebra linha</span>
   </form>
   <?php else:?><div class="neural-composer-unavailable" role="status"><span><?=portal_icon('chat')?></span><div><strong><?=e($headline)?></strong><small><?=e($subline)?></small></div><a class="neural-send" href="<?=e(portal_view_url(!$entitled?'billing':'devices',$selectedDeviceId))?>"><?=portal_icon(!$entitled?'plans':'computer')?><?=$entitled?'Computadores':'Planos'?></a></div><?php endif?>

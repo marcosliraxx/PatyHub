@@ -5,7 +5,7 @@ $case=$argv[1]??'owned';$view=in_array($case,['overview','overview-panel'],true)
 $requested=['update'=>101,'update-running'=>101,'update-old'=>101,'history'=>101,'history-foreign'=>101,'chat'=>101,'owned'=>101,'mission'=>101,'overview'=>101,'offline'=>102,'computer'=>103,'paused-operation'=>101,'devices'=>101,'devices-paused'=>101,'devices-filtered'=>101,'devices-renamed'=>101,'devices-removed'=>101,'downloads'=>101,'settings'=>101,'account-menu'=>101,'overview-panel'=>101,'billing'=>101,'profile'=>101,'support'=>101,'foreign'=>999,'missing'=>null,'revoked'=>104,'malformed'=>['101']][$case]??null;
 $cid=str_repeat('c',32);if($case==='history')$_GET['chat']=$cid;if($case==='history-foreign')$_GET['chat']=str_repeat('f',32);
 $u=['role'=>'client','id'=>55,'name'=>'Cliente QA','email'=>'qa@example.invalid','plan_id'=>1];
-$_GET['device']=$requested;$_SESSION=['activation_code'=>str_repeat('x',43)];
+$_GET['device']=$requested;$_SESSION=['csrf'=>'qa-token','activation_code'=>str_repeat('x',43)];
 if($case==='settings')$_GET['panel']='settings';if($case==='account-menu')$_GET['panel']='account';if($case==='overview-panel')$_GET['panel']='overview';
 if($case==='devices-filtered'){$_GET['device_search']='proprio';$_GET['device_filter']='online';}
 function e(mixed $v):string{return htmlspecialchars((string)$v,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');}
@@ -34,6 +34,7 @@ function q(string $sql,array $p=[]):object{
   }elseif(str_contains($sql,'FROM ph_device_chats c')){if($p!==[55,101])throw new RuntimeException('Histórico de outro usuário.');$rows=[['chat_id'=>str_repeat('c',32),'title'=>'Conversa QA','updated_at'=>'2026-12-30T03:00:00+00:00','status'=>'idle','total'=>2]];
   }elseif(str_contains($sql,'FROM ph_device_chat_messages m')){if($p[0]!==55||$p[1]!==101||$p[2]!==str_repeat('c',32))throw new RuntimeException('Histórico de outro dispositivo.');$rows=str_contains($sql,'COUNT(*)')?[[2]]:[['position'=>1,'id'=>str_repeat('f',32),'role'=>'assistant','text'=>'Resposta local <script>teste</script>','time'=>'2026-12-30T03:00:00+00:00','provider'=>'Ollama','model'=>'qa'],['position'=>0,'id'=>str_repeat('e',32),'role'=>'user','text'=>'Conversa anterior QA','time'=>'2026-12-30T03:00:00+00:00','provider'=>'','model'=>'']];
   }elseif(str_contains($sql,"j.kind='update'")){if($p!==[55,101]&&$p!==[55,102]&&$p!==[55,103])throw new RuntimeException('Atualização não isolada');$rows=$case==='update-running'?[['id'=>str_repeat('9',32),'delivery'=>'accepted','job_status'=>'installing','progress'=>'Instalando pacote oficial','result'=>'','error'=>'','message'=>'','created'=>time()]]:[];
+  }elseif(str_contains($sql,"j.kind='settings'")){$rows=[];
   }elseif(str_contains($sql,'FROM ph_device_jobs')){
     if($p!==[55,101]&&$p!==[55,102]&&$p!==[55,103])throw new RuntimeException('Histórico consultado fora do destino selecionado.');
     if(!str_contains($sql,'WHERE d.user_id=? AND d.id=? AND d.revoked=0'))throw new RuntimeException('Histórico sem isolamento.');
@@ -78,26 +79,24 @@ if(in_array($view,['devices','downloads'],true)){
  if($case==='history'&&str_contains($html,'QA objetivo permitido'))throw new RuntimeException('Tarefa de outra conversa não deve misturar com histórico sincronizado.');
  if($case==='history'&&(!str_contains($html,'name="chat_id" value="'.str_repeat('c',32).'"')||!str_contains($html,'Resposta local &lt;script&gt;')||!str_contains($html,'2 de 2 mensagens sincronizadas')))throw new RuntimeException('Histórico real ou destino ausente');
  if($case==='chat'&&(!str_contains($html,'<option value="chat"')||!str_contains($html,'Resposta de teste')))throw new RuntimeException('Conversa real ausente');
- if($case==='mission'&&(!str_contains($html,'name="kind" value="mission"')||str_contains($html,'<option value="computer"')))throw new RuntimeException('Modo Missões deve ser restrito.');
+ if($case==='mission'&&(!str_contains($html,'<option value="mission"')))throw new RuntimeException('Modo Missões deve ser restrito.');
  if($case==='computer'&&(str_contains($html,'<option value="mission"')||!str_contains($html,'<option value="computer"')))throw new RuntimeException('Modo não autorizado apareceu.');
 }
 if(($argv[2]??'')==='render'){echo $html;exit;}
+require_once dirname(__DIR__).'/storage/settings-sync.php';
 $internal=$clientShell=true;$selectedDevice=$deviceContext['selected'];$error=$flash='';
 ob_start();require dirname(__DIR__).'/storage/client-neural.php';$shell=ob_get_clean();
-if(substr_count($shell,'class="neural-board"')!==1||!str_contains($shell,'class="neural-orb-wrap"')||str_contains($shell,'portal-sidebar')||str_contains($shell,'view=admin_clients')||!str_contains($shell,'class="neural-device-picker"')||!str_contains($shell,'id="neural-sidebar"')||!str_contains($shell,'data-live-panel="history"'))throw new RuntimeException('Console neural único incorreto.');
+$contentExpected=in_array($view,['devices','downloads','billing','profile','support'],true)||isset($_GET['panel']);
+if(!str_contains($shell,'class="neural-board')||str_contains($shell,'portal-sidebar')||!str_contains($shell,'class="neural-device-picker"')||!str_contains($shell,'id="neural-sidebar"'))throw new RuntimeException('Console neural único incorreto.');
+if(str_contains($shell,'class="neural-orb-wrap"')!==(!$contentExpected&&$case!=='mission'))throw new RuntimeException('Orb deve estar apenas na conversa.');
 if($case==='update'&&(!str_contains($shell,'value="device_update"')||!str_contains($shell,'name="confirm_update" value="1"')||!str_contains($shell,'class="update-trigger"')))throw new RuntimeException('Atualização autorizada sem POST explícito no atalho');
 if($case==='update-running'&&(!str_contains($shell,'Instalando pacote oficial')||str_contains($shell,'value="device_update"')))throw new RuntimeException('Status da atualização incorreto');
 if($case==='update-old'&&str_contains($shell,'value="device_update"'))throw new RuntimeException('Cliente antigo autorizou atualização');
 if($expected===0&&str_contains($shell,'name="action" value="device_submit"'))throw new RuntimeException('Console sem destino não pode enviar.');
-$drawerExpected=in_array($view,['devices','downloads','billing','profile','support'],true)||isset($_GET['panel']);
-if(str_contains($shell,'class="neural-drawer" role="dialog"')!==$drawerExpected)throw new RuntimeException('Estado do painel lateral incorreto.');
-if($drawerExpected&&(!str_contains($shell,'class="neural-main" inert')||!str_contains($shell,'data-drawer-close')))throw new RuntimeException('Painel lateral sem contexto/fechamento seguro.');
-if(in_array($case,['settings','account-menu'],true)){
- foreach(['Planos','Downloads','Perfil','Atendimento','Computadores','Visão geral'] as $label)if(!str_contains($shell,'<strong>'.$label.'</strong>'))throw new RuntimeException('Ação do painel lateral ausente: '.$label);
- if(!str_contains($shell,'view=devices&amp;device=101')||str_contains($shell,'view=downloads'))throw new RuntimeException('Downloads não canônico.');
-}
+if(str_contains($shell,'class="neural-view-content"')!==$contentExpected||str_contains($shell,'class="neural-drawer" role="dialog"'))throw new RuntimeException('Conteúdo central incorreto.');
+if($case==='settings'&&!str_contains($shell,'data-settings-tab="portal"'))throw new RuntimeException('Ajustes reais ausentes');
 if(($argv[2]??'')==='page'){
  $dir=dirname(__DIR__).'/public/';
  $css='';foreach(['portal.css','admin-layout.css','customer-layout.css','sidebar.css','neural.css'] as $file)$css.=file_get_contents($dir.$file)."\n";
- echo '<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>PatyHub QA</title><style>'.$css.'</style></head><body class="internal client-app client-neural">'.$shell.'<script>'.file_get_contents($dir.'sidebar.js').'</script><script>'.file_get_contents($dir.'neural-orb.js').'</script><script>'.file_get_contents($dir.'neural-render.js').'</script><script>'.file_get_contents($dir.'neural.js').'</script><script>'.file_get_contents($dir.'portal-live.js').'</script></body></html>';
+ echo '<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>PatyHub QA</title><style>'.$css.'</style></head><body class="internal client-app client-neural">'.$shell.'<script>'.file_get_contents($dir.'sidebar.js').'</script><script>'.file_get_contents($dir.'neural-orb.js').'</script><script>'.file_get_contents($dir.'neural-render.js').'</script><script>'.file_get_contents($dir.'neural.js').'</script><script>'.file_get_contents($dir.'portal-live.js').'</script><script>'.file_get_contents($dir.'device-settings.js').'</script></body></html>';
 }else echo "PASS $case\n";

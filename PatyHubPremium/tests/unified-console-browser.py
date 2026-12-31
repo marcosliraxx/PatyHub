@@ -38,6 +38,7 @@ with sync_playwright() as pw:
     for w,h in ((1440,900),(390,844)):
         page=browser.new_page(viewport={"width":w,"height":h})
         errors=[]
+        if w>850:page.add_init_script("window.__patyNativeWindow=true;window.__nativeRoutes=[];window.open=(url)=>{window.__nativeRoutes.push(url);return null}")
         page.on("pageerror",lambda error:errors.append(str(error)))
         page.route("http://central.test/**",route)
         page.goto("http://central.test/")
@@ -45,17 +46,44 @@ with sync_playwright() as pw:
         expect(page.locator("#chatInput")).to_be_visible(timeout=15000)
         expect(page.locator("#chatLog")).to_contain_text("Posso separar")
         expect(page.locator("#chatInput")).to_have_attribute("placeholder","Fale comigo")
-        expect(page.locator(".neural-activity")).to_be_visible()
+        expect(page.locator(".neural-activity")).to_have_count(0)
         assert page.locator(".neural-center").bounding_box()["y"]<page.locator("#chatLog").bounding_box()["y"]<page.locator("#chatInput").bounding_box()["y"]
         assert page.evaluate("document.documentElement.scrollWidth<=innerWidth && document.documentElement.scrollHeight<=innerHeight")
-        for key in ("text","voice","vision","pilot"):expect(page.locator(f'[data-presence-chip="{key}"]')).to_be_visible()
-        expect(page.locator(".neural-activity").get_by_role("button",name="Tarefas")).to_be_visible()
+        for action in ("companion-local-conversation","companion-vision","companion-pilot","chat-send"):expect(page.locator(f'.chat-compose-actions [data-action="{action}"]')).to_be_visible()
+        expect(page.locator(".neural-center h2")).to_have_count(0)
+        expect(page.locator("#assistantSettings")).to_be_visible()
+        if w>850:
+            expect(page.locator("#nativeWindowMenu")).to_be_visible()
+            assert page.locator("#nativeWindowMenu").bounding_box()["y"]<page.locator(".topbar").bounding_box()["y"]
+            for action in ("minimize","maximize","close"):
+                page.locator(f'[data-window="{action}"]').click()
+            assert page.evaluate("window.__nativeRoutes")[-3:]==["/?paty_companion=minimize","/?paty_companion=maximize","/?paty_companion=close"]
+        page.locator("#assistantSettings").click()
+        expect(page.locator("#content .settings-tabs")).to_be_visible()
+        expect(page.locator("#assistantDrawer")).not_to_be_visible()
+        page.get_by_role("button",name="Aparência e voz").click()
+        expect(page.locator("#content")).to_contain_text("Nuvem neural")
+        page.get_by_role("button",name="Conversa pelo portal").click()
+        expect(page.locator("#centralConfigMount")).to_be_visible()
+        page.keyboard.press("Escape")
+        expect(page.locator("#chatInput")).to_be_visible()
         # A catalog item is preserved as a real selectable chat; no API action
         # occurs merely from hovering/seeing the remote activity controls.
         if w<=850:page.locator("#menuToggle").click()
         expect(page.locator(".chat-history-sidebar")).to_be_visible()
+        expect(page.get_by_role("button",name="Visão geral",exact=True)).to_be_visible()
+        page.get_by_role("button",name="Visão geral",exact=True).click()
+        expect(page.locator("#content #neuralCpu")).to_be_visible()
+        expect(page.locator("#content #neuralRam")).to_be_visible()
+        page.keyboard.press("Escape")
+        if w<=850:page.locator("#menuToggle").click()
         expect(page.locator(".chat-history-sidebar")).to_contain_text("Revisão de projetos")
         expect(page.locator("#sidebarAccountPlan")).to_have_text("Profissional")
+        page.get_by_role("button",name="Tarefas",exact=True).click()
+        expect(page.locator("#content")).to_contain_text("Tarefas")
+        expect(page.locator("#assistantDrawer")).not_to_be_visible()
+        page.keyboard.press("Escape")
+        if w<=850:page.locator("#menuToggle").click()
         page.locator("#accountChip").click()
         expect(page.locator("#accountMenu")).to_be_visible()
         page.keyboard.press("Escape")

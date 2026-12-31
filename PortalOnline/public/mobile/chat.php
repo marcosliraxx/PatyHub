@@ -22,6 +22,7 @@ try{
     $selectedDevice=q('SELECT id,name,generation,active,revoked,paused,last_seen,allow_chat,allow_history,allow_update,client_version FROM ph_devices WHERE user_id=? AND id=? AND revoked=0',[(int)$u['id'],$selectedDeviceId])->fetch();
     if(!$selectedDevice)mobile_deny(404,'Computador indisponível nesta conta.');
     $entitled=true;$mode='';$connected=acc_online($selectedDevice);$paused=!empty($selectedDevice['paused']);$ready=$connected&&!$paused&&!empty($selectedDevice['allow_chat']);$error='';$failedDraft='';
+    if($ready)header('Permissions-Policy: camera=(), microphone=(self), geolocation=()');
     require dirname(__DIR__,2).'/storage/client-history.php';
     // Preserve the canonical chat across polling and as a new request acquires
     // its real local ID. Never select another chat based on untrusted input.

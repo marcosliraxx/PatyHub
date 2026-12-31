@@ -1,3 +1,12 @@
+PATYHUB 4.0.23
+
+- Interface central: controles da janela no topo, configurações por categoria e Tarefas na área principal; menu de conta dedicado ao perfil, plano e saída.
+- Conversa limpa: orb animada sem títulos duplicados, visão e piloto por ícones no compositor, uma única entrada de voz; Visão geral concentra as informações do sistema.
+- Texto continua editável durante a voz neural local; a mensagem explicitamente enviada entra na próxima vez disponível, sem apagar o rascunho durante o turno falado.
+- Comandos básicos explícitos (Calculadora, Bloco de Notas e Paint) têm alcance local mínimo, revogável, sem autorização ampla, acesso a arquivos, navegador ou IA. Pedidos mais abrangentes continuam sujeitos às autorizações de segurança, e perguntas não acionam o piloto.
+- O portal mantém controle separado por computador; a voz do navegador não é a voz neural do Windows, e captura de tela do computador continua local.
+- Testes com interface Chromium, voz/IA simuladas e comandos locais controlados; validação física no Windows permanece necessária.
+
 PATYHUB 4.0.22
 
 - Console reorganizado: conversas recentes na área central, animação neural preservada, menu lateral recolhível e conta no rodapé; campo de mensagem simples e Enter para enviar.

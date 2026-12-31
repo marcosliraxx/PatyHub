@@ -680,3 +680,37 @@ body:has(#shell[data-companion-mode=focus]) #modal.update-screen .modal-inner,bo
 #shell[data-companion-mode=focus] .footer .neural-clock{grid-column:4}
 @media(max-width:850px){#shell[data-companion-mode=focus]{grid-template-columns:minmax(0,1fr)}#shell[data-companion-mode=focus]>.sidebar{display:none;position:fixed;z-index:30;left:0;top:0;bottom:0;width:min(290px,88vw);height:100dvh;background:#0a202b;box-shadow:10px 0 28px #0008}#shell[data-companion-mode=focus].menu-open>.sidebar{display:flex!important}#shell[data-companion-mode=focus].menu-open>.scrim{display:block!important;background:#0006;z-index:25}#shell[data-companion-mode=focus] #content{padding:10px 12px}#shell[data-companion-mode=focus] .neural-orb-wrap{width:clamp(105px,21vh,195px);height:clamp(105px,21vh,195px)}}
 @media(max-height:650px){#shell[data-companion-mode=focus] .chat-board{grid-template-rows:minmax(110px,.75fr) auto minmax(90px,1fr) auto}#shell[data-companion-mode=focus] .neural-orb-wrap{width:clamp(80px,17vh,150px);height:clamp(80px,17vh,150px)}#shell[data-companion-mode=focus] .neural-eyebrow{display:none}}
+
+/* 4.0.23: application pages replace the central canvas; capture dialogs still
+   require explicit consent and are not reused as navigation surfaces. */
+.native-window-bar[hidden]{display:none!important}
+.native-window-bar{display:flex;align-items:center;justify-content:flex-end;gap:1px;height:27px;background:#07131c;border-bottom:1px solid #19343d;flex:none}
+.native-window-drag{flex:1;align-self:stretch}
+.native-window-icon{display:grid;place-items:center;width:34px;height:25px;border:0;background:transparent;color:#b2cdcf;border-radius:0;padding:4px}
+.native-window-icon .icon{width:13px;height:13px}.native-window-icon:hover{background:#153743}.native-window-icon[data-window=close]:hover{background:#a62d36;color:#fff}
+#shell[data-companion-mode=widget] .native-window-bar{display:flex}
+#shell[data-companion-mode=focus] .topbar{height:54px;padding:8px 20px}
+#shell[data-companion-mode=focus] .topbar #assistantSettings{display:inline-flex;align-items:center;justify-content:center}
+#shell[data-companion-mode=focus].central-page #content{overflow:auto;--bg:#081c26;--panel:#0e2a35;--panel2:#14343e;--line:#2b5863;--text:#e2f7f1;--muted:#a5c4c6;--soft:#8db6b9;--accent:#65dbc8;--accent2:#77e4d5;--accentbg:#17433f;--ok:#75ddbc;--warn:#f4c285;--danger:#ff9c9e}
+#shell[data-companion-mode=focus].central-page #content :is(.panel,.card,.stat,.provider-card,.provider-detail,.listrow,.provider-row,.mini-stat,.field-block,.config-panel,.resource-card,.resource-hardware>div,.resource-job-box,.resource-builtins,.screen-error,.workbench-shortcut,.hero,.empty,.consent-list,.permission-card,.note,.provider-actions,.mission-card,.team-card,.form-card,.workspace-panel,.autonomy-panel){background:#0e2c37!important;color:#e0f4ed!important;border-color:#315b65!important;box-shadow:none}
+#shell[data-companion-mode=focus].central-page #content :is(h1,h2,h3,h4,strong,th,legend,.section-heading,.panel-head){color:#d9f8ef!important}
+#shell[data-companion-mode=focus].central-page #content :is(input,textarea,select,option){background:#0b202a;color:#e0f4ed;border-color:#386673}
+#shell[data-companion-mode=focus].central-page #content :is(button.secondary,.iconbutton,.textbutton,.back,.chip,.badge){background:#10313c;color:#ccedeb;border-color:#386773}
+#shell[data-companion-mode=focus].central-page #content button.primary{background:#37bca7;color:#042025;border-color:#84dfd1}
+#shell[data-companion-mode=focus].central-page #content :is(table,td,th,tr){background:#0c2933;color:#d6eee9;border-color:#315b65}
+.settings-tabs{display:flex;gap:4px;overflow:auto;padding:4px 0 10px;margin:4px 0 12px;border-bottom:1px solid #2b5863}
+.settings-tabs button{padding:9px 13px;border:0;border-radius:7px;background:transparent;color:#acd3d2;white-space:nowrap}
+.settings-tabs button[aria-current=page]{background:#17433f;color:#e4fff7}
+.central-settings{max-width:none;margin:0}
+#shell[data-companion-mode=focus] .chat-board{grid-template-rows:minmax(130px,1fr) minmax(100px,1fr) auto}
+#shell[data-companion-mode=focus] .chat-log{grid-row:2}
+#shell[data-companion-mode=focus] .chat-compose-shell{grid-row:3}
+#shell[data-companion-mode=focus] .neural-center{padding:4px;gap:0}
+#shell[data-companion-mode=focus] .neural-orb-wrap{width:clamp(130px,32vh,320px);height:clamp(130px,32vh,320px);max-height:100%;max-width:100%}
+#shell[data-companion-mode=focus] .chat-compose-actions .buttonset{flex-wrap:nowrap;gap:5px;justify-content:flex-end}
+#shell[data-companion-mode=focus] .chat-compose-actions button[aria-pressed=true]{background:#176b5b;color:white}
+@media(max-width:620px){#shell[data-companion-mode=focus] .chat-compose-actions .buttonset button{width:34px;height:34px;padding:6px}#shell[data-companion-mode=focus] .chat-composer{grid-template-columns:minmax(0,1fr) auto}.settings-tabs{white-space:nowrap}}
+.system-metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px;padding:6px 0}
+.system-metrics .neural-metric{display:grid;gap:6px;align-items:center}
+.system-metrics dl{margin:0;display:grid;grid-template-columns:auto 1fr;gap:6px 12px}.system-metrics dd{margin:0;overflow-wrap:anywhere}
+@media(max-width:620px){.system-metrics{grid-template-columns:1fr}}

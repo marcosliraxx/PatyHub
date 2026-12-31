@@ -66,4 +66,35 @@ class PilotRulesTests(unittest.TestCase):
    fake_os.name="nt"
    with self.assertRaises(OperatorError):local_commands.run_command(local_commands.parse_command("crie pasta Projetos na área de trabalho"),scope,threading.Event(),lambda:None)
   self.assertFalse(future.exists())
+ def test_default_basic_grant_is_narrow_revocable_and_separate(self):
+  c=self.e.computer_consent.current()
+  self.assertTrue(c["basic_enabled"]);self.assertFalse(c["local_approval"])
+  objective="Abra a Calculadora, calcule 12 + 8 e diga o resultado"
+  from patyhub.intent import command_route
+  self.assertTrue(command_route(objective)["basic"])
+  for unsafe in ("Abra documentos","Abra Google.com","Crie uma pasta Projetos na área de trabalho","Abra o Paint e depois abra documentos"):
+   self.assertFalse(command_route(unsafe).get("basic",False))
+   with self.assertRaises(ChatError):self.e.operator.prepare({"chat_id":self.cid,"scope":{"kind":"basic"},"objective":unsafe})
+  with self.assertRaises(ChatError):self.e.operator.prepare({"chat_id":self.cid,"scope":{"kind":"computer"},"objective":objective})
+  prep=self.e.operator.prepare({"chat_id":self.cid,"scope":{"kind":"basic"},"objective":objective})
+  self.assertTrue(prep["local_only"]);self.assertTrue(prep["standing_approval"]);self.assertEqual(prep["providers"],[])
+  self.assertEqual(prep["scope"],{"mode":"computer","roots":[],"allow_apps":True,"allow_browser":False})
+  class Fixture:
+   def __init__(self,scope,cancel):self.scope=scope
+   def __enter__(self):return self
+   def __exit__(self,*args):pass
+   def observe(self):return {}
+  self.e.operator.computer_factory=Fixture
+  with patch("patyhub.local_calculator.run_calculator_task",return_value="Resultado verificado em fixture: 20") as calc,patch.object(self.e.model_pool,"call",side_effect=AssertionError("no egress")):
+   self.e.operator.start({"id":prep["id"],"consent_key":prep["consent_key"],"standing":True,"approved_providers":[]})
+   end=time.monotonic()+3
+   while time.monotonic()<end and self.e.operator.detail(prep["id"])["status"]=="running":time.sleep(.01)
+   self.assertEqual(self.e.operator.detail(prep["id"])["status"],"success")
+   calc.assert_called_once()
+  prep=self.e.operator.prepare({"chat_id":self.cid,"scope":{"kind":"basic"},"objective":objective})
+  self.e.computer_consent.save({"basic_enabled":False})
+  with self.assertRaises(ChatError):self.e.operator.start({"id":prep["id"],"consent_key":prep["consent_key"],"standing":True,"approved_providers":[]})
+  self.e.computer_consent.save({"basic_enabled":True})
+  self.e.computer_consent.save({"rules":{"excluded_roots":[],"block_apps":True,"block_browser":False}})
+  self.assertFalse(self.e.computer_consent.current()["basic_enabled"])
 if __name__=="__main__":unittest.main()

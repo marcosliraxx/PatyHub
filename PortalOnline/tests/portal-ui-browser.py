@@ -145,9 +145,10 @@ with sync_playwright() as pw:
         expect(page.locator(".neural-picker-option.selected")).to_have_attribute("value","101")
         assert posts[-1]["action"] == ["device_submit"]
 
-        page.locator(".neural-activity").get_by_role("link",name="Tarefas",exact=True).click()
+        if width<=820: page.locator("[data-sidebar-toggle]").click()
+        page.locator(".neural-sidebar").get_by_role("link",name="Tarefas",exact=True).click()
         page.wait_for_url("**mode=mission")
-        expect(page.locator('input[name="kind"][value="mission"]')).to_have_count(1)
+        expect(page.locator('select[name="kind"] option[value="mission"]')).to_have_count(1)
         expect(page.locator('input[name="device"][value="101"]').first).to_have_count(1)
         page.locator("#neural-objective").fill("Rascunho não pode sumir")
         page.locator("#neural-objective").blur()
@@ -196,52 +197,40 @@ with sync_playwright() as pw:
         expect(page.locator("[data-chat-message]")).to_have_count(0)
         expect(page.locator('input[name="action"][value="device_submit"]')).to_have_count(0)
 
-        # Re-enter the selected PC, then use unified settings/account drawers.
+        # Settings replace the center instead of obscuring the shell.
         stale[0] = False
         page.goto("http://portal.test/?view=operation&device=101")
         page.locator(".neural-topbar a[aria-label='Configurações']").click()
         page.wait_for_url("**panel=settings")
-        expect(page.locator(".neural-drawer")).to_be_visible()
-        expect(page.locator(".neural-main")).to_have_attribute("inert","")
-        expect(page.locator(".neural-drawer")).to_have_attribute("aria-modal","true")
-        for label in ["Conversar","Tarefas","Visão geral","Computadores","Planos","Downloads","Perfil","Atendimento"]:
-            expect(page.locator(".neural-drawer").get_by_role("link",name=label,exact=True)).to_be_visible()
-        assert page.locator(".neural-drawer").bounding_box()["width"] <= width
-        if os.environ.get("QA_SCREENSHOT_DIR"):
-            page.screenshot(path=str(Path(os.environ["QA_SCREENSHOT_DIR"])/f"portal-drawer-{width}.png"),full_page=True,animations="disabled")
-        page.keyboard.press("Escape")
-        page.wait_for_url("**view=operation&device=101")
+        expect(page.locator(".neural-view-content")).to_be_visible()
         expect(page.locator(".neural-drawer")).to_have_count(0)
+        expect(page.locator(".neural-orb")).to_have_count(0)
+        expect(page.locator("[data-settings-tab]")).to_have_count(6)
+        page.get_by_role("button",name="Conversa pelo portal",exact=True).click()
+        expect(page.locator("#conversa-portal")).to_be_visible()
         if width<=820: page.locator("[data-sidebar-toggle]").click()
         page.locator(".neural-profile>summary").click()
         expect(page.locator(".neural-profile-menu")).to_be_visible()
         expect(page.locator(".neural-profile>summary")).to_contain_text("Profissional")
-        page.locator(".neural-profile-menu").get_by_role("link",name="Configurações").click()
-        page.wait_for_url("**panel=settings")
-        expect(page.locator(".neural-drawer-account")).to_contain_text("Cliente QA")
-        # All account controls remain inside this same dark drawer.
+        page.locator(".neural-profile-menu").get_by_role("link",name="Minha conta").click()
+        page.wait_for_url("**panel=account")
         for label, view, field in [("Planos","billing",'input[name="action"][value="request_plan"]'),
                                    ("Perfil","profile",'input[name="action"][value="profile"]'),
                                    ("Atendimento","support",'input[name="action"][value="ticket"]')]:
-            page.locator(".neural-drawer").get_by_role("link",name=label,exact=True).click()
+            page.locator(".neural-account-links").get_by_role("link",name=label,exact=True).click()
             page.wait_for_url(f"**view={view}&device=101")
             expect(page.locator(".neural-board")).to_have_count(1)
-            expect(page.locator(".neural-drawer").locator(field)).to_have_count(1)
-            assert page.locator(".neural-drawer .panel").first.evaluate("el => getComputedStyle(el).backgroundColor") == "rgb(14, 44, 55)"
-            page.locator(".neural-drawer [aria-label='Todas as configurações']").click()
-            page.wait_for_url("**panel=settings")
-
-        # Downloads links to the actual Computers page (one toolbar/cards).
-        card_link = page.locator(".neural-drawer").get_by_role("link",name="Downloads")
-        expect(card_link).to_have_attribute("href","/?view=devices&device=101")
-        card_link.click()
+            expect(page.locator(".neural-view-content").locator(field)).to_have_count(1)
+            page.goto("http://portal.test/?view=operation&device=101&panel=account")
+        page.locator(".neural-picker>summary").click()
+        page.locator(".neural-picker").get_by_role("link",name="Gerenciar computadores").click()
         page.wait_for_url("**view=devices&device=101")
-        expect(page.locator(".neural-drawer .computer-toolbar")).to_have_count(1)
+        expect(page.locator(".neural-view-content .computer-toolbar")).to_have_count(1)
         expect(page.locator(".computer-download")).to_have_attribute("href","https://github.com/marcosliraxx/PatyHub/archive/refs/heads/homologacao-3.zip")
         expect(page.locator('input[name="action"][value="device_code"]')).to_have_count(0)
         expect(page.locator("[data-device-card]")).to_have_count(4)
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
-        assert page.locator(".neural-drawer .computer-card").first.evaluate("el => getComputedStyle(el).backgroundColor") == "rgb(14, 44, 55)"
+        assert page.locator(".neural-view-content .computer-card").first.evaluate("el => getComputedStyle(el).backgroundColor") == "rgb(14, 44, 55)"
         search, status_filter = page.locator("#device-search"),page.locator("#device-filter")
         search.fill("maquina")
         expect(page.locator("[data-device-card]:visible")).to_have_count(1)
@@ -290,6 +279,6 @@ with sync_playwright() as pw:
         expect(page.locator(".neural-picker-option.selected")).to_have_count(0)
         expect(page.locator("#device-filter")).to_have_value("online")
         expect(page.locator("[data-device-card]:visible")).to_have_count(2)
-        print(f"PASS Chromium {width}x{height}: neural console, remote form, drawer, account controls, devices, polling safeguards")
+        print(f"PASS Chromium {width}x{height}: neural console, remote form, central settings, account controls, devices, polling safeguards")
         context.close()
     browser.close()
